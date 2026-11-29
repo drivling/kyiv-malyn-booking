@@ -21,7 +21,7 @@ exports.ASYM_MIN = 20;
 exports.FAR_SUM_MIN = 20;
 const KYIV_WEST = ['kyiv.akadem', 'kyiv.zhytomyrska', 'kyiv.sviatoshyn'];
 const KYIV_STATION = 'kyiv.pas';
-const isPoint = (city, key) => crawl_core_1.ARRIVAL_POINTS[city]?.includes(key) || key.startsWith('kyiv.m.');
+const isPoint = (city, key) => crawl_core_1.ARRIVAL_POINTS[city]?.includes(key) || key.startsWith('kyiv.m.') || key.startsWith('kpt-');
 const transits = (steps) => (Array.isArray(steps) ? steps.filter((s) => s?.kind === 'transit') : []);
 const rides = (steps) => transits(steps).length;
 /** Залізниця в межах міста — електричка, поїзд (Google: HEAVY_RAIL, RAIL, COMMUTER_TRAIN, LONG_DISTANCE_TRAIN…) */

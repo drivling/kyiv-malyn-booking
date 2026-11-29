@@ -937,3 +937,51 @@ test('Київ (крок 8б-2): нова пара з половинок збе�
   assert.equal(plain.ok && plain.source, 'google');
   assert.equal(off.calls.length, 1);
 });
+
+test('Київ (крок 8в-2): застаріла відповідь, де всі поїздки свої (КПТ, метро), освіжається без Google; з маршруткою чи приміським — ні', async () => {
+  const DAY = 24 * 3600_000;
+  const t = make({ ownEnabled: () => true, dailyCap: () => 1000 });
+  const old = new Date(NOW.getTime() - 40 * DAY);
+  const row = (id: number, toKey: string, steps: CityStep[]) => ({ id, cityCode: 'Kyiv', fromKey: 'kyiv.pas', toKey, fromLabel: 'вокзал', toLabel: toKey, dayType: 'weekday', hour: 9, minutes: 30, source: 'google', hits: 3, archivedAt: null, refreshFailedAt: null, fetchedAt: old, steps });
+  t.dovedeCityRoute.rows.push(
+    row(1, 'своє', [{ kind: 'transit', minutes: 10, mode: 'SUBWAY', line: 'M1' }, { kind: 'transit', minutes: 15, mode: 'TROLLEYBUS', line: '39' }]),
+    row(2, 'приміське', [{ kind: 'transit', minutes: 40, mode: 'BUS', line: '820' }]),
+    row(3, 'пішки', [{ kind: 'walk', minutes: 25 }]),
+  );
+  // batch 0: Google навчанню не дозволено зовсім — а своє освіжається однаково
+  const r = await t.svc.learnTick(0);
+  assert.deepEqual(r, { asked: 0, learned: 0, ownRefreshed: 1 });
+  assert.equal(t.calls.length, 0);
+  assert.equal((t.dovedeCityRoute.rows[0].fetchedAt as Date).getTime(), NOW.getTime());
+  assert.equal(t.dovedeCityRoute.rows[1].fetchedAt, old);
+  assert.equal(t.dovedeCityRoute.rows[2].fetchedAt, old);
+  // власні дані вимкнено — освіження теж
+  const off = make({ ownEnabled: () => false, dailyCap: () => 1000 });
+  off.dovedeCityRoute.rows.push({ ...t.dovedeCityRoute.rows[1], id: 9, toKey: 'своє', steps: t.dovedeCityRoute.rows[0].steps });
+  assert.deepEqual(await off.svc.learnTick(0), { asked: 0, learned: 0 });
+});
+
+test('Київ (крок 8в-2): контрольна точка КПТ — Google питаємо координатами; звірка бере відповідь як є, без своїх хвилин', async () => {
+  const body = structuredClone(GOOGLE);
+  const transit = body.routes[0].legs[0].steps[2].transitDetails as { transitLine: { nameShort: string; vehicle: { type: string } } };
+  transit.transitLine.nameShort = '242';
+  transit.transitLine.vehicle.type = 'SHARE_TAXI';
+  const dir = KYIV_KPT.dirs.find((d) => d.id.endsWith('/0') && d.points.length >= 2)!;
+  const [routeId, direction] = dir.id.split('/');
+  const from = `kpt-${routeId}-${direction}-0`;
+  const to = `kpt-${routeId}-${direction}-${dir.points.length - 1}`;
+  const q: CityRouteQuery = { ...Q, city: 'Kyiv', from, to };
+  const t = make({ ownEnabled: () => true }, body);
+  const raw = await t.svc.campaignAsk(q, { raw: true });
+  assert.ok(raw.answer.ok);
+  assert.equal(raw.googleCalled, true);
+  assert.deepEqual(t.calls[0].origin, { location: { latLng: { latitude: dir.points[0][1], longitude: dir.points[0][2] } } });
+  assert.equal(raw.answer.steps.find((s) => s.kind === 'transit')?.own, undefined);
+  // те саме питання не як звірка — з бази, зі своєю частотою маршрутки
+  const plain = await t.svc.campaignAsk(q);
+  assert.ok(plain.answer.ok);
+  assert.equal(plain.googleCalled, false);
+  assert.equal(plain.answer.steps.find((s) => s.kind === 'transit')?.own, true);
+  // точки КПТ — не «місця словами»: у переліку місць їх нема
+  assert.deepEqual((await t.svc.places()).filter((p) => p.key.startsWith('kpt-')), []);
+});

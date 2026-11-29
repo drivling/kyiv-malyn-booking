@@ -4,6 +4,7 @@ exports.LINE_KINDS = void 0;
 exports.lineKind = lineKind;
 exports.kyivLinesReport = kyivLinesReport;
 exports.kptLineRunsAt = kptLineRunsAt;
+exports.isOwnOnlyKyiv = isOwnOnlyKyiv;
 const kyiv_kpt_data_1 = require("./kyiv-kpt-data");
 const kyiv_taxi_data_1 = require("./kyiv-taxi-data");
 const kyiv_own_lines_1 = require("./kyiv-own-lines");
@@ -75,4 +76,14 @@ function kptLineRunsAt(mode, line, dayType, hour, kpt = kyiv_kpt_data_1.KYIV_KPT
     const to = hour * 60 + 59;
     const weekend = dayType === 'saturday' || dayType === 'sunday';
     return dirs.some((d) => (weekend ? d.we : d.wd).some((t) => (t >= from && t <= to) || (t >= 1440 && t - 1440 >= from && t - 1440 <= to)));
+}
+/** Свої види (час і частоту дає наш розклад); маршрутка з переліку дає лише частоту — хвилини там Google */
+const OWN_KINDS = new Set(['kpt', 'metro', 'ring', 'funicular']);
+/**
+ * Збережена відповідь, де є поїздка і всі поїздки — свої лінії (крок 8в-2): її освіжає не Google, а наш розклад —
+ * сторінка однаково бере звідти хвилини, інтервал і «останній о …»
+ */
+function isOwnOnlyKyiv(steps, kpt = kyiv_kpt_data_1.KYIV_KPT, taxi = kyiv_taxi_data_1.KYIV_TAXI) {
+    const rides = (Array.isArray(steps) ? steps : []).filter((s) => s?.kind === 'transit');
+    return rides.length > 0 && rides.every((s) => OWN_KINDS.has(lineKind(s, kpt, taxi).kind));
 }

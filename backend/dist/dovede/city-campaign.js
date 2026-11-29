@@ -30,6 +30,7 @@ const node_os_1 = require("node:os");
 const crawl_core_1 = require("./crawl-core");
 const learn_places_1 = require("./learn-places");
 const learn_cities_1 = require("./learn-cities");
+const kyiv_check_1 = require("./kyiv-check");
 const city_check_1 = require("./city-check");
 const local_transport_1 = require("../local-transport");
 const korostenPlaces_1 = require("./korostenPlaces");
@@ -65,7 +66,7 @@ const ACTIVE = ['running', 'waiting'];
 const zhytomyrTerminals = () => [...new Set(zhytomyr_own_data_1.ZT_OWN.dirs.map((d) => d.stops[d.stops.length - 1][0]))].sort();
 const DEFAULT_ORIGINS = (0, learn_cities_1.byLearnCity)((c) => [...c.defaultOrigins]);
 /** Точка висадки або станція метро (`MODE_PAIRS`) — кінець пари, від якого навчаємось */
-const isPointKey = (city, key) => crawl_core_1.ARRIVAL_POINTS[city].includes(key) || key.startsWith('kyiv.m.');
+const isPointKey = (city, key) => crawl_core_1.ARRIVAL_POINTS[city].includes(key) || key.startsWith('kyiv.m.') || key.startsWith('kpt-');
 /** Скільки застарілих відповідей бере «Освіжити застаріле» за раз */
 const STALE_LIMIT = 2000;
 /** Відповіді Google, старші за строк свіжості, — місце з точкою, напрямком і своїми годинами (тип дня й година рядка) */
@@ -159,12 +160,13 @@ exports.CAMPAIGN_PRESETS = [
     {
         id: 'check',
         title: 'Звірити свій розклад з Google',
-        help: 'Пари зупинок нашого розкладу (початок, середина й кінець кожного маршруту) — питаємо Google і порівнюємо час у дорозі та номер лінії. Розклад не міняється: у кінці — звіт, де розходиться.',
-        cities: learn_cities_1.OWN_DATASET_CITY_CODES,
+        help: 'Пари зупинок нашого розкладу (початок, середина й кінець кожного маршруту; у Києві — контрольні точки «Київпастрансу») — питаємо Google і порівнюємо час у дорозі та номер лінії. Розклад не міняється: у кінці — звіт, де розходиться.',
+        // Київ (крок 8в-2): свій розклад — GTFS «Київпастрансу», хоч датасету зупинок, як у Коростеня, там нема
+        cities: [...learn_cities_1.OWN_DATASET_CITY_CODES, ...(learn_cities_1.LEARN_CITY_CODES.includes('Kyiv') ? ['Kyiv'] : [])],
         ownSlots: true,
         check: true,
         defaults: () => ({ origins: [], dirs: ['to'], main: 'weekday@10', extra: '', maxDepth: 0 }),
-        seeds: async ({ dataset, city }) => (0, city_check_1.checkPairs)(await dataset(city)).map((p) => ({
+        seeds: async ({ dataset, city }) => (city === 'Kyiv' ? (0, kyiv_check_1.kyivCheckPairs)() : (0, city_check_1.checkPairs)(await dataset(city))).map((p) => ({
             place: p.to,
             origin: p.from,
             dir: 'to',
@@ -633,7 +635,9 @@ function createCityCampaigns(deps) {
                 await prisma.dovedeCityCampaignAsk.update({ where: { id: ask.id }, data: { status: 'failed', error: 'місця немає', doneAt: at } });
                 continue;
             }
-            const { answer, googleCalled } = await cityRoutes.campaignAsk(campaignQuery(plan.city, place, { dayType: ask.dayType, hour: ask.hour }, at));
+            // звірка свого розкладу — відповідь Google як є, без наших хвилин поверх (крок 8в-2)
+            const raw = plan.seeds.some((x) => x.check);
+            const { answer, googleCalled } = await cityRoutes.campaignAsk(campaignQuery(plan.city, place, { dayType: ask.dayType, hour: ask.hour }, at), { raw });
             const spent = googleCalled ? 1 : 0;
             const counters = { googleCalls: { increment: spent }, spentToday: { increment: spent } };
             if (answer.ok) {

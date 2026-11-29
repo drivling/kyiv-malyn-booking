@@ -56,7 +56,7 @@ export const FAR_SUM_MIN = 20;
 const KYIV_WEST = ['kyiv.akadem', 'kyiv.zhytomyrska', 'kyiv.sviatoshyn'];
 const KYIV_STATION = 'kyiv.pas';
 
-const isPoint = (city: string, key: string): boolean => (ARRIVAL_POINTS as Record<string, string[]>)[city]?.includes(key) || key.startsWith('kyiv.m.');
+const isPoint = (city: string, key: string): boolean => (ARRIVAL_POINTS as Record<string, string[]>)[city]?.includes(key) || key.startsWith('kyiv.m.') || key.startsWith('kpt-');
 
 const transits = (steps: unknown): CityStep[] => (Array.isArray(steps) ? (steps as CityStep[]).filter((s) => s?.kind === 'transit') : []);
 const rides = (steps: unknown): number => transits(steps).length;
