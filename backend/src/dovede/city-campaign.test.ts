@@ -632,8 +632,8 @@ test('«Звірити свій розклад з Google»: пари зупин�
     },
     { dataset: true },
   );
-  // лише для міста з власним датасетом
-  await assert.rejects(t.svc.preview({ preset: 'check', city: 'Kyiv' }), (e: unknown) => e instanceof CampaignInputError);
+  // лише для міста зі своїм розкладом (Коростень — датасет, Київ — КПТ); Житомира нема
+  await assert.rejects(t.svc.preview({ preset: 'check', city: 'Zhytomyr' }), (e: unknown) => e instanceof CampaignInputError);
   const pv = await t.svc.preview({ preset: 'check', city: 'Korosten' });
   assert.deepEqual([pv.estimate.places, pv.estimate.asks, pv.estimate.google, pv.estimate.maxDepth, pv.plan.ownSlots], [6, 6, 6, 0, true]);
   assert.deepEqual([pv.estimate.low, pv.estimate.high], [6, 6]);

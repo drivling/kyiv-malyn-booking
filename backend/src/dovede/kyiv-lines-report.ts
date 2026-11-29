@@ -96,3 +96,15 @@ export function kptLineRunsAt(mode: string, line: string, dayType: string, hour:
   const weekend = dayType === 'saturday' || dayType === 'sunday';
   return dirs.some((d) => (weekend ? d.we : d.wd).some((t) => (t >= from && t <= to) || (t >= 1440 && t - 1440 >= from && t - 1440 <= to)));
 }
+
+/** Свої види (час і частоту дає наш розклад); маршрутка з переліку дає лише частоту — хвилини там Google */
+const OWN_KINDS: ReadonlySet<LineKind> = new Set(['kpt', 'metro', 'ring', 'funicular']);
+
+/**
+ * Збережена відповідь, де є поїздка і всі поїздки — свої лінії (крок 8в-2): її освіжає не Google, а наш розклад —
+ * сторінка однаково бере звідти хвилини, інтервал і «останній о …»
+ */
+export function isOwnOnlyKyiv(steps: unknown, kpt: KptData = KYIV_KPT, taxi: KyivTaxiData = KYIV_TAXI): boolean {
+  const rides = (Array.isArray(steps) ? (steps as CityStep[]) : []).filter((s) => s?.kind === 'transit');
+  return rides.length > 0 && rides.every((s) => OWN_KINDS.has(lineKind(s, kpt, taxi).kind));
+}

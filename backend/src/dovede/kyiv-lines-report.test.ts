@@ -8,7 +8,7 @@ import type { CityStep } from './city-route';
 import type { KptData } from './kyiv-kpt';
 import type { KyivTaxiData } from './kyiv-taxi';
 import { parseTaxiDescription } from './kyiv-taxi';
-import { kptLineRunsAt, kyivLinesReport, lineKind } from './kyiv-lines-report';
+import { isOwnOnlyKyiv, kptLineRunsAt, kyivLinesReport, lineKind } from './kyiv-lines-report';
 import { findSuspicious } from './city-quality';
 
 const KPT: KptData = {
@@ -69,4 +69,12 @@ test('звіт якості Києва: Google везе лінією КПТ о �
   assert.deepEqual(night[0].reasons.map((x) => x.code), ['kpt_not_running']);
   assert.match(night[0].reasons[0].text, /03:00: №114/);
   assert.deepEqual(findSuspicious([row(12, [ride('BUS', '114')])]), []);
+});
+
+test('усі поїздки свої (КПТ, метро, кільцева) — так; маршрутка з переліку, приміський, лише пішки — ні', () => {
+  assert.equal(isOwnOnlyKyiv([ride('SUBWAY', '1'), ride('TROLLEYBUS', '7')], KPT, TAXI), true);
+  assert.equal(isOwnOnlyKyiv([ride('TROLLEYBUS', '7'), ride('SHARE_TAXI', '442Д')], KPT, TAXI), false);
+  assert.equal(isOwnOnlyKyiv([ride('BUS', '820')], KPT, TAXI), false);
+  assert.equal(isOwnOnlyKyiv([{ kind: 'walk', minutes: 20 }], KPT, TAXI), false);
+  assert.equal(isOwnOnlyKyiv('зіпсовано', KPT, TAXI), false);
 });

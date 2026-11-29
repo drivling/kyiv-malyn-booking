@@ -561,7 +561,11 @@ of `dist` in a commit.
   `city.own`): `source: 'own'`, never stored, no exact departure time (half the headway as the wait). Step 8в-1: «Лінії: що є в наших
   даних» (`dovede/kyiv-lines-report.ts`, `GET /admin/dovede/city/lines?city=Kyiv`, `AdminPage/DovedeCityLines.tsx` in
   «Місто» for Kyiv) — every line in stored Google answers marked KPT / list marshrutka / metro / ring / funicular / rail /
-  not ours; the Kyiv quality report adds `kpt_not_running` (a KPT line at an hour it has no trip, `kptLineRunsAt`).
+  not ours; the Kyiv quality report adds `kpt_not_running` (a KPT line at an hour it has no trip, `kptLineRunsAt`). Step 8в-2:
+  background refresh renews a stale Kyiv answer whose rides are all ours (KPT, metro, ring, funicular — `isOwnOnlyKyiv`)
+  without Google, by its date only; preset «Звірити свій розклад з Google» also runs for Kyiv on pairs of KPT control
+  points (`dovede/kyiv-check.ts`, point ids `kpt-<route_id>-<dir>-<i>` resolved to coordinates, ~1146 pairs), asking
+  `campaignAsk(q, { raw: true })` so Google's answer is compared as is.
   Korosten city questions (stage 1, `DovedePage/korosten/korostenCity.ts`): the page holds a city (`Malyn` / `Korosten`,
   URL `c=Korosten`) and remounts the search per city (one planner on screen); Korosten words in a question switch it.
   Places are `StopPlace` entries of Korosten stops plus folk names (`KOROSTEN_ALIASES`), answers are `intra` /

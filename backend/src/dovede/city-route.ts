@@ -60,6 +60,8 @@ export const isValidDailyCap = (v: unknown): v is number => typeof v === 'number
 const TIMEOUT_MS = 4000;
 import { ownZhytomyrRoute } from './zhytomyr-own';
 import { withKyivOwnLines } from './kyiv-own-lines';
+import { isOwnOnlyKyiv } from './kyiv-lines-report';
+import { KPT_POINT_RE, kptPoint } from './kyiv-check';
 import { halvesOf, ownKyivTrip, type OwnTrip, type TripHalf } from './kyiv-own-trip';
 import { OWN_DATASET_CITY_CODES, byLearnCity, isLearnCity, type LearnCityCode } from './learn-cities';
 
@@ -200,7 +202,7 @@ export function resolveCityPoint(city: CityCode, raw: string): CityPoint | null 
 
 /** id точки, яку «Доведе» знає сам (місце висадки, станція метро), — на відміну від слів людини */
 const STOP_ID_RE = /^st_\d+$/;
-const isKnownPointId = (value: string): boolean => Boolean(KNOWN_POINTS[value]) || STOP_ID_RE.test(value) || METRO_STATIONS.some((s) => s.id === value);
+const isKnownPointId = (value: string): boolean => Boolean(KNOWN_POINTS[value]) || STOP_ID_RE.test(value) || METRO_STATIONS.some((s) => s.id === value) || KPT_POINT_RE.test(value);
 
 /** Що питати для збереженої пари: id лишається id, слова — як їх написала людина (підпис), а не ключ малими літерами */
 export function storedPoint(key: string, label: string): string {
@@ -471,6 +473,11 @@ export function createCityRoutes(deps: CityRoutesDeps) {
   /** Точка питання: зупинка датасету міста за id (з координатами) або те, що знає `resolveCityPoint` */
   async function resolvePoint(city: CityCode, raw: string): Promise<CityPoint | null> {
     const value = raw.trim();
+    // Київ (крок 8в-2): контрольна точка «Київпастрансу» — Google питаємо її координатами
+    if (city === 'Kyiv' && KPT_POINT_RE.test(value)) {
+      const p = kptPoint(value);
+      return p ? { key: value, label: `зупинка «${p.name}»`, address: `${p.name}, Київ, Україна`, lat: p.lat, lng: p.lng } : null;
+    }
     if (!STOP_ID_RE.test(value)) return resolveCityPoint(city, raw);
     const stop = await datasetStop(city, value).catch((e) => {
       console.error('❌ city-route: зупинка датасету:', e);
@@ -747,7 +754,7 @@ export function createCityRoutes(deps: CityRoutesDeps) {
   const find = (q: CityRouteQuery, background = false): Promise<CityRouteAnswer> => answer(q, background, false);
 
   /** `force` — оновлення збереженої відповіді: базу не читаємо, одразу питаємо Google */
-  async function answer(q: CityRouteQuery, background: boolean, force: boolean, trace?: { google: boolean }): Promise<CityRouteAnswer> {
+  async function answer(q: CityRouteQuery, background: boolean, force: boolean, trace?: { google: boolean }, raw = false): Promise<CityRouteAnswer> {
     if (!(await enabled())) return { ok: false, fallback: 'maps', reason: 'disabled' };
     const from = await resolvePoint(q.city, q.from);
     const to = await resolvePoint(q.city, q.to);
@@ -782,12 +789,12 @@ export function createCityRoutes(deps: CityRoutesDeps) {
       } else {
         await markAnswered(q.city, from, to);
       }
-      const mine = await ownLines(q, stored.steps as unknown as CityStep[], stored.minutes);
+      const mine = raw ? { steps: stored.steps as unknown as CityStep[], minutes: stored.minutes } : await ownLines(q, stored.steps as unknown as CityStep[], stored.minutes);
       return { ok: true, source: stored.source === 'own' ? 'own' : 'stored', city: q.city, fromLabel: stored.fromLabel, toLabel: stored.toLabel, steps: mine.steps, minutes: mine.minutes, fetchedAt: stored.fetchedAt.toISOString() };
     }
 
     // Київ (крок 8б-2): одна лінія «Київпастрансу» між зупинками, які Google уже показав біля обох кінців, — без Google
-    if (!force && q.city === 'Kyiv' && (await ownEnabled())) {
+    if (!force && !raw && q.city === 'Kyiv' && (await ownEnabled())) {
       const own = await ownKyiv(q, from, to).catch((e) => {
         console.error('❌ city-route: своя поїздка Києвом:', e);
         return null;
@@ -810,7 +817,7 @@ export function createCityRoutes(deps: CityRoutesDeps) {
     }
     if (background) await markAnswered(q.city, from, to);
     else await noteDemand(q.city, from, to, true);
-    const mine = await ownLines(q, got.steps, got.minutes, got.stops);
+    const mine = raw ? { steps: got.steps, minutes: got.minutes } : await ownLines(q, got.steps, got.minutes, got.stops);
     return { ok: true, source: 'google', city: q.city, fromLabel: from.label, toLabel: to.label, steps: mine.steps, minutes: mine.minutes, fetchedAt: now().toISOString() };
   }
 
@@ -819,7 +826,8 @@ export function createCityRoutes(deps: CityRoutesDeps) {
    * далі — збережені відповіді, що застаріли або застаріють за `refreshLeadDays` (спершу ті, які віддавали людям).
    * Не більше `batch` за раз і лише поки денний ліміт використано менше ніж наполовину — решта для людей.
    */
-  async function learnTick(batchArg?: number): Promise<{ asked: number; learned: number }> {
+  async function learnTick(batchArg?: number): Promise<{ asked: number; learned: number; ownRefreshed?: number }> {
+    let ownRefreshed = 0;
     if (!(await enabled()) || !store() || !deps.key()) return { asked: 0, learned: 0 };
     // скільки пар за крок — з налаштувань (кнопка «Оновити зараз» в адмінці задає своє)
     const batch = batchArg ?? (await settingsStore.int('learn.batch'));
@@ -876,20 +884,35 @@ export function createCityRoutes(deps: CityRoutesDeps) {
 
     // Оновлення збереженого: той самий тип дня й година, що в рядку, — людина з тим самим питанням і далі отримає
     // відповідь із бази. Архів не чіпаємо (рішення власника); власні дані оновлює їхній генератор.
-    if ((await refresh()) && !halted) {
+    if (await refresh()) {
       const days = await freshDays();
       const edge = new Date(now().getTime() - (days - refreshLeadDays(days)) * 24 * 3600_000);
       const retryFrom = new Date(now().getTime() - (await retryMs()));
       const rows = await prisma.dovedeCityRoute.findMany({
         where: { source: 'google', archivedAt: null, fetchedAt: { lt: edge }, OR: [{ refreshFailedAt: null }, { refreshFailedAt: { lt: retryFrom } }] },
         orderBy: [{ hits: 'desc' }, { fetchedAt: 'asc' }],
-        take: batch * 4,
+        // свої київські освіжаються без Google — тож рядків беремо більше, ніж дозволено запитів
+        take: Math.max(batch * 4, 50),
       });
       // не вдалося — позначаємо рядок: повторимо за тиждень, а не щогодини (людина з цим питанням усе одно спитає Google)
       const giveUp = (id: number) => prisma.dovedeCityRoute.update({ where: { id }, data: { refreshFailedAt: now() } }).catch((e) => console.error('❌ city-route: позначка невдалого оновлення:', e));
+      const ownFresh = await ownEnabled();
+      // Google на цьому кроці вже не питаємо (ліміт кроку чи дня, відмова), але свої рядки освіжаємо далі
+      let googleStop = halted;
       for (const row of rows) {
-        if (asked >= batch) break;
-        if ((await callsToday()) >= (await learnCap())) break;
+        // Київ (крок 8в-2): усі поїздки — свої лінії (КПТ, метро, кільцева) — хвилини й інтервал і так з нашого
+        // розкладу; Google не питаємо, лише освіжаємо дату. Перевірка — до ліміту: Google тут не потрібен
+        if (ownFresh && row.cityCode === 'Kyiv' && isOwnOnlyKyiv(row.steps)) {
+          await prisma.dovedeCityRoute
+            .update({ where: { id: row.id }, data: { fetchedAt: now(), refreshFailedAt: null } })
+            .then(() => ownRefreshed++)
+            .catch((e) => console.error('❌ city-route: освіження своїм розкладом:', e));
+          continue;
+        }
+        if (googleStop || asked >= batch || (await callsToday()) >= (await learnCap())) {
+          googleStop = true;
+          continue;
+        }
         if (!isLearnCity(row.cityCode) || !DAY_TYPES.includes(row.dayType as DayType)) {
           await giveUp(row.id);
           continue;
@@ -905,23 +928,25 @@ export function createCityRoutes(deps: CityRoutesDeps) {
         // ліміт, квота, немає ключа, збій Google — рядок ні до чого, спробуємо наступного разу
         if (!r.ok && r.reason !== 'no_route' && r.reason !== 'archived') {
           if (r.reason === 'error') asked++;
-          break;
+          googleStop = true;
+          continue;
         }
         await giveUp(row.id);
         // `r.ok` тут — пару тепер закривають власні дані, `archived` — місце в архіві: Google не питали, лічити нічого
         if (!r.ok && r.reason === 'no_route') asked++;
       }
     }
-    return { asked, learned };
+    return { asked, learned, ...(ownRefreshed ? { ownRefreshed } : {}) };
   }
 
   /**
    * Питання кампанії навчання (`city-campaign.ts`): як фонове навчання (попиту не рахує), а ще каже, чи пішов запит
    * до Google — бюджет кампанії рахує саме їх.
    */
-  async function campaignAsk(q: CityRouteQuery): Promise<{ answer: CityRouteAnswer; googleCalled: boolean }> {
+  async function campaignAsk(q: CityRouteQuery, opts: { raw?: boolean } = {}): Promise<{ answer: CityRouteAnswer; googleCalled: boolean }> {
     const trace = { google: false };
-    const r = await answer(q, true, false, trace);
+    // `raw` — звірка свого розкладу: відповідь Google як є, без наших хвилин поверх (інакше порівнювали б себе з собою)
+    const r = await answer(q, true, false, trace, opts.raw === true);
     return { answer: r, googleCalled: trace.google };
   }
 
