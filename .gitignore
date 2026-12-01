@@ -74,3 +74,6 @@ data/dovede-crawl/
 # Скомпільований Python (тести lunch / dzhura лишають його поруч із кодом)
 __pycache__/
 *.pyc
+
+# Вивантаження чужих груп для аналізу (export_group.py) — не комітити
+viberparser/exports/
