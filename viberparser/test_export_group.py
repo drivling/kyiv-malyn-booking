@@ -54,6 +54,34 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(secret, dump)
         self.assertEqual(data["summary"]["authors"], 3)
 
+    def test_with_contacts_keeps_names_phones_and_members(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "viber.db")
+            make_db(db)
+            conn = eg.get_connection(eg.Path(db))
+            contacts = eg.read_contacts(conn, 7)
+            data = eg.build_export(
+                eg.read_events(conn, 7), eg.chat_name(conn, 7), eg.member_count(conn, 7),
+                contacts, eg.chat_member_ids(conn, 7),
+            )
+        first = data["messages"][0]
+        self.assertEqual((first["author"], first["name"], first["phone"]), ("A1", "Оля", "380501112233"))
+        self.assertIn("+38 050 111 22 33", first["text"])
+        self.assertNotIn("phone", data["messages"][3])  # власне повідомлення
+        people = {p["name"]: p for p in data["people"]}
+        self.assertEqual(people["Оля"]["messages"], 2)
+        self.assertEqual(people["Петро"]["phone"], "380671234567")
+        self.assertTrue(people["Петро"]["member"])
+        self.assertNotIn("інший чат", repr(data))
+
+    def test_default_export_has_no_people(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "viber.db")
+            make_db(db)
+            conn = eg.get_connection(eg.Path(db))
+            data = eg.build_export(eg.read_events(conn, 7), eg.chat_name(conn, 7))
+        self.assertNotIn("people", data)
+
     def test_mask_phones_keeps_prices_and_dates(self):
         self.assertEqual(eg.mask_phones("ціна 310 грн, 12.11"), "ціна 310 грн, 12.11")
         self.assertEqual(eg.mask_phones("тел 0931920008"), "тел [телефон]")
