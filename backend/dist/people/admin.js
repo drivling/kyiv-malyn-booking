@@ -213,7 +213,9 @@ async function personHistory(db, id) {
     });
     // анонімний id браузера — службовий; в адмінці показуємо лише його початок
     const identities = visitor.identities.map((i) => ({ ...i, externalId: i.source === 'phone' ? i.externalId : `${i.externalId.slice(0, 8)}…` }));
-    return { ...visitor, identities, events, eventsShown: events.length };
+    // `events` у картці — сама історія; лічильник подій людини — `eventCount`
+    const { events: eventCount, ...rest } = visitor;
+    return { ...rest, eventCount, identities, events, eventsShown: events.length };
 }
 const sha256 = (s) => node_crypto_1.default.createHash('sha256').update(s).digest('hex');
 /**

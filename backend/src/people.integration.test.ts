@@ -193,6 +193,7 @@ test.skipIf(!enabled)('Postgres: вкладка «Люди» — фільтри 
     const card = await personHistory(prisma, a.visitorIds[0]);
     assert.ok(card);
     assert.deepEqual(card.events.map((e) => e.kind), ['ad_completed', 'sticker_scan']);
+    assert.equal(card.eventCount, 2);
     assert.equal(card.person?.phoneNormalized, PHONE);
     assert.ok(card.identities.some((i) => i.source === 'web' && i.externalId.endsWith('…')));
     assert.equal(await personHistory(prisma, 2_000_000_000), null);

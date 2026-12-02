@@ -57,8 +57,10 @@ const LIST: PeopleList = {
   ],
 };
 
+const { events: eventCount, ...ROW } = LIST.rows[0]!;
 const CARD: PeopleCard = {
-  ...LIST.rows[0],
+  ...ROW,
+  eventCount,
   person: { id: 4, fullName: 'Олена', phoneNormalized: '380679551952', telegramUsername: null },
   identities: [
     { source: 'liveshop', externalId: 'g_abcdef…', linkedVia: 'first', createdAt: '2026-11-28T21:30:00.000Z' },
@@ -117,6 +119,7 @@ describe('PeopleTab', () => {
     const card = await screen.findByRole('dialog', { name: 'Людина #7' });
     await within(card).findByText('Історія');
     expect(card).toHaveTextContent('+380 67 955 19 52 · Олена');
+    expect(card).toHaveTextContent('Подій / діб3 / 2');
     expect(card).toHaveTextContent(/Сайт транспорту 0f4c2a8e… \(склеєно/);
     const days = within(card).getAllByRole('listitem').filter((li) => li.querySelector('.people-timeline-day'));
     expect(days).toHaveLength(2);

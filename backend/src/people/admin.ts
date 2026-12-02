@@ -251,7 +251,9 @@ export async function personHistory(db: PrismaClient, id: number) {
   });
   // анонімний id браузера — службовий; в адмінці показуємо лише його початок
   const identities = visitor.identities.map((i) => ({ ...i, externalId: i.source === 'phone' ? i.externalId : `${i.externalId.slice(0, 8)}…` }));
-  return { ...visitor, identities, events, eventsShown: events.length };
+  // `events` у картці — сама історія; лічильник подій людини — `eventCount`
+  const { events: eventCount, ...rest } = visitor;
+  return { ...rest, eventCount, identities, events, eventsShown: events.length };
 }
 
 export type AudienceFormat = 'google' | 'meta';

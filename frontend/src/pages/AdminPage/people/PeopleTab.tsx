@@ -101,7 +101,7 @@ function PersonCardView({ id, onClose }: { id: number; onClose: () => void }) {
               <dd>{kyivDateTime(card.lastSeenAt)}</dd>
               <dt>Подій / діб</dt>
               <dd>
-                {card.events} / {card.activeDays}
+                {card.eventCount} / {card.activeDays}
               </dd>
               <dt>Сервіси</dt>
               <dd>{card.sources.map(sourceLabel).join(', ') || '—'}</dd>
@@ -119,7 +119,7 @@ function PersonCardView({ id, onClose }: { id: number; onClose: () => void }) {
                 ))}
               </dd>
             </dl>
-            <h4>Історія{card.eventsShown < card.events ? ` (останні ${card.eventsShown} з ${card.events})` : ''}</h4>
+            <h4>Історія{card.eventsShown < card.eventCount ? ` (останні ${card.eventsShown} з ${card.eventCount})` : ''}</h4>
             <ol className="people-timeline">
               {days.map((d) => (
                 <li key={d.key}>

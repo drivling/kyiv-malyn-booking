@@ -1900,7 +1900,9 @@ export interface PeopleEventItem {
 }
 
 /** Картка людини: підсумки, ідентифікатори (id браузера — лише початок), номер, історія найновішими першими */
-export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone'> {
+export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone' | 'events'> {
+  /** Скільки подій у людини всього (історія нижче — до 1000 останніх) */
+  eventCount: number;
   person: { id: number; fullName: string | null; phoneNormalized: string; telegramUsername: string | null } | null;
   identities: Array<{ source: string; externalId: string; linkedVia: string; createdAt: string }>;
   events: PeopleEventItem[];
