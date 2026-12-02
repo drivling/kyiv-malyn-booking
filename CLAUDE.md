@@ -573,7 +573,14 @@ of `dist` in a commit.
   `withGpsRuns` in `kyiv-kpt-gps-times.ts`, median per hop and departure hour with ≥ 5 trips, neighbouring hour as
   fallback, the timetable elsewhere), computed in the background every 6 h by `createKyivGpsMinutes` (`kyiv-kpt-gps.ts`,
   warmed after start); switch `city.gpsMinutes` (env `DOVEDE_KYIV_GPS_MINUTES=0`), status in `GET /admin/dovede/kyiv/gps`
-  (`minutes`); the check campaign and lines report stay on the timetable.
+  (`minutes`); the check campaign and lines report stay on the timetable. Step 9 (`dovede/learned-graph.ts`): a graph of line
+  segments (mode + line + headsign + board → alight stop, median minutes / headway / stops) from the city's fresh stored
+  Google answers, a segment only when ≥ 2 different pairs showed it, up to three segments of one line and headsign
+  chained; a new Kyiv / Zhytomyr pair is answered from the halves of stored roads (`halvesFor`, shared with 8б-2) plus
+  the fastest graph ride (`source: 'learned'`, never stored, half the headway as the wait) after the stored answer and
+  the own KPT trip and before Google; built in memory per city in the background every 30 min (`warm()` after start),
+  status `learned` in `GET /admin/dovede/city`; switch `city.learned` (env `DOVEDE_CITY_LEARNED=0`); not for cities with
+  `ownDataset`.
   Korosten city questions (stage 1, `DovedePage/korosten/korostenCity.ts`): the page holds a city (`Malyn` / `Korosten`,
   URL `c=Korosten`) and remounts the search per city (one planner on screen); Korosten words in a question switch it.
   Places are `StopPlace` entries of Korosten stops plus folk names (`KOROSTEN_ALIASES`), answers are `intra` /

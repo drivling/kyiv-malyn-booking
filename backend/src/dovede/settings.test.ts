@@ -37,9 +37,9 @@ function fakePrisma() {
 
 const NOW = new Date('2026-11-19T08:00:00.000Z');
 
-test('перелік: 13 налаштувань у трьох групах, ключі унікальні, у кожного числа є межі', () => {
-  assert.equal(DOVEDE_SETTINGS.length, 13);
-  assert.equal(new Set(DOVEDE_SETTINGS.map((d) => d.key)).size, 13);
+test('перелік: 14 налаштувань у трьох групах, ключі унікальні, у кожного числа є межі', () => {
+  assert.equal(DOVEDE_SETTINGS.length, 14);
+  assert.equal(new Set(DOVEDE_SETTINGS.map((d) => d.key)).size, 14);
   assert.deepEqual([...new Set(DOVEDE_SETTINGS.map((d) => d.group))], ['ai', 'google', 'learning']);
   for (const d of DOVEDE_SETTINGS) if (d.kind === 'int') assert.ok(d.min != null && d.max != null && d.min <= d.max, d.key);
 });
@@ -112,7 +112,7 @@ test('HTTP: лише адмін; список із групами; одне зн
 
   const list = await request(server).get('/admin/dovede/settings').set('Authorization', AUTH);
   assert.equal(list.headers['cache-control'], 'private, no-store');
-  assert.equal(list.body.items.length, 13);
+  assert.equal(list.body.items.length, 14);
   assert.deepEqual(list.body.groups, { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' });
   assert.deepEqual(list.body.items.find((x: { key: string }) => x.key === 'learn.sharePct'), {
     key: 'learn.sharePct',
