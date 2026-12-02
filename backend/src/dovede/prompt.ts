@@ -12,7 +12,7 @@ import { MALYN_STREETS } from './streets';
 import type { DovedeSynonymEntry } from './synonyms';
 
 /** Міняти разом зі змістом промпту: видно в журналі DovedeQuery, щоб порівнювати розбори між версіями */
-export const PROMPT_VERSION = 'dovede-understand-v11';
+export const PROMPT_VERSION = 'dovede-understand-v12';
 
 /** Маршрут міського автобуса: id — ключ у базі, no — номер, який бачить людина («11/1») */
 export interface RouteLike {

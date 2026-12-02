@@ -10,6 +10,7 @@ import type { DovedeSynonymEntry } from './synonyms';
 import { PROMPT_VERSION, buildSystemPrompt, buildUserText, type KyivNow, type RouteLike } from './prompt';
 import { buildStopPlaces, type StopLike } from './stopPlaces';
 import { KOROSTEN_PROMPT_VERSION, buildKorostenSystemPrompt, korostenPlaceIds } from './korosten-prompt';
+import { LVIV_PROMPT_VERSION, buildLvivSystemPrompt, lvivPlaceIds } from './lviv-prompt';
 
 export const DEFAULT_DOVEDE_MODEL = 'claude-opus-5-5';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
@@ -29,8 +30,24 @@ export type UnderstandResult =
   | { ok: true; intent: TripIntent; model: string; latencyMs: number; usage: UnderstandUsage; promptVersion: string }
   | { ok: false; failure: UnderstandFailure; message: string; model: string; latencyMs: number; usage?: UnderstandUsage; promptVersion: string };
 
-/** Місто питання: Малин (за замовчуванням, з коридорами) чи Коростень (етап 2 — поїздки містом Коростенем) */
-export type UnderstandCity = 'Malyn' | 'Korosten';
+/** Місто питання: Малин (за замовчуванням, з коридорами), Коростень чи Львів (лише поїздки містом) */
+export type UnderstandCity = 'Malyn' | 'Korosten' | 'Lviv';
+
+/** Значення поля `city` запиту → місто питання; будь-що інше — Малин */
+export function understandCity(value: unknown): UnderstandCity {
+  return value === 'Korosten' || value === 'Lviv' ? value : 'Malyn';
+}
+
+/** Промпт, id місць і версія промпту міста питання */
+const CITY_PROMPTS: Record<Exclude<UnderstandCity, 'Malyn'>, { build: (stops: StopLike[], routes: RouteLike[]) => string; ids: (stops: StopLike[]) => Set<string>; version: string }> = {
+  Korosten: { build: buildKorostenSystemPrompt, ids: korostenPlaceIds, version: KOROSTEN_PROMPT_VERSION },
+  Lviv: { build: buildLvivSystemPrompt, ids: lvivPlaceIds, version: LVIV_PROMPT_VERSION },
+};
+
+/** id місць міста, які Claude може поставити у from / to */
+export function cityPlaceIds(city: UnderstandCity, stops: StopLike[]): Set<string> {
+  return city === 'Malyn' ? new Set(buildStopPlaces(stops).map((e) => e.place.id)) : CITY_PROMPTS[city].ids(stops);
+}
 
 /**
  * `stops` — зупинки міста з бази: Claude бачить їх усі, а `validateIntent` дозволяє їхні id. `city` — чий промпт:
@@ -84,12 +101,11 @@ export function createUnderstand(deps: { client: DovedeMessagesClient; model?: s
   const promptFor = (city: UnderstandCity, stops: StopLike[] | undefined, routes: RouteLike[] | undefined): Built => {
     const was = built.get(city);
     if (was && was.stops === stops && was.routes === routes) return was;
-    const korosten = city === 'Korosten';
     const next: Built = {
       stops,
       routes,
-      system: korosten ? buildKorostenSystemPrompt(stops ?? [], routes ?? []) : buildSystemPrompt(stops ?? [], routes ?? []),
-      stopIds: korosten ? korostenPlaceIds(stops ?? []) : new Set(buildStopPlaces(stops ?? []).map((e) => e.place.id)),
+      system: city === 'Malyn' ? buildSystemPrompt(stops ?? [], routes ?? []) : CITY_PROMPTS[city].build(stops ?? [], routes ?? []),
+      stopIds: cityPlaceIds(city, stops ?? []),
       routeIds: new Set((routes ?? []).map((r) => r.id)),
     };
     built.set(city, next);
@@ -99,7 +115,7 @@ export function createUnderstand(deps: { client: DovedeMessagesClient; model?: s
   return async (text, now, stops, routes, synonyms, city = 'Malyn') => {
     const { system, stopIds, routeIds } = promptFor(city, stops, routes);
     const started = clock();
-    const base = { model, promptVersion: city === 'Korosten' ? KOROSTEN_PROMPT_VERSION : PROMPT_VERSION };
+    const base = { model, promptVersion: city === 'Malyn' ? PROMPT_VERSION : CITY_PROMPTS[city].version };
     const fail = (failure: UnderstandFailure, message: string, usage?: UnderstandUsage): UnderstandResult => ({
       ok: false,
       failure,

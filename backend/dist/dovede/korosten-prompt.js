@@ -12,7 +12,7 @@ exports.buildKorostenSystemPrompt = buildKorostenSystemPrompt;
 const gazetteer_1 = require("./gazetteer");
 const korostenPlaces_1 = require("./korostenPlaces");
 /** Міняти разом зі змістом промпту: видно в журналі DovedeQuery (і відрізняє питання Коростеня від малинських) */
-exports.KOROSTEN_PROMPT_VERSION = 'dovede-understand-korosten-v1';
+exports.KOROSTEN_PROMPT_VERSION = 'dovede-understand-korosten-v2';
 /** id місць Коростеня, які Claude може поставити у from / to (браузер шукає місце за тим самим id) */
 function korostenPlaceIds(stops) {
     return new Set((0, korostenPlaces_1.korostenStopGroups)(stops).map((g) => g.id));

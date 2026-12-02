@@ -79,7 +79,9 @@ function fakePrisma(callsToday = 0): { prisma: PrismaClient; rows: Row[]; countW
           ? [{ id: 'st_0071', name: 'Поворот на Коновальця' }, { id: 'st_0160', name: '№5 т.3' }]
           : where.cityCode === 'Korosten'
             ? [{ id: 'st_1079', name: 'Міськлікарня' }, { id: 'st_1087', name: 'Пашини' }, { id: 'st_1088', name: 'Пашини (навпроти)' }]
-            : [],
+            : where.cityCode === 'Lviv'
+              ? [{ id: 'st_5004728', name: 'Залізничний вокзал' }, { id: 'st_5004853', name: 'Львівська політехніка' }]
+              : [],
     },
     transportRoute: {
       findMany: async ({ where }: { where: { cityCode: string; unreliable: boolean } }) =>
@@ -90,7 +92,9 @@ function fakePrisma(callsToday = 0): { prisma: PrismaClient; rows: Row[]; countW
             ]
           : where.cityCode === 'Korosten' && where.unreliable === false
             ? [{ id: '2b', shortName: '2-Б', fromName: 'Мельника', toName: 'Пашини' }]
-            : [],
+            : where.cityCode === 'Lviv' && where.unreliable === false
+              ? [{ id: 't01', shortName: 'Т01', fromName: 'Залізничний вокзал', toName: 'Погулянка' }]
+              : [],
     },
   } as unknown as PrismaClient;
   return { prisma, rows, countWhere, synonymRows };
@@ -192,11 +196,11 @@ test('місцевий розбір з чужим id не ламає запит:
   const res = await request(app)
     .post('/dovede/understand')
     .set('Authorization', AUTH)
-    .send({ text: 'з Львова на вокзал', local: { ...INTENT, from: { id: 'city.Lviv', text: 'Львова' } } });
+    .send({ text: 'з Одеси на вокзал', local: { ...INTENT, from: { id: 'city.Odesa', text: 'Одеси' } } });
   assert.equal(res.status, 200);
   const logged = rows[0].localIntent as TripIntent;
   assert.equal(logged.from, null);
-  assert.deepEqual(logged.unknown, ['Львова']);
+  assert.deepEqual(logged.unknown, ['Одеси']);
 });
 
 test('вимкнено (DOVEDE_ENABLED=0): 503 disabled, Claude не викликається, у журналі aiCalled немає', async () => {
@@ -590,11 +594,11 @@ test('місто в адмінці: лише адмін; зведення, кр�
   assert.equal((await request(app).get('/admin/dovede/city')).status, 401);
   // список міст навчання — з реєстру, лише адмінові; чуже місто — 400 з тим самим текстом, що й до реєстру
   assert.equal((await request(app).get('/admin/dovede/city/cities')).status, 401);
-  assert.deepEqual((await request(app).get('/admin/dovede/city/cities').set('Authorization', AUTH)).body, { cities: [{ code: 'Kyiv', name: 'Київ', genitive: 'Києва' }, { code: 'Zhytomyr', name: 'Житомир', genitive: 'Житомира' }, { code: 'Korosten', name: 'Коростень', genitive: 'Коростеня' }] });
+  assert.deepEqual((await request(app).get('/admin/dovede/city/cities').set('Authorization', AUTH)).body, { cities: [{ code: 'Kyiv', name: 'Київ', genitive: 'Києва' }, { code: 'Zhytomyr', name: 'Житомир', genitive: 'Житомира' }, { code: 'Korosten', name: 'Коростень', genitive: 'Коростеня' }, { code: 'Lviv', name: 'Львів', genitive: 'Львова' }] });
   const badCity = await request(app).get('/admin/dovede/city/demand?city=Malyn').set('Authorization', AUTH);
   assert.equal(badCity.status, 400);
-  assert.equal(badCity.body.error, 'city: Kyiv | Zhytomyr | Korosten; only: unanswered');
-  assert.equal((await request(app).get('/admin/dovede/city/quality?city=Malyn').set('Authorization', AUTH)).body.error, 'city: Kyiv або Zhytomyr або Korosten');
+  assert.equal(badCity.body.error, 'city: Kyiv | Zhytomyr | Korosten | Lviv; only: unanswered');
+  assert.equal((await request(app).get('/admin/dovede/city/quality?city=Malyn').set('Authorization', AUTH)).body.error, 'city: Kyiv або Zhytomyr або Korosten або Lviv');
   assert.equal((await request(app).post('/admin/dovede/city/archive').send({ action: 'archive' })).status, 401);
   assert.equal((await request(app).get('/admin/dovede/city').set('Authorization', AUTH)).body.callsToday, 3);
   assert.deepEqual((await request(app).post('/admin/dovede/city/learn').set('Authorization', AUTH)).body, { asked: 2, learned: 1 });
@@ -652,4 +656,26 @@ test('Коростень (етап 2): city=Korosten — зупинки й ма�
   await request(app).post('/dovede/understand').set('Authorization', AUTH).send({ text: 'з Києва в Малин' });
   assert.equal(seen[1].city, 'Malyn');
   assert.deepEqual((seen[1].stops as Array<{ id: string }>).map((s) => s.id), ['st_0071', 'st_0160']);
+});
+
+test('Львів (Docs/lviv-transport-2026-12.md, фаза 2): city=Lviv — зупинки й маршрути Львова, без синонімів; місцевий намір з id Львова не відкидається', async () => {
+  const { prisma, rows, synonymRows } = fakePrisma();
+  synonymRows.push({ id: 1, phrase: 'епіцентр', placeId: 'st_0071' });
+  const seen: Array<{ stops: unknown; routes: unknown; synonyms: unknown; city: unknown }> = [];
+  const lvivIntent: TripIntent = { ...INTENT, from: { id: 'st_5004728', text: 'з вокзалу' }, to: { id: 'st_5004853', text: 'до Політехніки' }, routes: ['t01'] };
+  const app = await appWith({
+    prisma,
+    understand: async (_text, _now, stops, routes, synonyms, city) => {
+      seen.push({ stops, routes, synonyms, city });
+      return { ...okResult(lvivIntent), promptVersion: 'dovede-understand-lviv-v1' };
+    },
+  });
+  const res = await request(app).post('/dovede/understand').set('Authorization', AUTH).send({ text: 'трамваєм з вокзалу до Політехніки', local: lvivIntent, city: 'Lviv' });
+  assert.equal(res.status, 200);
+  assert.equal(seen[0].city, 'Lviv');
+  assert.deepEqual((seen[0].stops as Array<{ id: string }>).map((s) => s.id), ['st_5004728', 'st_5004853']);
+  assert.deepEqual((seen[0].routes as Array<{ id: string; no: string }>).map((r) => [r.id, r.no]), [['t01', 'Т01']]);
+  assert.deepEqual(seen[0].synonyms, []);
+  const local = rows[0].localIntent as TripIntent;
+  assert.deepEqual([local.from?.id, local.to?.id, local.routes], ['st_5004728', 'st_5004853', ['t01']], 'місцевий намір перевірено зупинками й маршрутами Львова');
 });

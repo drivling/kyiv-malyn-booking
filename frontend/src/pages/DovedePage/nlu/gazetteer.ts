@@ -4,7 +4,7 @@
  * конкретніші основи стоять раніше («житомирськ» перед «житомир», «малинівк» перед «малин»).
  * У фазі 2 той самий список іде в системний промпт Claude, тому id стабільні.
  */
-export type PlaceCity = 'Kyiv' | 'Malyn' | 'Zhytomyr' | 'Korosten' | 'Irpin' | 'Bucha';
+export type PlaceCity = 'Kyiv' | 'Malyn' | 'Zhytomyr' | 'Korosten' | 'Irpin' | 'Bucha' | 'Lviv';
 
 export interface GazetteerPlace {
   id: string;
@@ -31,6 +31,7 @@ export const CITY_LABEL: Record<PlaceCity, string> = {
   Korosten: 'Коростень',
   Irpin: 'Ірпінь',
   Bucha: 'Буча',
+  Lviv: 'Львів',
 };
 
 export const PLACES: GazetteerPlace[] = [
@@ -60,6 +61,8 @@ export const PLACES: GazetteerPlace[] = [
   { id: 'city.Korosten', city: 'Korosten', label: 'Коростень', stems: ['коростен', 'korosten'], isCity: true },
   { id: 'city.Irpin', city: 'Irpin', label: 'Ірпінь', stems: ['ірпін', 'ирпен', 'irpin'], isCity: true },
   { id: 'city.Bucha', city: 'Bucha', label: 'Буча', stems: ['буча', 'бучі', 'бучу', 'буче', 'bucha'], isCity: true },
+  // Львів — окреме місто «Доведе» (режим міста `c=Lviv`, DovedePage/lviv/); з Малина туди дороги сторінка не знає
+  { id: 'city.Lviv', city: 'Lviv', label: 'Львів', stems: ['львів', 'львов', 'lviv', 'lvov'], isCity: true, locative: ['львові', 'львове'] },
   { id: 'city.Malyn', city: 'Malyn', label: 'Малин', stems: ['малин', 'malyn', 'malin'], isCity: true, locative: ['малині', 'малине'] },
   { id: 'city.Kyiv', city: 'Kyiv', label: 'Київ', stems: ['київ', 'києв', 'киев', 'кієв', 'kyiv', 'kiev', 'кив'], isCity: true, locative: ['києві', 'киеве'] },
 ];

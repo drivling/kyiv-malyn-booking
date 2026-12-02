@@ -13,11 +13,14 @@ export const EXAMPLES_DEFAULT: readonly string[] = [
 
 export const KOROSTEN_EXAMPLES_DEFAULT: readonly string[] = ['З Пашин до міськлікарні', 'Від Гастелло до вокзалу', 'Коли №4 на Грозине', 'З Чолівки на ринок'];
 
+/** Львів (Docs/lviv-transport-2026-12.md, фаза 2): лише типові — в адмінці їх поки не міняють */
+export const LVIV_EXAMPLES_DEFAULT: readonly string[] = ['З вокзалу до Політехніки', 'Від Шувару до площі Ринок', 'Коли трамвай 1 з вокзалу', 'З Університету до Кінг Кросс'];
+
 let malyn: readonly string[] = EXAMPLES_DEFAULT;
 let korosten: readonly string[] = KOROSTEN_EXAMPLES_DEFAULT;
 
-/** Приклади, що діють зараз: для сторінки Малина чи Коростеня */
-export const pageExamples = (forKorosten = false): readonly string[] => (forKorosten ? korosten : malyn);
+/** Приклади, що діють зараз: для сторінки Малина, Коростеня (`true` чи 'Korosten') чи Львова ('Lviv') */
+export const pageExamples = (city: boolean | string = false): readonly string[] => (city === 'Lviv' ? LVIV_EXAMPLES_DEFAULT : city === true || city === 'Korosten' ? korosten : malyn);
 
 const list = (v: unknown): string[] | null => {
   if (!Array.isArray(v)) return null;

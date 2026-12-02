@@ -45,6 +45,7 @@ exports.POINT_LABEL = {
     'kyiv.borshch': 'платформа «Борщагівка»',
     'zhytomyr.avtovokzal': 'автовокзал Житомир-1',
     'korosten.vokzal': 'залізничний вокзал Коростеня',
+    'lviv.vokzal': 'головний залізничний вокзал Львова',
 };
 exports.DAY_TYPES = ['weekday', 'saturday', 'sunday'];
 exports.DEFAULT_FRESH_DAYS = 30;
@@ -194,6 +195,9 @@ function usableName(name) {
 function siteForm(city, name) {
     if (looksLikeMetro(name))
         return null;
+    // місто без коридору (Львів): сторінка шле слова людини як є
+    if ((0, learn_cities_1.learnCity)(city).noCorridor)
+        return name;
     const form = (0, cityDetail_1.detailForm)(city, name);
     if (!form)
         return null;

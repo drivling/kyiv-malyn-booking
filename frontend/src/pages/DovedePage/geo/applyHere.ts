@@ -17,7 +17,7 @@ export type HereOutcome =
 
 export interface ApplyHereOptions {
   /** місто, відкрите на сторінці */
-  pageCity: 'Malyn' | 'Korosten';
+  pageCity: 'Malyn' | 'Korosten' | 'Lviv';
   /** чи знайдуться ці слова про Коростень у наших даних (`korostenSpot`) — інакше їх питали б у сервера, а там Google */
   isLocalKorosten?: (words: string) => boolean;
 }
@@ -41,8 +41,8 @@ export function applyHere(intent: TripIntent, fix: HereFix | null, opts: ApplyHe
 
   switch (fix.city) {
     case 'Malyn':
-      // людина в Малині, а сторінка — Коростеня: місто сторінка вибирає раніше (`run`); тут — стара поведінка
-      if (opts.pageCity === 'Korosten') return skip;
+      // людина в Малині, а сторінка — Коростеня чи Львова: місто сторінка вибирає раніше (`run`); тут — стара поведінка
+      if (opts.pageCity !== 'Malyn') return skip;
       // «до Малина», а людина вже в Малині — питання не про це
       if (to.isCity && to.city === 'Malyn') return skip;
       return used(here);
@@ -56,6 +56,11 @@ export function applyHere(intent: TripIntent, fix: HereFix | null, opts: ApplyHe
       // сторінка Малина, людина в Коростені, куди — у Малин: коридор від точки людини (коростенським планувальником)
       if (to.city !== 'Malyn') return skip;
       return used({ id: 'city.Korosten', text: 'Коростень (де я зараз)', detail: HERE_DETAIL });
+    }
+    case 'Lviv': {
+      // лише на сторінці Львова; інший кінець словами (не зупинка) питали б у сервера разом із «звідки» — не підставляємо
+      if (opts.pageCity !== 'Lviv' || intent.to.id === 'city.Lviv') return skip;
+      return used(here);
     }
     case 'Kyiv':
     case 'Zhytomyr':

@@ -78,7 +78,9 @@ function korostenNameWords(name) {
  * `same` — ті самі значущі слова, що в назві зупинки, у дужках її назви («Гастелло») чи в народній назві;
  * `contains` — назва містить усі слова зупинки («Загальноосвітня школа №1» → «Школа №1»), як фраза в розборі сторінки.
  */
-function korostenStopForName(stops, name, how = 'same') {
+function korostenStopForName(stops, name, how = 'same', 
+// народні назви міста: Коростеня типово, Львова — `LVIV_ALIASES` (lvivPlaces.ts)
+aliases = exports.KOROSTEN_ALIASES) {
     const want = new Set(korostenNameWords(name));
     if (!want.size)
         return null;
@@ -88,7 +90,7 @@ function korostenStopForName(stops, name, how = 'same') {
         for (const id of g.stopIds)
             for (const m of (nameOf.get(id) ?? '').matchAll(/\(([^)]*)\)/g))
                 forms.push(korostenNameWords(m[1]));
-        for (const a of exports.KOROSTEN_ALIASES)
+        for (const a of aliases)
             if (g.stopIds.includes(a.stopId))
                 for (const p of a.phrases)
                     forms.push(korostenNameWords(p));

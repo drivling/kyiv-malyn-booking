@@ -52,8 +52,8 @@ export function hereLabel(fix: HereFix): string {
   return fix.address ? `${fix.address} (ви тут)` : fix.imprecise ? 'де ви зараз (приблизно)' : 'де ви зараз';
 }
 
-/** Місце `here` — лише в Малині й Коростені, де свій планувальник веде від точки пішки */
+/** Місце `here` — лише в Малині, Коростені й Львові, де свій планувальник веде від точки пішки */
 export function herePlace(): GazetteerPlace | undefined {
-  if (!current || (current.city !== 'Malyn' && current.city !== 'Korosten')) return undefined;
+  if (!current || (current.city !== 'Malyn' && current.city !== 'Korosten' && current.city !== 'Lviv')) return undefined;
   return { id: HERE_ID, city: current.city, label: hereLabel(current), stems: [], latLng: [current.lat, current.lng] };
 }

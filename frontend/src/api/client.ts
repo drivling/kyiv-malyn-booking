@@ -1075,8 +1075,8 @@ class ApiClient {
     text: string,
     local: import('@/pages/DovedePage/nlu/types').TripIntent,
     timeoutMs = 9000,
-    /** Коростень (етап 2) — свій промпт і зупинки на сервері; без міста — Малин */
-    city?: 'Korosten',
+    /** Коростень чи Львів — свій промпт і зупинки на сервері; без міста — Малин */
+    city?: 'Korosten' | 'Lviv',
   ): Promise<import('@/pages/DovedePage/nlu/types').DovedeUnderstanding | null> {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);

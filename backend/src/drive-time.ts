@@ -23,6 +23,7 @@ const CITY_ADDRESS: Record<string, string> = {
   Korosten: 'Коростень, Житомирська область, Україна',
   Irpin: 'Ірпінь, Київська область, Україна',
   Bucha: 'Буча, Київська область, Україна',
+  Lviv: 'Львів, Україна',
 };
 
 export interface DriveTime {

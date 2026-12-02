@@ -28,6 +28,7 @@ const CITY_ADDRESS = {
     Korosten: 'Коростень, Житомирська область, Україна',
     Irpin: 'Ірпінь, Київська область, Україна',
     Bucha: 'Буча, Київська область, Україна',
+    Lviv: 'Львів, Україна',
 };
 function driveTimeDailyCap(env = process.env) {
     const raw = (env.DRIVE_TIME_DAILY_CAP ?? '').trim();

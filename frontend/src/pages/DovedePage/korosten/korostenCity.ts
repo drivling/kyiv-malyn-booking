@@ -9,13 +9,14 @@
  * містом `Korosten`; фрази зупинок `parseLocal` перевіряє раніше за кураторський словник Малина, тож «вокзал», «центр»,
  * «ринок» тут — коростенські. Що все ж дійшло з малинського словника, `remapForKorosten` переводить або відкидає.
  */
-import type { GazetteerPlace } from '../nlu/gazetteer';
+import type { GazetteerPlace, PlaceCity } from '../nlu/gazetteer';
 import type { StopLike, StopPlace } from '../nlu/stopPlaces';
 import { resolvePlace } from '../nlu/places';
 import { tokenize } from '../nlu/normalize';
 import { DETAIL_FROM_PREPS, FROM_PREPS, NOT_DETAIL_RE, TO_PREPS, nominative } from '../nlu/cityDetail';
 import type { ParseSpan, PlaceRef, TripIntent } from '../nlu/types';
 import type { CityEndRef, TripShape } from '../compose/composeStories';
+import type { CityCode } from '../compose/types';
 import { KOROSTEN_ALIASES, korostenStopGroups } from './korostenPlaces';
 import { korostenSpot } from './korostenStreets';
 
@@ -48,16 +49,21 @@ function phraseWords(text: string): string[] {
  * `KOROSTEN_ALIASES`; довші фрази — першими, як у `buildStopPlaces`. Усі записи однієї зупинки ділять одне місце.
  */
 export function buildKorostenPlaces(stops: StopLike[]): StopPlace[] {
+  return buildOwnCityPlaces(stops, KOROSTEN, KOROSTEN_ALIASES);
+}
+
+/** Те саме для будь-якого міста зі своїм датасетом (Коростень, Львів): зупинки міста й його народні назви */
+export function buildOwnCityPlaces(stops: StopLike[], city: PlaceCity, aliases: ReadonlyArray<{ stopId: string; phrases: string[] }>): StopPlace[] {
   const places = new Map<string, GazetteerPlace>();
   const out: StopPlace[] = [];
   for (const g of korostenStopGroups(stops)) {
-    const place: GazetteerPlace = { id: g.id, city: KOROSTEN, label: g.label, stems: [], stopIds: g.stopIds };
+    const place: GazetteerPlace = { id: g.id, city, label: g.label, stems: [], stopIds: g.stopIds };
     for (const id of g.stopIds) places.set(id, place);
     const words = phraseWords(g.label);
     // номер у назві обовʼязковий («Київська, 1-А» — не просто «Київська», «Школа №8» — не будь-яка школа)
     if (words.some((w) => !NUMBER_RE.test(w))) out.push({ place, words, strictNumbers: words.some((w) => NUMBER_RE.test(w)) });
   }
-  for (const alias of KOROSTEN_ALIASES) {
+  for (const alias of aliases) {
     const place = places.get(alias.stopId);
     if (!place) continue;
     for (const phrase of alias.phrases) {
@@ -229,7 +235,7 @@ const MAX_PLACE_WORDS = 5;
 /** Назва міста у відмінках (не прикметник «коростенський») */
 const CITY_WORD_RE = /^коростен(ь|я|і|ю|ем)$/;
 
-interface SaidPlace {
+export interface SaidPlace {
   role: 'from' | 'to';
   /** слова людини як є (для підсвітки й невідомих слів) */
   raw: string;
@@ -241,7 +247,7 @@ interface SaidPlace {
  * Місця, названі словами після «з / від» і «до / на / в»: до пʼяти слів до наступного прийменника чи слова про час і
  * транспорт. Місто тут мається на увазі (режим Коростеня), тому назви міста не шукаємо.
  */
-export function saidPlaces(text: string): SaidPlace[] {
+export function saidPlaces(text: string, cityWord: RegExp = CITY_WORD_RE): SaidPlace[] {
   const toks = tokenize(text);
   const out: SaidPlace[] = [];
   for (let i = 0; i < toks.length - 1; i++) {
@@ -255,7 +261,7 @@ export function saidPlaces(text: string): SaidPlace[] {
     }
     if (j === i + 1) continue;
     // «у Коростені», «до Коростеня» — саме місто, а не місце в ньому
-    if (toks.slice(i + 1, j).every((t) => CITY_WORD_RE.test(t.n))) continue;
+    if (toks.slice(i + 1, j).every((t) => cityWord.test(t.n))) continue;
     const raw = text.slice(toks[i + 1].start, toks[j - 1].end).replace(/\s+/g, ' ').trim();
     // місце — це хоча б одне слово з літер (не «на 9», не «до 5»)
     if (!/\p{L}{3,}/u.test(raw)) continue;
@@ -273,9 +279,14 @@ const covers = (ref: PlaceRef | null, raw: string): boolean => Boolean(ref) && r
  * а коли її немає — єдине невідоме слово розбору (так його віддає і Claude). Кінці, які словник знає, не чіпаємо.
  */
 export function withKorostenWords(intent: TripIntent, text: string): TripIntent {
+  return withCityWords(intent, text, 'city.Korosten', CITY_WORD_RE);
+}
+
+/** Те саме для будь-якого міста зі своїм датасетом: `cityId` — місто, до якого йдуть слова; `cityWord` — назва міста у відмінках */
+export function withCityWords(intent: TripIntent, text: string, cityId: string, cityWord: RegExp): TripIntent {
   if (intent.from && intent.to) return intent;
   if (intent.intent === 'route' || intent.intent === 'price' || intent.intent === 'contact' || intent.intent === 'other') return intent;
-  const said = saidPlaces(text).filter((p) => !covers(intent.from, p.raw) && !covers(intent.to, p.raw));
+  const said = saidPlaces(text, cityWord).filter((p) => !covers(intent.from, p.raw) && !covers(intent.to, p.raw));
   let from = intent.from;
   let to = intent.to;
   const used: string[] = [];
@@ -283,14 +294,14 @@ export function withKorostenWords(intent: TripIntent, text: string): TripIntent 
     const p = said.find((x) => x.role === role);
     if (!p) return null;
     used.push(p.raw.toLowerCase());
-    return { id: 'city.Korosten', text: p.raw, detail: p.words };
+    return { id: cityId, text: p.raw, detail: p.words };
   };
   if (!from) from = take('from');
   if (!to) to = take('to');
   // фрази немає, а невідоме слово одне й порожній кінець один — це воно
   if (intent.unknown.length === 1 && !used.length && Boolean(from) !== Boolean(to)) {
     const word = intent.unknown[0].replace(/\s+/g, ' ').trim();
-    const ref: PlaceRef = { id: 'city.Korosten', text: word, detail: word.replace(/[\p{L}'’ʼ]+/gu, nominative) };
+    const ref: PlaceRef = { id: cityId, text: word, detail: word.replace(/[\p{L}'’ʼ]+/gu, nominative) };
     if (word.length >= 2) {
       used.push(word.toLowerCase());
       if (!from) from = ref;
@@ -315,19 +326,27 @@ export function remapForKorosten(intent: TripIntent, text?: string): TripIntent 
 
 /** Форма відповіді для питання в Коростені: поїздка містом, картка маршруту або уточнення */
 export function korostenShape(intent: TripIntent): TripShape {
-  // місце словами (`city.Korosten` + `detail`) — не зупинка; адресу з наших даних (вулиця, будинок) планувальник
+  return ownCityShape(intent, { cityId: 'city.Korosten', far: 'Korosten', spot: korostenSpot });
+}
+
+/**
+ * Те саме для будь-якого міста зі своїм датасетом: `cityId` — місто місця словами, `far` — місто для сервера,
+ * `spot` — адреса чи орієнтир з наших даних (у Львова їх ще нема — завжди null)
+ */
+export function ownCityShape(intent: TripIntent, city: { cityId: string; far: CityCode; spot: (words: string) => GazetteerPlace | null }): TripShape {
+  // місце словами (`city.<місто>` + `detail`) — не зупинка; адресу з наших даних (вулиця, будинок) планувальник
   // веде сам як точку, решту слів питаємо в сервера
   const stop = (ref: PlaceRef | null): GazetteerPlace | null => {
     const p = ref ? resolvePlace(ref.id) ?? null : null;
     if (p && !p.isCity) return p;
-    const words = ref?.id === 'city.Korosten' ? (ref.detail ?? '').trim() : '';
-    return words ? korostenSpot(words) : null;
+    const words = ref?.id === city.cityId ? (ref.detail ?? '').trim() : '';
+    return words ? city.spot(words) : null;
   };
   const end = (ref: PlaceRef | null): CityEndRef | null => {
     const p = stop(ref);
     // адреса з наших даних серверу не потрібна: коли другий кінець — слова, вона теж іде словами
     if (p) return p.latLng && !p.stopIds?.length ? { words: (ref?.detail ?? p.label).trim() } : { id: p.id };
-    const words = ref?.id === 'city.Korosten' ? (ref.detail ?? '').trim() : '';
+    const words = ref?.id === city.cityId ? (ref.detail ?? '').trim() : '';
     return words ? { words } : null;
   };
   const from = stop(intent.from);
@@ -341,7 +360,7 @@ export function korostenShape(intent: TripIntent): TripShape {
   const a = end(intent.from);
   const b = end(intent.to);
   if (a && b && ((!from && 'words' in a) || (!to && 'words' in b)) && !('words' in a && 'words' in b && a.words.toLowerCase() === b.words.toLowerCase())) {
-    return { kind: 'city', far: 'Korosten', from: a, to: b };
+    return { kind: 'city', far: city.far, from: a, to: b };
   }
   if (intent.unknown.length && (!from || !to)) return { kind: 'unknown_place', words: intent.unknown };
   if (!to) return { kind: 'ask_to' };

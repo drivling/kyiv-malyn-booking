@@ -3,6 +3,7 @@ import { cityModeName, clock } from '../compose/narrate';
 import { ridePhrase } from '../compose/cityTransit';
 import { maskSenderNameForDisplay } from '@/utils/nameMask';
 import type { Story, StoryLeg } from '../compose/types';
+import { vehiclesText } from '../compose/vehicle';
 
 type IntercityLeg = Extract<StoryLeg, { kind: 'intercity' }>;
 type BusLeg = Extract<StoryLeg, { kind: 'bus' }>;
@@ -61,7 +62,7 @@ export function storySummary(story: Story): { title: string; sub: string; time: 
     const rest = train && busNo ? `з метро й автобусом №${busNo}` : train ? 'з метро' : busNo ? `далі автобус №${busNo}` : 'без пересадок';
     return { title: `Міська електричка ${ring.ride.train}`, sub: [`${clock(ring.depMins)} з платформи «${ring.ride.from.name}»`, rest, price].filter(Boolean).join(' · '), time };
   }
-  const title = story.mode === 'elektrichka' ? 'Електричка' : story.mode === 'marshrutka' ? 'Маршрутка' : `Автобус №${bus.map((b) => routeNoIn(b.city, b.routeId)).join(' → №') || ''}`;
+  const title = story.mode === 'elektrichka' ? 'Електричка' : story.mode === 'marshrutka' ? 'Маршрутка' : bus.length ? vehiclesText(bus.map((b) => routeNoIn(b.city, b.routeId)), ' → ', { capital: true }) : 'Автобус №';
   const parts: string[] = [];
   if (ic) parts.push(`${clock(ic.boardMins, ic.boardApprox)} ${ic.boardLabel}`);
   else if (bus[0]) parts.push(`о ${clock(bus[0].depMins)}`);

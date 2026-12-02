@@ -2,6 +2,7 @@ import { addDays } from '../nlu/parseLocal';
 import { placeLabel } from '../nlu/gazetteer';
 import { resolvePlace } from '../nlu/places';
 import type { KyivNow, PlaceRef, TripIntent } from '../nlu/types';
+import { vehiclesText } from '../compose/vehicle';
 
 const DOW = ['неділю', 'понеділок', 'вівторок', 'середу', 'четвер', 'пʼятницю', 'суботу'];
 const DOW_NOM = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', 'пʼятниця', 'субота'];
@@ -40,8 +41,8 @@ const MODE = { marshrutka: 'маршруткою', elektrichka: 'електри�
 
 /** `routeNos` — номери названих маршрутів для показу («5», «11/1») */
 export function modeLabel(modes: TripIntent['modes'], routeNos: string[] = [], avoidNos: string[] = []): { text: string; guessed: boolean } {
-  if (routeNos.length) return { text: `автобусом №${routeNos.join(', №')}`, guessed: false };
-  if (avoidNos.length) return { text: `автобусом, крім №${avoidNos.join(', №')}`, guessed: false };
+  if (routeNos.length) return { text: vehiclesText(routeNos, ', ', { how: 'with' }), guessed: false };
+  if (avoidNos.length) return { text: `${vehiclesText(avoidNos, ', ', { how: 'with' }).replace(' №', ', крім №')}`, guessed: false };
   if (!modes.length) return { text: 'будь-яким транспортом', guessed: true };
   return { text: modes.map((m) => MODE[m]).join(' або '), guessed: false };
 }

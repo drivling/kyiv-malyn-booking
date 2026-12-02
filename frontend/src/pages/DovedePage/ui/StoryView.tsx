@@ -5,6 +5,7 @@ import { routeColorStyleIn } from '@/pages/LocalTransportPage/routeColors';
 import { routeNoIn } from '@/utils/routeNames';
 import { transportProfile } from '@/site/transportCity';
 import { clock } from '../compose/narrate';
+import { vehicleOf, vehiclesText } from '../compose/vehicle';
 import type { Story, StoryLeg } from '../compose/types';
 import { FlapTime } from './FlapTime';
 import { durationText, metersText, stopsText } from './format';
@@ -117,14 +118,14 @@ function busHref(l: BusLeg, date: string): string {
 
 function BusCard({ l, date, stopName }: { l: BusLeg; date: string; stopName: (id: string) => string }) {
   const no = routeNoIn(l.city, l.routeId);
-  const label = `Автобус №${no} о ${clock(l.depMins)}: розклад і зупинки`;
+  const label = `${vehiclesText([no], '', { capital: true })} о ${clock(l.depMins)}: розклад і зупинки`;
   const body = (
     <>
       <span className="dv-card__top">
         <span className="dv-badge" style={routeColorStyleIn(l.city, l.routeId)}>
           №{no}
         </span>
-        <span className="dv-card__title">{l.city ? `Автобус ${transportProfile(l.city).nameGenitive}` : 'Міський автобус'} о {clock(l.depMins)}</span>
+        <span className="dv-card__title">{l.city ? `Автобус ${transportProfile(l.city).nameGenitive}` : `Міський ${vehicleOf(no).word}`} о {clock(l.depMins)}</span>
       </span>
       <span className="dv-stops">
         <b>{l.fromName ?? stopName(l.fromStopId)}</b> → <b>{l.toName ?? stopName(l.toStopId)}</b>

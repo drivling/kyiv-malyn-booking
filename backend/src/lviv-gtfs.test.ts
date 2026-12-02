@@ -104,6 +104,8 @@ describe('lviv-gtfs: назви, id, вид транспорту', () => {
   it('прибирає код зупинки в дужках, транслітерує номер, тролейбус — за «Тр»', () => {
     expect(cleanLvivName('Галицьке перехрестя (593)')).toBe('Галицьке перехрестя');
     expect(cleanLvivName('Вул. Під Дубом (7) ')).toBe('Вул. Під Дубом');
+    expect(cleanLvivName('Погулянка (197-01)')).toBe('Погулянка');
+    expect(cleanLvivName('Пасічна (286-1)')).toBe('Пасічна');
     expect(lvivRouteId('А08а')).toBe('a08a');
     expect(lvivRouteId('Тр22')).toBe('tr22');
     expect(lvivRouteId('Т01')).toBe('t01');

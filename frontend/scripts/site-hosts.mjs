@@ -86,8 +86,7 @@ export const SITES = {
     cityNameUk: 'Львів',
     cityNameUkGenitive: 'Львова',
     cityNameUkLocative: 'Львові',
-    /** Джерело даних міського транспорту (підвал сторінок /transport*): GTFS «Львівавтодору», оновлюється сам */
-    transportSources: [{ href: 'https://track.ua-gis.com', label: 'Розклад: Львівавтодор (track.ua-gis.com)' }],
+    // Джерела в підвалі не називаємо — «дані мої» (рішення власника 2026-12-02), як у «Доведе»
     isPrimary: false,
     active: false,
     // Міський транспорт з GTFS власника, оновлюється сервером (backend/src/lviv-gtfs-sync.ts)
