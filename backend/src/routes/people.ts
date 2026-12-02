@@ -4,14 +4,15 @@
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
  * - вкладка «Люди» (лише адмін, people/admin.ts): GET /admin/people (список), /admin/people/overview (плитки й розподіли
- *   першого візиту), /admin/people/:id (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані
- *   номери відфільтрованих людей). Фільтр — однаковий рядок запиту для всіх.
+ *   першого візиту), /admin/people/places (усі місця бази з назвами — список фільтра «Місце»), /admin/people/:id
+ *   (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані номери відфільтрованих людей).
+ *   Фільтр — однаковий рядок запиту для списку, плиток і вивантаження. Зупинки всюди — назвами з датасету міста.
  */
 import { Router, type Request } from 'express';
 import type { PrismaClient } from '@prisma/client';
 import { parsePeopleBatch, verifyPeopleSignature } from '../people/ingest';
 import { linkIdentities, linkPhone, recordPeopleEvents } from '../people/store';
-import { audienceCsv, audiencePhones, listPeople, parsePeopleFilter, parsePeopleSort, peopleOverview, personHistory } from '../people/admin';
+import { audienceCsv, audiencePhones, listPeople, parsePeopleFilter, parsePeopleSort, peopleOverview, peoplePlaces, personHistory } from '../people/admin';
 import { requireAdmin } from '../middleware/require-admin';
 
 export type PeopleRouterDeps = { prisma: PrismaClient; ingestSecret?: () => string | undefined };
@@ -71,6 +72,14 @@ export function createPeopleRouter(deps: PeopleRouterDeps): Router {
   r.get('/admin/people/overview', requireAdmin, async (req, res, next) => {
     try {
       res.json(await peopleOverview(deps.prisma, filterOf(req)));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/admin/people/places', requireAdmin, async (_req, res, next) => {
+    try {
+      res.json({ places: await peoplePlaces(deps.prisma) });
     } catch (e) {
       next(e);
     }

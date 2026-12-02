@@ -80,7 +80,8 @@ function eltrainPageLabel(url: string): string {
 export const AdminPage: React.FC = () => {
   const navigate = useNavigate();
   // `section` — другий сегмент адреси (/admin/dovede/questions, /admin/referrals/photos, /admin/lunch/menu,
-  // /admin/promo/reminders, /admin/route-schedule/gps); його читають «Доведе», «Реферали», «Столова», «Реклама» й «Графік транспорту»
+  // /admin/promo/reminders, /admin/route-schedule/gps, /admin/people/audience); його читають «Доведе», «Реферали», «Столова»,
+  // «Реклама», «Графік транспорту» й «Люди»
   const { tab: tabSlug, section } = useParams<{ tab?: string; section?: string }>();
   const activeTab: Tab = (tabSlug && SLUG_TO_TAB[tabSlug]) || DEFAULT_TAB;
   // Місто транспортних вкладок (?city=); між ними переходить разом із вкладкою
@@ -705,7 +706,7 @@ export const AdminPage: React.FC = () => {
 
         {activeTab === 'data' && <PersonsTab />}
 
-        {activeTab === 'people' && <PeopleTab />}
+        {activeTab === 'people' && <PeopleTab section={section} />}
 
         {activeTab === 'personArchive' && <PersonArchiveTab />}
 

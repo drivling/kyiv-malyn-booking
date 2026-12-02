@@ -82,7 +82,7 @@ test('аудиторія: лише українські номери, без п�
 
 test('маршрути вкладки «Люди» — лише для адміна', async () => {
   const server = await listenLocal(createApp({ prisma: {} as unknown as PrismaClient, adminPassword: 'people-admin-test' }));
-  for (const path of ['/admin/people', '/admin/people/overview', '/admin/people/5', '/admin/people/audience.csv']) {
+  for (const path of ['/admin/people', '/admin/people/overview', '/admin/people/places', '/admin/people/5', '/admin/people/audience.csv']) {
     await request(server).get(path).expect(401);
   }
 });

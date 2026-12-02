@@ -4,6 +4,10 @@
  *
  * Час першого візиту (дата, година, день тижня) рахується за Києвом. Фільтр — рядок запиту (`parsePeopleFilter`),
  * той самий для списку, плиток і вивантаження, тож вивантажується рівно те, що видно у вкладці.
+ *
+ * Події сайту транспорту несуть лише id зупинки (`st_…`), тож назву зупинки вкладка бере з датасету міста події
+ * (`TransportStop` за `cityCode` + id) у момент показу: перейменована зупинка одразу видна під новою назвою, а
+ * видалена лишається id-шником. Заклади LiveShop приходять уже з назвою.
  */
 import crypto from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
@@ -121,6 +125,10 @@ export function peopleWhere(f: PeopleFilter, now = new Date()): Prisma.Sql {
 }
 
 const FROM = Prisma.sql`FROM "PeopleVisitor" v LEFT JOIN "Person" p ON p.id = v."personId"`;
+/** Зупинка першого візиту людини `v` у датасеті її міста — для назви замість id */
+const FIRST_STOP = Prisma.sql`LEFT JOIN "TransportStop" s ON v."firstPlaceType" = 'stop' AND s."cityCode" = v."firstCity" AND s.id = v."firstPlaceId"`;
+/** Зупинка події `e` у датасеті міста події */
+const EVENT_STOP = Prisma.sql`LEFT JOIN "TransportStop" s ON e."placeType" = 'stop' AND s."cityCode" = e."cityCode" AND s.id = e."placeId"`;
 
 const ORDER: Record<PeopleSort, Prisma.Sql> = {
   last: Prisma.sql`v."lastSeenAt" DESC, v.id DESC`,
@@ -159,10 +167,11 @@ export async function listPeople(
   const offset = Math.max(opts.offset ?? 0, 0);
   const [rows, count] = await Promise.all([
     db.$queryRaw<PeopleRow[]>`
-      SELECT v.id, v."firstSeenAt", v."firstSource", v."firstKind", v."firstPlaceType", v."firstPlaceId", v."firstPlaceName",
+      SELECT v.id, v."firstSeenAt", v."firstSource", v."firstKind", v."firstPlaceType", v."firstPlaceId",
+             coalesce(v."firstPlaceName", s.name) AS "firstPlaceName",
              v."firstCity", v."lastSeenAt", v."events", v."activeDays", v."sources", v."kinds", v."cities", v."personId",
              p."fullName", p."phoneNormalized" AS phone
-      ${FROM} WHERE ${where} ORDER BY ${ORDER[opts.sort ?? 'last']} LIMIT ${limit} OFFSET ${offset}`,
+      ${FROM} ${FIRST_STOP} WHERE ${where} ORDER BY ${ORDER[opts.sort ?? 'last']} LIMIT ${limit} OFFSET ${offset}`,
     db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n ${FROM} WHERE ${where}`,
   ]);
   return { total: count[0]?.n ?? 0, rows };
@@ -180,7 +189,7 @@ export type PeopleOverview = {
   byWeekday: number[];
   byDay: Array<{ day: string; n: number }>;
   byFirstKind: Array<{ kind: string; n: number }>;
-  byFirstPlace: Array<{ placeType: string | null; placeId: string; placeName: string | null; n: number }>;
+  byFirstPlace: Array<{ placeType: string | null; placeId: string; placeName: string | null; city: string | null; n: number }>;
   /** Що є в базі — для списків фільтрів */
   kinds: string[];
   sources: string[];
@@ -205,9 +214,10 @@ export async function peopleOverview(db: PrismaClient, f: PeopleFilter, now = ne
       GROUP BY 1 ORDER BY 1 DESC LIMIT 60`,
     db.$queryRaw<Array<{ kind: string; n: number }>>`
       SELECT v."firstKind" AS kind, count(*)::int AS n ${FROM} WHERE ${where} GROUP BY 1 ORDER BY 2 DESC`,
-    db.$queryRaw<Array<{ placeType: string | null; placeId: string; placeName: string | null; n: number }>>`
-      SELECT v."firstPlaceType" AS "placeType", v."firstPlaceId" AS "placeId", max(v."firstPlaceName") AS "placeName", count(*)::int AS n
-      ${FROM} WHERE ${where} AND v."firstPlaceId" IS NOT NULL GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 15`,
+    db.$queryRaw<PeopleOverview['byFirstPlace']>`
+      SELECT v."firstPlaceType" AS "placeType", v."firstPlaceId" AS "placeId", v."firstCity" AS city,
+             coalesce(max(v."firstPlaceName"), max(s.name)) AS "placeName", count(*)::int AS n
+      ${FROM} ${FIRST_STOP} WHERE ${where} AND v."firstPlaceId" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 5 DESC, 2 LIMIT 15`,
     db.$queryRaw<Array<{ kinds: string[] | null; sources: string[] | null; cities: string[] | null }>>`
       SELECT array(SELECT DISTINCT unnest("kinds") FROM "PeopleVisitor" ORDER BY 1) AS kinds,
              array(SELECT DISTINCT unnest("sources") FROM "PeopleVisitor" ORDER BY 1) AS sources,
@@ -231,6 +241,37 @@ export async function peopleOverview(db: PrismaClient, f: PeopleFilter, now = ne
   };
 }
 
+export type PeoplePlace = { placeType: string | null; placeId: string; placeName: string | null; city: string | null; people: number };
+
+/** Усі місця бази (зупинки з назвами, заклади) з кількістю людей — для списку фільтра «Місце» */
+export async function peoplePlaces(db: PrismaClient): Promise<PeoplePlace[]> {
+  return db.$queryRaw<PeoplePlace[]>`
+    SELECT e."placeType", e."placeId", e."cityCode" AS city, coalesce(max(e."placeName"), max(s.name)) AS "placeName",
+           count(DISTINCT e."visitorId")::int AS people
+    FROM "PeopleEvent" e ${EVENT_STOP}
+    WHERE e."placeId" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 5 DESC, 2 LIMIT 500`;
+}
+
+type PlaceRef = { cityCode: string | null; placeType: string | null; placeId: string | null; placeName: string | null };
+
+/** Назви зупинок для місць без власної назви: ключ «місто\u0000id» → назва з датасету цього міста */
+async function stopNames(db: PrismaClient, refs: PlaceRef[]): Promise<Map<string, string>> {
+  const byCity = new Map<string, Set<string>>();
+  for (const r of refs) {
+    if (r.placeType !== 'stop' || !r.placeId || !r.cityCode || r.placeName) continue;
+    if (!byCity.has(r.cityCode)) byCity.set(r.cityCode, new Set());
+    byCity.get(r.cityCode)?.add(r.placeId);
+  }
+  const names = new Map<string, string>();
+  for (const [cityCode, ids] of byCity) {
+    const stops = await db.transportStop.findMany({ where: { cityCode, id: { in: [...ids] } }, select: { id: true, name: true } });
+    for (const st of stops) names.set(`${cityCode}\u0000${st.id}`, st.name);
+  }
+  return names;
+}
+
+const stopNameOf = (names: Map<string, string>, r: PlaceRef) => r.placeName ?? (r.placeType === 'stop' && r.cityCode && r.placeId ? (names.get(`${r.cityCode}\u0000${r.placeId}`) ?? null) : null);
+
 export const HISTORY_LIMIT = 1000;
 
 /** Картка людини: підсумки, ідентифікатори, номер і повна історія подій (найновіші першими, до HISTORY_LIMIT) */
@@ -251,9 +292,19 @@ export async function personHistory(db: PrismaClient, id: number) {
   });
   // анонімний id браузера — службовий; в адмінці показуємо лише його початок
   const identities = visitor.identities.map((i) => ({ ...i, externalId: i.source === 'phone' ? i.externalId : `${i.externalId.slice(0, 8)}…` }));
+  // зупинки подій сайту — назвами з датасету міста події
+  const first: PlaceRef = { cityCode: visitor.firstCity, placeType: visitor.firstPlaceType, placeId: visitor.firstPlaceId, placeName: visitor.firstPlaceName };
+  const names = await stopNames(db, [first, ...events]);
   // `events` у картці — сама історія; лічильник подій людини — `eventCount`
   const { events: eventCount, ...rest } = visitor;
-  return { ...rest, eventCount, identities, events, eventsShown: events.length };
+  return {
+    ...rest,
+    firstPlaceName: stopNameOf(names, first),
+    eventCount,
+    identities,
+    events: events.map((e) => ({ ...e, placeName: stopNameOf(names, e) })),
+    eventsShown: events.length,
+  };
 }
 
 export type AudienceFormat = 'google' | 'meta';
@@ -294,8 +345,8 @@ export async function peopleForPhone(db: PrismaClient, phone: string): Promise<P
   const v = await db.peopleVisitor.findUnique({ where: { id: ident.visitorId } });
   if (!v) return null;
   const places = await db.$queryRaw<PhonePeopleSummary['places']>`
-    SELECT "placeType", "placeId", max("placeName") AS "placeName", count(*)::int AS events
-    FROM "PeopleEvent" WHERE "visitorId" = ${v.id} AND "placeId" IS NOT NULL
+    SELECT e."placeType", e."placeId", coalesce(max(e."placeName"), max(s.name)) AS "placeName", count(*)::int AS events
+    FROM "PeopleEvent" e ${EVENT_STOP} WHERE e."visitorId" = ${v.id} AND e."placeId" IS NOT NULL
     GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 10`;
   return { visitorId: v.id, firstSeenAt: v.firstSeenAt, lastSeenAt: v.lastSeenAt, events: v.events, activeDays: v.activeDays, sources: v.sources, places };
 }

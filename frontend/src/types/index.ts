@@ -1898,10 +1898,19 @@ export interface PeopleOverview {
   byWeekday: number[];
   byDay: Array<{ day: string; n: number }>;
   byFirstKind: Array<{ kind: string; n: number }>;
-  byFirstPlace: Array<{ placeType: string | null; placeId: string; placeName: string | null; n: number }>;
+  byFirstPlace: Array<{ placeType: string | null; placeId: string; placeName: string | null; city?: string | null; n: number }>;
   kinds: string[];
   sources: string[];
   cities: string[];
+}
+
+/** Місце бази людей (зупинка з назвою з датасету міста чи заклад) і скільки людей там були — список фільтра «Місце» */
+export interface PeoplePlace {
+  placeType: string | null;
+  placeId: string;
+  placeName: string | null;
+  city: string | null;
+  people: number;
 }
 
 export interface PeopleEventItem {
