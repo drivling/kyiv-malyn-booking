@@ -7,7 +7,7 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import type { CityStep } from './city-route';
 import type { KptData } from './kyiv-kpt';
-import { kptDirsFor, normLineNo, taxiFor, withKyivOwnLines } from './kyiv-own-lines';
+import { kptDirsByLine, kptDirsFor, normLineNo, replacementBase, sameKptLineNo, taxiFor, withKyivOwnLines } from './kyiv-own-lines';
 import { buildTaxiData, parseTaxiDescription, renderTaxiDataTs, renderTaxiSnapshot, taxiSnapshotFrom, type KyivTaxiData } from './kyiv-taxi';
 import { KYIV_TAXI } from './kyiv-taxi-data';
 import { KYIV_KPT } from './kyiv-kpt-data';
@@ -114,4 +114,21 @@ test('знімок маршруток і згенерований файл до�
   assert.ok(KYIV_TAXI.routes.every((r) => r.every && r.every[0] > 0));
   const kpt = new Set(KYIV_KPT.dirs.filter((d) => d.mode === 'BUS').map((d) => normLineNo(d.no)));
   assert.deepEqual(KYIV_TAXI.routes.filter((r) => kpt.has(normLineNo(r.no))).map((r) => r.no), []);
+});
+
+test('автобус на заміну «14тр», «12т», «91Т», «22Тд» = номер Google без літер заміни; «37а» = «37A»; «5А» — ні (крок 8в-3)', () => {
+  assert.equal(replacementBase('14тр'), '14');
+  assert.equal(replacementBase('91Т'), '91');
+  assert.equal(replacementBase('22Тд'), '22');
+  assert.equal(replacementBase('90к'), null);
+  assert.equal(replacementBase('14'), null);
+  assert.ok(sameKptLineNo('14тр', '14'));
+  assert.ok(sameKptLineNo('37а', '37A'));
+  assert.ok(!sameKptLineNo('5т', '5А'));
+  // справжній архів: автобус «91» Google = автобус «91Т»; «22» — заміна неоднозначна (22т, 22тк, 22Тд, 22Тл) — нічого
+  assert.ok(kptDirsByLine('BUS', '91', KYIV_KPT).every((d) => d.no === '91Т'));
+  assert.ok(kptDirsByLine('BUS', '91', KYIV_KPT).length > 0);
+  assert.deepEqual(kptDirsByLine('BUS', '22', KYIV_KPT), []);
+  // точний номер має перевагу
+  assert.ok(kptDirsByLine('TROLLEYBUS', '14', KYIV_KPT).every((d) => d.no === '14'));
 });

@@ -2,6 +2,9 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.along = exports.clock = exports.NEAR_LINE_M = void 0;
 exports.normLineNo = normLineNo;
+exports.replacementBase = replacementBase;
+exports.sameKptLineNo = sameKptLineNo;
+exports.kptDirsByLine = kptDirsByLine;
 exports.isWeekend = isWeekend;
 exports.projectOnDir = projectOnDir;
 exports.offsetAt = offsetAt;
@@ -41,6 +44,32 @@ function normLineNo(s) {
         .toUpperCase()
         .replace(/[A-Z]/g, (c) => LAT_TO_CYR[c] ?? c)
         .replace(/[\s-]+/g, '');
+}
+/**
+ * Автобус на заміну трамвая чи тролейбуса в архіві КПТ — «14тр», «12т», «91Т», «22Тд»: Google пише той самий маршрут
+ * без літер заміни («14», «91»). Номер без них; null — номер не такий (крок 8в-3)
+ */
+function replacementBase(no) {
+    const m = /^(\d+)Т[А-ЯІЇЄҐ]*$/.exec(normLineNo(no));
+    return m ? m[1] : null;
+}
+/** Номер лінії КПТ і номер у відповіді Google — та сама лінія: збіг (латиниця = кирилиця) чи автобус на заміну з тим самим номером */
+function sameKptLineNo(kptNo, line) {
+    const no = normLineNo(line);
+    return normLineNo(kptNo) === no || replacementBase(kptNo) === no;
+}
+/**
+ * Напрямки КПТ лінії Google (вид + номер): точний номер, інакше автобус на заміну з тим самим номером — лише коли такий
+ * маршрут один («22» → «22т», «22тк», «22Тд», «22Тл» — не знаємо котрий, не беремо)
+ */
+function kptDirsByLine(mode, line, data = kyiv_kpt_data_1.KYIV_KPT) {
+    const m = String(mode).toUpperCase();
+    const no = normLineNo(line);
+    const exact = data.dirs.filter((d) => d.mode === m && normLineNo(d.no) === no);
+    if (exact.length)
+        return exact;
+    const repl = data.dirs.filter((d) => d.mode === m && replacementBase(d.no) === no);
+    return new Set(repl.map((d) => d.id.split('/')[0])).size === 1 ? repl : [];
 }
 const clock = (mins) => {
     const m = ((Math.round(mins) % 1440) + 1440) % 1440;
@@ -117,8 +146,7 @@ function headsignFits(dir, headsign) {
 function kptDirsFor(step, at, data = kyiv_kpt_data_1.KYIV_KPT) {
     if (step.kind !== 'transit' || !step.line || !step.mode)
         return [];
-    const no = normLineNo(step.line);
-    const all = data.dirs.filter((d) => d.mode === step.mode && normLineNo(d.no) === no);
+    const all = kptDirsByLine(step.mode, step.line, data);
     // основні набори точок (`/0`) — повні рейси; короткі рейси до посадки можуть не доїжджати
     const main = all.filter((d) => d.id.endsWith('/0'));
     if (!main.length)
@@ -195,7 +223,7 @@ function taxiFor(step, kpt = kyiv_kpt_data_1.KYIV_KPT, taxi = kyiv_taxi_data_1.K
     if (step.kind !== 'transit' || !step.line || (step.mode !== 'SHARE_TAXI' && step.mode !== 'BUS'))
         return null;
     const no = normLineNo(step.line);
-    if (step.mode === 'BUS' && kpt.dirs.some((d) => d.mode === 'BUS' && normLineNo(d.no) === no))
+    if (step.mode === 'BUS' && kptDirsByLine('BUS', step.line, kpt).length)
         return null;
     return taxi.routes.find((r) => normLineNo(r.no) === no) ?? null;
 }

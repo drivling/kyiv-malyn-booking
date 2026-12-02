@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { buildKptData, cleanStopName, gtfsMinutes, parseCsv, renderKptDataTs, renderKptReport } from './kyiv-kpt';
+import { buildKptData, cleanStopName, gtfsMinutes, parseCsv, renderKptDataTs, renderKptReport, withoutStands } from './kyiv-kpt';
 import { KYIV_KPT } from './kyiv-kpt-data';
 import { KPT_DATA_TS, KPT_DIR, KPT_ZIP, readKptZip } from '../scripts/kyiv-kpt';
 
@@ -78,4 +78,19 @@ test('дані з архіву в репозиторії: згенеровани
     assert.ok(d.wd.length + d.we.length > 0, d.id);
     for (const [, lat, lng] of d.points) assert.ok(lat > 50.2 && lat < 50.7 && lng > 30.2 && lng < 30.9, `${d.id}: точка поза Києвом`);
   }
+});
+
+test('стоянка на кінцевій: відрізок між точками за 80 м обрізано до 4 хв, звичайні відрізки — як є (крок 8в-3)', () => {
+  const points: Array<[string, number, number]> = [
+    ['Початок', 50.45, 30.5],
+    ['Середина', 50.46, 30.5], // ≈ 1,1 км: межа 17 хв
+    ['Почайна 1', 50.47, 30.5],
+    ['Почайна', 50.4707, 30.5], // ≈ 80 м: межа 1 + 3 = 4 хв
+  ];
+  assert.deepEqual(withoutStands([0, 7, 14, 39], points), { offsets: [0, 7, 14, 18], cut: 1 });
+  assert.deepEqual(withoutStands([0, 7, 14, 15], points), { offsets: [0, 7, 14, 15], cut: 0 });
+  // справжні дані: у 101 до «Почайна (101)» більше немає 25-хвилинної стоянки
+  const d101 = KYIV_KPT.dirs.find((d) => d.id === '3_6/0/0')!;
+  const last = d101.points.length - 1;
+  for (const run of Object.values(d101.run)) assert.ok(run[last] - run[last - 1] <= 4);
 });

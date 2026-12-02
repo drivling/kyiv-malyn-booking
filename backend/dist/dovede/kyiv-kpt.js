@@ -12,13 +12,35 @@
  * вихідних.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MODE_UK = void 0;
+exports.MODE_UK = exports.STAND_EXTRA_MIN = exports.STAND_KMH = void 0;
+exports.withoutStands = withoutStands;
 exports.parseCsv = parseCsv;
 exports.gtfsMinutes = gtfsMinutes;
 exports.cleanStopName = cleanStopName;
 exports.buildKptData = buildKptData;
 exports.renderKptDataTs = renderKptDataTs;
 exports.renderKptReport = renderKptReport;
+/**
+ * Стоянка на кінцевій: в архіві прибуття до останньої точки = відправлення наступного рейсу, тож у відрізок між двома
+ * точками за 80 м одна від одної потрапляє відстій (у 101 — то 1, то 25 хв). Відрізок не довший, ніж пішки 5 км/год
+ * по прямій плюс 3 хв; так обрізано 2 % останніх відрізків і 0,1 % проміжних (крок 8в-3)
+ */
+exports.STAND_KMH = 5;
+exports.STAND_EXTRA_MIN = 3;
+/** Хвилини від першої точки з обрізаною стоянкою; скільки відрізків обрізано */
+function withoutStands(offsets, points) {
+    const out = [0];
+    let cut = 0;
+    for (let k = 1; k < offsets.length; k++) {
+        const hop = offsets[k] - offsets[k - 1];
+        const km = distanceM({ lat: points[k - 1][1], lng: points[k - 1][2] }, { lat: points[k][1], lng: points[k][2] }) / 1000;
+        const max = Math.ceil((km / exports.STAND_KMH) * 60) + exports.STAND_EXTRA_MIN;
+        if (hop > max)
+            cut++;
+        out.push(out[k - 1] + Math.min(hop, max));
+    }
+    return { offsets: out, cut };
+}
 const MODES = { '0': 'TRAM', '11': 'TROLLEYBUS', '3': 'BUS' };
 /** CSV з лапками ("" — лапка всередині поля), BOM і \r\n */
 function parseCsv(text) {
@@ -165,6 +187,7 @@ function buildKptData(files) {
     }
     const dirs = [];
     let pointsFar = 0;
+    let standHops = 0;
     let pointsChecked = 0;
     const groupKeys = [...groups.keys()].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
     for (const gk of groupKeys) {
@@ -198,7 +221,9 @@ function buildKptData(files) {
             const run = {};
             for (const h of [...byHour.keys()].sort((a, b) => a - b)) {
                 const rows = byHour.get(h);
-                run[String(h)] = p.stops.map((_, k) => median(rows.map((r) => r[k])));
+                const fixed = withoutStands(p.stops.map((_, k) => median(rows.map((r) => r[k]))), points);
+                standHops += fixed.cut;
+                run[String(h)] = fixed.offsets;
             }
             const deps = (pick) => [...new Set(p.trips.filter(pick).map((t) => t.dep))].sort((a, b) => a - b);
             dirs.push({
@@ -244,6 +269,7 @@ function buildKptData(files) {
             sharedNumbers: [...modesByNo.entries()].filter(([, m]) => m.size > 1).map(([no]) => no).sort(sortNo),
             shapes: { total: shapes.size, coarse, pointsFar, pointsChecked },
             badTrips,
+            standHops,
         },
     };
 }
@@ -275,6 +301,7 @@ function renderKptReport(data, r) {
 - Маршрути без жодного рейсу (у дані не ввійшли): ${r.routesWithoutTrips.join(', ') || 'немає'}.
 - Номери, що є в кількох видах транспорту (зіставляємо разом із видом): ${r.sharedNumbers.join(', ') || 'немає'}.
 - Рейсів із часом, що не зростає від точки до точки (пропущено): ${r.badTrips}.
+- Відрізків (напрямок × година), де в хвилини потрапила стоянка на кінцевій, обрізано до ходу пішки 5 км/год + 3 хв: ${r.standHops}.
 
 ## Лінії маршрутів (shapes)
 

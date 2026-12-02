@@ -20,8 +20,7 @@ function lineKind(step, kpt = kyiv_kpt_data_1.KYIV_KPT, taxi = kyiv_taxi_data_1.
         return { kind: 'funicular' };
     if (isRail(mode))
         return /city express/i.test(line) || /^E[12]\b/.test(String(step.headsign ?? '')) ? { kind: 'ring' } : { kind: 'rail' };
-    const no = (0, kyiv_own_lines_1.normLineNo)(line);
-    const dir = kpt.dirs.find((d) => d.mode === mode && (0, kyiv_own_lines_1.normLineNo)(d.no) === no);
+    const dir = (0, kyiv_own_lines_1.kptDirsByLine)(mode, line, kpt)[0];
     if (dir)
         return { kind: 'kpt', name: dir.name };
     const tx = (0, kyiv_own_lines_1.taxiFor)({ kind: 'transit', minutes: 0, mode, line }, kpt, taxi);
@@ -68,8 +67,7 @@ function kyivLinesReport(rows, kpt = kyiv_kpt_data_1.KYIV_KPT, taxi = kyiv_taxi_
  * напрямку за 90 хв до початку години … до її кінця (рейс, що вирушив раніше, ще в дорозі). null — такої лінії КПТ нема
  */
 function kptLineRunsAt(mode, line, dayType, hour, kpt = kyiv_kpt_data_1.KYIV_KPT) {
-    const no = (0, kyiv_own_lines_1.normLineNo)(line);
-    const dirs = kpt.dirs.filter((d) => d.mode === String(mode).toUpperCase() && (0, kyiv_own_lines_1.normLineNo)(d.no) === no);
+    const dirs = (0, kyiv_own_lines_1.kptDirsByLine)(mode, line, kpt);
     if (!dirs.length)
         return null;
     const from = hour * 60 - 90;

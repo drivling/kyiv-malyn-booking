@@ -83,3 +83,10 @@ test('звіт: лічильники, по маршрутах, список ро
     ['Лікарня', 'Завод', 'none', 7, null],
   ]);
 });
+
+test('звірка Києва: Google везе «14», наш маршрут — автобус на заміну «14тр»; «37A» = «37а» — та сама лінія (крок 8в-3)', () => {
+  const meta: CheckMeta = { fromName: 'А', toName: 'Б', lines: [{ routeNo: '14тр', ownMin: 20 }] };
+  assert.equal(checkVerdict(meta, { status: 'ok', steps: [{ line: '14', min: 21 }] })?.verdict, 'same');
+  assert.equal(checkVerdict({ ...meta, lines: [{ routeNo: '37а', ownMin: 10 }] }, { status: 'ok', steps: [{ line: '37A', min: 10 }] })?.verdict, 'same');
+  assert.equal(checkVerdict(meta, { status: 'ok', steps: [{ line: '15', min: 21 }] })?.verdict, 'other_line');
+});
