@@ -117,7 +117,8 @@ describe('PeopleTab', () => {
     render(<PeopleTab />);
     await userEvent.click(await screen.findByText(/#7/));
     const card = await screen.findByRole('dialog', { name: 'Людина #7' });
-    await within(card).findByText('Історія');
+    // 3 events, the card brought the last 2: the header says so.
+    await within(card).findByText('Історія (останні 2 з 3)');
     expect(card).toHaveTextContent('+380 67 955 19 52 · Олена');
     expect(card).toHaveTextContent('Подій / діб3 / 2');
     expect(card).toHaveTextContent(/Сайт транспорту 0f4c2a8e… \(склеєно/);
