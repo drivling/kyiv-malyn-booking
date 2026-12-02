@@ -166,8 +166,6 @@ function main(): void {
         },
         { intervalMin: Number(process.env.TRANSPORT_SOURCE_WATCH_INTERVAL_MIN ?? 360), firstDelayMs: 5 * 60_000 },
       );
-      // GPS-треки міського транспорту з публічного фіду (Коростень) — для звірки шляхів і зупинок;
-      // TRANSPORT_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), точки старші за TRANSPORT_GPS_RETENTION_DAYS (30) — геть
       // Єдина база людей (Docs/people.md): скани, повернення, реклама й «Факт прибуття» → PeopleEvent; перший запуск
       // переносить історію пачками. PEOPLE_SYNC_INTERVAL_MIN (за замовч. 1, 0 = вимкнено)
       peopleSyncJob = startIntervalJob(
@@ -179,6 +177,8 @@ function main(): void {
         },
         { intervalMin: Number(process.env.PEOPLE_SYNC_INTERVAL_MIN ?? 1), firstDelayMs: 2 * 60_000 },
       );
+      // GPS-треки міського транспорту з публічного фіду (Коростень) — для звірки шляхів і зупинок;
+      // TRANSPORT_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), точки старші за TRANSPORT_GPS_RETENTION_DAYS (30) — геть
       gpsJob = startIntervalJob(
         'transport-gps',
         async () => {

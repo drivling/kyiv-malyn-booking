@@ -16,7 +16,7 @@ exports.parsePeopleBatch = parsePeopleBatch;
  *   X-People-Timestamp: <unix-секунди>
  *   X-People-Signature: v1=<hex HMAC-SHA256(secret, "<timestamp>.<сире тіло>")>
  *
- * Підпис старший за 5 хвилин відхиляється. Тіло — `{ events: [...] }`, до 200 подій (formatted у parsePeopleBatch).
+ * Підпис старший за 5 хвилин відхиляється. Тіло — `{ events: [...] }`, до 200 подій (формат — parsePeopleBatch; погані події пропускаються).
  */
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const store_1 = require("./store");
@@ -50,7 +50,7 @@ function detailOf(v) {
     const json = JSON.stringify(v);
     return json.length <= 2000 ? JSON.parse(json) : null;
 }
-/** Одна подія LiveShop; невалідна — null (пачка тоді відхиляється цілком, щоб відправник побачив помилку) */
+/** Одна подія LiveShop; невалідна — null, формально правильна, але давніша за рік — 'stale' (пропускається) */
 function parseIngestEvent(raw, now = new Date()) {
     if (!raw || typeof raw !== 'object')
         return null;
@@ -61,9 +61,9 @@ function parseIngestEvent(raw, now = new Date()) {
     const at = typeof r.at === 'string' ? new Date(r.at) : null;
     if (!id || !guestId || !kind || !at || Number.isNaN(at.getTime()))
         return null;
-    // подія з майбутнього (годинник відправника) — на «зараз»; давніше року — сміття
+    // подія з майбутнього (годинник відправника) — на «зараз»; давніше року — пропускаємо, але це не помилка відправника
     if (at.getTime() < now.getTime() - 366 * 24 * 3600000)
-        return null;
+        return 'stale';
     const occurredAt = at.getTime() > now.getTime() + 5 * 60000 ? now : at;
     const place = r.place && typeof r.place === 'object' ? r.place : null;
     const placeId = place && typeof place.id === 'string' && PLACE_RE.test(place.id) ? place.id : null;
@@ -86,10 +86,26 @@ function parseIngestEvent(raw, now = new Date()) {
         name: str(r.name, 120),
     };
 }
+/**
+ * Пачка: події, що не пройшли перевірку, пропускаються й повертаються індексами (одна погана подія не блокує решту
+ * назавжди). null — тіло не того вигляду, порожня / завелика пачка, або жодна подія не має правильного формату
+ * (помилка відправника, його треба показати 400-кою).
+ */
 function parsePeopleBatch(body, now = new Date()) {
     const list = body && typeof body === 'object' ? body.events : null;
     if (!Array.isArray(list) || !list.length || list.length > exports.MAX_BATCH)
         return null;
-    const items = list.map((e) => parseIngestEvent(e, now));
-    return items.every((i) => i !== null) ? items : null;
+    const items = [];
+    const rejected = [];
+    let stale = 0;
+    list.forEach((e, i) => {
+        const r = parseIngestEvent(e, now);
+        if (r === 'stale')
+            stale++;
+        else if (r)
+            items.push(r);
+        else
+            rejected.push(i);
+    });
+    return items.length || stale ? { items, rejected, stale } : null;
 }
