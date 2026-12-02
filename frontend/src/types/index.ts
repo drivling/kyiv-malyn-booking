@@ -1080,6 +1080,23 @@ export interface SendTally {
   failed: number;
 }
 
+/** Шаблон «✉️ Написати клієнту» (backend/src/booking-client-message.ts) */
+export interface BookingMessageTemplate {
+  id: string;
+  title: string;
+  text: string;
+}
+
+export interface BookingMessageTemplatesView {
+  templates: BookingMessageTemplate[];
+  /** змінено в адмінці; інакше — типові з коду */
+  changed: boolean;
+  updatedAt: string | null;
+  defaults: BookingMessageTemplate[];
+  /** підстановка → що це */
+  placeholders: Record<string, string>;
+}
+
 export interface NotificationSettingsUsage {
   sentToday: number;
   capToday: number;

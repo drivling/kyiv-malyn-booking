@@ -28,7 +28,9 @@ export type PaidSmsUseCase =
   | 'authorConfirmation'
   | 'bookingReminder'
   | 'inactivityReminder'
-  | 'channelPromo';
+  | 'channelPromo'
+  /** Адмін сам натиснув «Надіслати» під бронюванням у боті — лише головний вимикач і ліміти */
+  | 'adminMessage';
 export type PaidSmsMatchType = 'exact' | 'approximate' | 'same_day';
 
 export type PaidSmsContext = {
@@ -59,6 +61,7 @@ const USE_CASE_FLAG: Record<PaidSmsUseCase, keyof Awaited<ReturnType<typeof getN
     bookingReminder: 'smsBookingReminderEnabled',
     inactivityReminder: 'smsInactivityReminderEnabled',
     channelPromo: 'smsChannelPromoEnabled',
+    adminMessage: 'smsFallbackEnabled',
   };
 
 /** Чи проходить тип збігу поточний поріг. */
@@ -118,8 +121,9 @@ export async function sendPaidFallbackSms(
   if (person?.phoneBlockedAt) return { sent: false, via: 'none', reason: 'phone_blocked' };
   if (person?.smsOptOut) return { sent: false, via: 'none', reason: 'opted_out' };
 
-  // Дедуп по контексту — крім match (у нього власний дедуп через ViberMatchPairNotification).
-  if (context && useCase !== 'match') {
+  // Дедуп по контексту — крім match (у нього власний дедуп через ViberMatchPairNotification) і листів адміна
+  // (кожне натискання — окреме повідомлення).
+  if (context && useCase !== 'match' && useCase !== 'adminMessage') {
     const existing = await prisma.smsSendLog.findFirst({
       where: {
         contextType: context.type,

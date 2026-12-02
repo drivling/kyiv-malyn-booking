@@ -11,6 +11,7 @@ import {
   type NotificationSettingsPatch,
 } from '../notification-settings';
 import { idDmGuard, idDmLimits } from '../telegram-user-dm-guard';
+import { getBookingMessageTemplates, setBookingMessageTemplates } from '../booking-client-message';
 
 type Tally = { sent: number; failed: number };
 
@@ -165,6 +166,26 @@ export function createAdminNotificationSettingsRouter(deps: { prisma: PrismaClie
     } catch (e) {
       console.error('❌ GET /admin/notification-settings/usage:', e);
       res.status(500).json({ error: 'Не вдалося прочитати статистику відправок' });
+    }
+  });
+
+  /** Шаблони «✉️ Написати клієнту» під новим бронюванням у боті (booking-client-message.ts) */
+  r.get('/admin/notification-settings/booking-messages', requireAdmin, async (_req, res) => {
+    res.json(await getBookingMessageTemplates(prisma));
+  });
+
+  /** `{ templates: [{ id?, title, text }] }` або `{ reset: true }` — повернути типові з коду */
+  r.put('/admin/notification-settings/booking-messages', requireAdmin, async (req, res) => {
+    const body = (req.body ?? {}) as { templates?: unknown; reset?: unknown };
+    try {
+      res.json(await setBookingMessageTemplates(prisma, body.reset === true ? null : body.templates));
+    } catch (e) {
+      if (e instanceof RangeError) {
+        res.status(400).json({ error: e.message });
+        return;
+      }
+      console.error('❌ PUT /admin/notification-settings/booking-messages:', e);
+      res.status(500).json({ error: 'Не вдалося зберегти шаблони' });
     }
   });
 
