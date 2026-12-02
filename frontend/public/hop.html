@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Меню</title>
+<style>html,body{margin:0;background:Canvas}</style>
+<!--
+  Склейка гостя QR-меню LiveShop з відвідувачем сайту транспорту (Docs/people.md, етап 4).
+  Меню закладу, що ділиться гостями, при першому відкритті в браузері шле сюди з `ret` — своєю адресою
+  з підписом `_hop`. Сторінка бере той самий анонімний id браузера, що рахує наклейки й «Факт прибуття»
+  (src/analytics/visitorId.ts, ключ `arrival-report-client`; нема — створює), і одразу повертає браузер
+  у меню з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
+  Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop`; інше — на головну.
+-->
+<script>
+(function (w) {
+  var KEY = 'arrival-report-client';
+  var ID_RE = /^[A-Za-z0-9-]{8,64}$/;
+  var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
+
+  function newId() {
+    try {
+      if (w.crypto && typeof w.crypto.randomUUID === 'function') return w.crypto.randomUUID();
+    } catch (e) {}
+    return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+
+  function visitorId() {
+    try {
+      var id = w.localStorage.getItem(KEY);
+      if (!id || !ID_RE.test(id)) {
+        id = newId();
+        w.localStorage.setItem(KEY, id);
+      }
+      return ID_RE.test(id) ? id : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function hopTarget(href) {
+    var ret;
+    try {
+      ret = new URL(new URL(href).searchParams.get('ret') || '');
+    } catch (e) {
+      return null;
+    }
+    if (ret.protocol !== 'https:' || ret.port || ret.username || ret.password) return null;
+    if (!RET_HOST_RE.test(ret.hostname) || ret.pathname.indexOf('/m/') !== 0 || !ret.searchParams.get('_hop')) return null;
+    var id = visitorId();
+    if (id) ret.searchParams.set('_w', id);
+    else ret.searchParams.delete('_w');
+    return ret.toString();
+  }
+
+  w.hopTarget = hopTarget;
+  if (!w.HOP_TEST) w.location.replace(hopTarget(w.location.href) || '/');
+})(window);
+</script>
+</head>
+<body></body>
+</html>
