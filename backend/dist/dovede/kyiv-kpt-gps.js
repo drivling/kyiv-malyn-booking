@@ -1,13 +1,15 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.KYIV_GPS_DAYS_MAX = exports.KYIV_GPS_DAYS_DEFAULT = void 0;
+exports.KYIV_GPS_MINUTES_TTL_MS = exports.KYIV_GPS_MINUTES_DAYS = exports.KYIV_GPS_DAYS_MAX = exports.KYIV_GPS_DAYS_DEFAULT = void 0;
 exports.fetchFeedBytes = fetchFeedBytes;
 exports.createKyivGpsRecorder = createKyivGpsRecorder;
 exports.parseKyivGpsDays = parseKyivGpsDays;
 exports.kyivGpsReport = kyivGpsReport;
+exports.createKyivGpsMinutes = createKyivGpsMinutes;
 const gtfs_rt_1 = require("../gtfs-rt");
 const kyiv_kpt_passes_1 = require("./kyiv-kpt-passes");
 const kyiv_kpt_gps_times_1 = require("./kyiv-kpt-gps-times");
+const kyiv_kpt_data_1 = require("./kyiv-kpt-data");
 exports.KYIV_GPS_DAYS_DEFAULT = 2;
 exports.KYIV_GPS_DAYS_MAX = 7;
 /** Скільки візитів максимум бере звіт (≈ 120 тис. на добу) */
@@ -67,4 +69,51 @@ async function kyivGpsReport(prisma, days, now = new Date()) {
     });
     const truncated = rows.length > REPORT_LIMIT;
     return { ...(0, kyiv_kpt_gps_times_1.buildKptGpsReport)(truncated ? rows.slice(0, REPORT_LIMIT) : rows), days, truncated };
+}
+/** Хвилини за GPS у відповідях (крок 8д): за скільки діб беремо візити і як часто перераховуємо */
+exports.KYIV_GPS_MINUTES_DAYS = 7;
+exports.KYIV_GPS_MINUTES_TTL_MS = 6 * 3600000;
+/**
+ * Дані КПТ із хвилинами за GPS (`withGpsRuns`): перераховуються з `KyivKptPass` за останні 7 діб не частіше ніж раз на
+ * 6 год, у фоні (одна обробка за раз; `index.ts` рахує одразу після старту); не вдалося — лишаються попередні, а без них — розклад
+ */
+function createKyivGpsMinutes(deps) {
+    const now = deps.now ?? (() => new Date());
+    const days = deps.days ?? exports.KYIV_GPS_MINUTES_DAYS;
+    const ttl = deps.ttlMs ?? exports.KYIV_GPS_MINUTES_TTL_MS;
+    const base = deps.base ?? kyiv_kpt_data_1.KYIV_KPT;
+    let current = base;
+    let status = { at: null, days, passes: 0, hops: 0, dirs: 0, error: null };
+    let triedAt = 0;
+    let running = null;
+    async function refresh() {
+        const t = now();
+        triedAt = t.getTime();
+        try {
+            const rows = await deps.prisma.kyivKptPass.findMany({
+                where: { firstAt: { gte: new Date(t.getTime() - days * 86400000) } },
+                orderBy: [{ vehicleId: 'asc' }, { firstAt: 'asc' }],
+                take: REPORT_LIMIT,
+                select: { routeId: true, vehicleId: true, point: true, firstAt: true, lastAt: true },
+            });
+            const runs = (0, kyiv_kpt_gps_times_1.buildKptGpsRuns)(rows, base);
+            current = (0, kyiv_kpt_gps_times_1.withGpsRuns)(base, runs);
+            status = { at: t.toISOString(), days, passes: rows.length, hops: runs.hops, dirs: runs.dirs, error: null };
+            console.log(`🛰️ Київ GPS: хвилини за ${days} діб — ${runs.hops} відрізків, ${runs.dirs} напрямків (${rows.length} візитів)`);
+        }
+        catch (e) {
+            status = { ...status, error: e instanceof Error ? e.message : String(e) };
+            console.error('❌ Київ GPS: хвилини не пораховано:', e);
+        }
+    }
+    /** Поточні дані; застаріли — перерахунок у фоні, людина не чекає (до першого перерахунку — розклад) */
+    function data() {
+        if (now().getTime() - triedAt >= ttl && !running) {
+            running = refresh().finally(() => {
+                running = null;
+            });
+        }
+        return current;
+    }
+    return { data, refresh, status: () => status };
 }

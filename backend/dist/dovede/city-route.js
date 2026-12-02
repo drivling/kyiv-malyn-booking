@@ -54,6 +54,8 @@ exports.isValidDailyCap = isValidDailyCap;
 const TIMEOUT_MS = 4000;
 const zhytomyr_own_1 = require("./zhytomyr-own");
 const kyiv_own_lines_1 = require("./kyiv-own-lines");
+const kyiv_kpt_gps_1 = require("./kyiv-kpt-gps");
+const kyiv_kpt_data_1 = require("./kyiv-kpt-data");
 const kyiv_lines_report_1 = require("./kyiv-lines-report");
 const kyiv_check_1 = require("./kyiv-check");
 const kyiv_own_trip_1 = require("./kyiv-own-trip");
@@ -286,7 +288,8 @@ function createCityRoutes(deps) {
         try {
             const fromAnswer = new Map((fresh ?? []).filter((s) => s.lat != null && s.lng != null).map((s) => [s.name, { lat: s.lat, lng: s.lng }]));
             const stored = await knownStops(q.city);
-            return (0, kyiv_own_lines_1.withKyivOwnLines)({ steps, minutes, date: q.date, time: q.time, stopAt: (name) => fromAnswer.get(name.trim()) ?? stored.get(name.trim()) ?? null });
+            const kpt = await kptData();
+            return (0, kyiv_own_lines_1.withKyivOwnLines)({ steps, minutes, date: q.date, time: q.time, stopAt: (name) => fromAnswer.get(name.trim()) ?? stored.get(name.trim()) ?? null }, { kpt });
         }
         catch (e) {
             console.error('❌ city-route: свої лінії Києва:', e);
@@ -321,7 +324,7 @@ function createCityRoutes(deps) {
             }
             return [...seen.values()];
         };
-        return (0, kyiv_own_trip_1.ownKyivTrip)({ starts: collect(outs, 'start'), ends: collect(ins, 'end'), date: q.date, time: q.time });
+        return (0, kyiv_own_trip_1.ownKyivTrip)({ starts: collect(outs, 'start'), ends: collect(ins, 'end'), date: q.date, time: q.time }, await kptData());
     }
     /** Точка питання: зупинка датасету міста за id (з координатами) або те, що знає `resolveCityPoint` */
     async function resolvePoint(city, raw) {
@@ -341,6 +344,8 @@ function createCityRoutes(deps) {
     }
     // Власні дані Житомира: маршрути й зупинки із сайту власника, хвилини виправлено за Google
     const ownEnabled = async () => (deps.ownEnabled ? deps.ownEnabled() : settingsStore.bool('city.own'));
+    /** Дані КПТ для своїх ліній і своєї поїздки: з хвилинами за GPS, коли вони є й не вимкнені (`city.gpsMinutes`) */
+    const kptData = async () => (deps.kyivGps && (await settingsStore.bool('city.gpsMinutes')) ? deps.kyivGps.data() : kyiv_kpt_data_1.KYIV_KPT);
     // Лічильник і пауза — у базі (`DovedeCityGoogleDay`), спільні для всіх контейнерів. Памʼять — лише запас, коли база
     // не відповідає: тоді рахуємо в цьому процесі, як раніше
     let memoDay = '';
@@ -1049,7 +1054,13 @@ function createCityRoutes(deps) {
         const r = await prisma.dovedeCityDemand.updateMany({ where: { asked: { gt: 0 } }, data: { asked: 0 } });
         return { reset: r.count };
     }
-    return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
+    /** Хвилини за GPS (крок 8д): стан для адмінки; null — не підключено */
+    const kyivGpsStatus = () => deps.kyivGps?.status() ?? null;
+    /** Порахувати хвилини за GPS одразу (після старту), щоб перша людина не отримала розклад */
+    const warmKyivGps = () => {
+        deps.kyivGps?.data();
+    };
+    return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, kyivGpsStatus, warmKyivGps, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
 }
 /** Найближчий будень о 09:00 за Києвом (взимку UTC+2, влітку UTC+3 — похибка в годину для навчання неважлива) */
 function nextWeekdayMorning(now) {
@@ -1059,5 +1070,10 @@ function nextWeekdayMorning(now) {
     return { date: d.toISOString().slice(0, 10), utc: d };
 }
 function cityRoutesFromEnv(prisma, settings) {
-    return createCityRoutes({ prisma, key: () => (process.env.GOOGLE_MAPS_API_KEY ?? '').trim() || null, ...(settings ? { settings } : {}) });
+    return createCityRoutes({
+        prisma,
+        key: () => (process.env.GOOGLE_MAPS_API_KEY ?? '').trim() || null,
+        ...(settings ? { settings } : {}),
+        kyivGps: (0, kyiv_kpt_gps_1.createKyivGpsMinutes)({ prisma }),
+    });
 }

@@ -985,3 +985,40 @@ test('Київ (крок 8в-2): контрольна точка КПТ — Goog
   // точки КПТ — не «місця словами»: у переліку місць їх нема
   assert.deepEqual((await t.svc.places()).filter((p) => p.key.startsWith('kpt-')), []);
 });
+
+test('Київ (крок 8д): своя поїздка бере хвилини за GPS, коли вони є; перемикач `city.gpsMinutes` вимкнено — розклад', async () => {
+  const dir = KYIV_KPT.dirs.find((d) => d.id.endsWith('/0') && d.points.length >= 3 && d.wd.some((t) => t >= 600 && t <= 620) && d.wd.some((t) => t > 620 && t <= 640))!;
+  const [, aLat, aLng] = dir.points[0];
+  const [, bLat, bLng] = dir.points[dir.points.length - 1];
+  // «GPS»: удвічі довше за розклад на кожному відрізку кожної лінії
+  const slow = { ...KYIV_KPT, dirs: KYIV_KPT.dirs.map((d) => ({ ...d, run: Object.fromEntries(Object.entries(d.run).map(([h, r]) => [h, r.map((x) => x * 2)])) })) };
+  const gps = { data: () => slow, refresh: async () => {}, status: () => ({ at: null, days: 7, passes: 0, hops: 1, dirs: 1, error: null }) };
+  const at = new Date('2026-11-16T08:00:00.000Z');
+  const ride = (from: string, to: string): CityStep => ({ kind: 'transit', minutes: 20, mode: 'BUS', line: '999', fromStop: from, toStop: to });
+  const setup = (t: ReturnType<typeof make>) => {
+    t.dovedeCityRoute.rows.push(
+      { id: 1, cityCode: 'Kyiv', fromKey: 'kyiv.pas', toKey: 'деінде', dayType: 'weekday', hour: 9, source: 'google', archivedAt: null, fetchedAt: at, minutes: 30, steps: [{ kind: 'walk', minutes: 3, meters: 200 }, ride('Старт', 'Інша')] },
+      { id: 2, cityCode: 'Kyiv', fromKey: 'ще десь', toKey: 'вулиця ціль 1', dayType: 'weekday', hour: 18, source: 'google', archivedAt: null, fetchedAt: at, minutes: 40, steps: [ride('Третя', 'Фініш'), { kind: 'walk', minutes: 4, meters: 300 }] },
+    );
+    t.dovedeCityStop.rows.push({ id: 1, cityCode: 'Kyiv', name: 'Старт', lat: aLat, lng: aLng, archivedAt: null }, { id: 2, cityCode: 'Kyiv', name: 'Фініш', lat: bLat, lng: bLng, archivedAt: null });
+  };
+  const q: CityRouteQuery = { city: 'Kyiv', from: 'kyiv.pas', to: 'вулиця Ціль 1', date: '2026-11-18', time: '10:00', departAt: new Date('2026-11-18T08:00:00.000Z') };
+  const rideMin = async (t: ReturnType<typeof make>) => {
+    const got = await t.svc.find(q);
+    assert.ok(got.ok && got.source === 'own');
+    return got.steps.find((s) => s.kind === 'transit')!.minutes;
+  };
+  const plain = make({ ownEnabled: () => true });
+  setup(plain);
+  const withGps = make({ ownEnabled: () => true, kyivGps: gps });
+  setup(withGps);
+  const [a, b] = [await rideMin(plain), await rideMin(withGps)];
+  assert.ok(b >= a * 2 - 1 && b <= a * 2 + 1, `${a} → ${b}`);
+  assert.equal(withGps.svc.kyivGpsStatus()?.hops, 1);
+  // перемикач вимкнено — розклад
+  const off = make({ ownEnabled: () => true, kyivGps: gps });
+  setup(off);
+  off.dovedeSetting.rows.push({ key: 'city.gpsMinutes', value: false, updatedAt: NOW });
+  assert.equal(await rideMin(off), a);
+  assert.equal(plain.svc.kyivGpsStatus(), null);
+});

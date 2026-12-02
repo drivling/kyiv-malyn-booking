@@ -568,7 +568,12 @@ of `dist` in a commit.
   `campaignAsk(q, { raw: true })` so Google's answer is compared as is. Step 8в-3: Google's «14» / «91» is the same line as
   the archive's replacement bus «14тр» / «91Т» (`kptDirsByLine` / `sameKptLineNo` in `kyiv-own-lines.ts`, only when one
   such route exists); the generator cuts the terminal stand out of a hop (`withoutStands`: at most walking 5 km/h straight
-  + 3 min), and the Kyiv check report takes our minutes from the current data, so it is recomputed for free.
+  + 3 min), and the Kyiv check report takes our minutes from the current data, so it is recomputed for free. Step 8д: Kyiv own lines and
+  own trips take minutes between control points from the GPS visits of the last 7 days (`buildKptGpsRuns` /
+  `withGpsRuns` in `kyiv-kpt-gps-times.ts`, median per hop and departure hour with ≥ 5 trips, neighbouring hour as
+  fallback, the timetable elsewhere), computed in the background every 6 h by `createKyivGpsMinutes` (`kyiv-kpt-gps.ts`,
+  warmed after start); switch `city.gpsMinutes` (env `DOVEDE_KYIV_GPS_MINUTES=0`), status in `GET /admin/dovede/kyiv/gps`
+  (`minutes`); the check campaign and lines report stay on the timetable.
   Korosten city questions (stage 1, `DovedePage/korosten/korostenCity.ts`): the page holds a city (`Malyn` / `Korosten`,
   URL `c=Korosten`) and remounts the search per city (one planner on screen); Korosten words in a question switch it.
   Places are `StopPlace` entries of Korosten stops plus folk names (`KOROSTEN_ALIASES`), answers are `intra` /
