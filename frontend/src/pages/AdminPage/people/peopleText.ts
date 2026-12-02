@@ -79,7 +79,11 @@ const KIND_LABEL: Record<string, string> = {
   ad_punched: 'Прокомпостував талон',
   arrival_report: 'Факт прибуття',
   menu_open: 'Відкрив меню закладу',
+  dish_open: 'Відкрив страву в меню',
   guest_order: 'Замовлення в закладі',
+  review: 'Відгук закладу',
+  customer_added: 'Клієнт у касі закладу',
+  pos_sale: 'Покупка в закладі',
   store_open: 'Відкрив магазин',
   online_order: 'Онлайн-замовлення',
 };
@@ -142,9 +146,26 @@ const DETAIL_LABEL: Record<string, string> = {
   total_cents: 'сума, коп.',
 };
 
-/** Дрібниці події одним рядком: «бік a · пристрій ios» */
-export function detailText(detail: Record<string, unknown> | null): string {
+const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x).join(', ') : '');
+
+/** Відгук гостя закладу: «оцінка 2 з 5 · Довго чекали · «Чекали піцу 40 хвилин» · страви Борщ 👍 · стіл 5» */
+function reviewText(d: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof d.score === 'number') parts.push(`оцінка ${d.score} з 5`);
+  const tags = list(d.tags);
+  if (tags) parts.push(tags);
+  if (typeof d.comment === 'string' && d.comment.trim()) parts.push(`«${d.comment.trim()}»`);
+  const dishes = list(d.dishes);
+  if (dishes) parts.push(`страви ${dishes}`);
+  if (typeof d.table === 'string' && d.table) parts.push(`стіл ${d.table}`);
+  if (d.from === 'bill') parts.push('з рахунку');
+  return parts.join(' · ');
+}
+
+/** Дрібниці події одним рядком: «бік a · пристрій ios»; для відгуку (kind review) — оцінка, чипи й слова гостя */
+export function detailText(detail: Record<string, unknown> | null, kind?: string): string {
   if (!detail) return '';
+  if (kind === 'review') return reviewText(detail);
   return Object.entries(detail)
     .filter(([, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => `${DETAIL_LABEL[k] ?? k} ${typeof v === 'object' ? JSON.stringify(v) : String(v)}`)

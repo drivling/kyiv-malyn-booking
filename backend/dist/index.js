@@ -145,8 +145,6 @@ function main() {
                     console.log(`🛰️ Джерела розкладу: ${notable.map((r) => `${r.key}=${r.status}`).join(', ')}`);
                 }
             }, { intervalMin: Number(process.env.TRANSPORT_SOURCE_WATCH_INTERVAL_MIN ?? 360), firstDelayMs: 5 * 60000 });
-            // GPS-треки міського транспорту з публічного фіду (Коростень) — для звірки шляхів і зупинок;
-            // TRANSPORT_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), точки старші за TRANSPORT_GPS_RETENTION_DAYS (30) — геть
             // Єдина база людей (Docs/people.md): скани, повернення, реклама й «Факт прибуття» → PeopleEvent; перший запуск
             // переносить історію пачками. PEOPLE_SYNC_INTERVAL_MIN (за замовч. 1, 0 = вимкнено)
             peopleSyncJob = (0, interval_job_1.startIntervalJob)('people-sync', async () => {
@@ -155,6 +153,8 @@ function main() {
                 if (total)
                     console.log(`👥 Люди: перенесено подій ${total} (${Object.entries(r).map(([k, v]) => `${k}=${v}`).join(', ')})`);
             }, { intervalMin: Number(process.env.PEOPLE_SYNC_INTERVAL_MIN ?? 1), firstDelayMs: 2 * 60000 });
+            // GPS-треки міського транспорту з публічного фіду (Коростень) — для звірки шляхів і зупинок;
+            // TRANSPORT_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), точки старші за TRANSPORT_GPS_RETENTION_DAYS (30) — геть
             gpsJob = (0, interval_job_1.startIntervalJob)('transport-gps', async () => {
                 const results = await (0, transport_gps_1.recordGpsPositions)(prisma, {
                     fetchText: transport_gps_1.fetchGpsFeedText,

@@ -8,6 +8,8 @@ import type { PrismaClient } from '@prisma/client';
 import { recordPeopleEvents, type PeopleEventInput } from './store';
 
 const BATCH = 1000;
+/** Рядок молодший за стільки мс ще може мати «сусіда» з меншим id, що не закомітився, — курсор за нього не йде */
+export const SETTLE_MS = 30_000;
 
 type ScanRow = { id: number; cityCode: string; stopId: string; side: string; clientId: string | null; createdAt: Date };
 type ReturnRow = { id: number; cityCode: string; stopId: string; side: string; clientId: string; via: string; page: string; createdAt: Date };
@@ -98,15 +100,17 @@ export function arrivalEvent(r: ArrivalRow): PeopleEventInput | null {
   };
 }
 
-type Table<Row extends { id: number }> = {
+type Table<Row extends { id: number; createdAt: Date }> = {
   name: string;
   fetch: (prisma: PrismaClient, afterId: number) => Promise<Row[]>;
   toEvent: (row: Row) => PeopleEventInput | null;
 };
 
+type SyncRow = { id: number; createdAt: Date };
+
 const after = (afterId: number) => ({ where: { id: { gt: afterId }, clientId: { not: null } }, orderBy: { id: 'asc' as const }, take: BATCH });
 
-export const PEOPLE_SYNC_TABLES: Table<{ id: number }>[] = [
+export const PEOPLE_SYNC_TABLES: Table<SyncRow>[] = [
   { name: 'sticker_scan', fetch: (p, a) => p.stickerScan.findMany(after(a)), toEvent: scanEvent } as Table<ScanRow>,
   {
     name: 'sticker_return',
@@ -115,30 +119,36 @@ export const PEOPLE_SYNC_TABLES: Table<{ id: number }>[] = [
   } as Table<ReturnRow>,
   { name: 'ad_event', fetch: (p, a) => p.adEvent.findMany(after(a)), toEvent: adEvent } as Table<AdRow>,
   { name: 'arrival_report', fetch: (p, a) => p.transportArrivalReport.findMany(after(a)), toEvent: arrivalEvent } as Table<ArrivalRow>,
-] as unknown as Table<{ id: number }>[];
+] as unknown as Table<SyncRow>[];
 
 /**
  * Один тік: кожна таблиця — до `maxBatches` пачок від свого курсора. Повертає, скільки подій записано по таблицях.
  * Курсор рухається лише після запису пачки, тож збій посередині повторить пачку (повтори відсіює externalEventId).
+ * Serial-id видаються до коміту: рядок із меншим id може зʼявитися пізніше за рядок із більшим. Тому пачка
+ * обрізається на першому рядку молодшому за `settleMs` (за замовч. SETTLE_MS) — курсор не перестрибує нестиглі.
  */
 export async function syncPeopleFromSite(
   prisma: PrismaClient,
-  opts: { maxBatches?: number; tables?: Table<{ id: number }>[] } = {},
+  opts: { maxBatches?: number; tables?: Table<SyncRow>[]; settleMs?: number } = {},
 ): Promise<Record<string, number>> {
   const maxBatches = opts.maxBatches ?? 20;
+  const settleMs = opts.settleMs ?? SETTLE_MS;
   const result: Record<string, number> = {};
   for (const table of opts.tables ?? PEOPLE_SYNC_TABLES) {
     const cursor = await prisma.peopleSyncCursor.findUnique({ where: { name: table.name } });
     let lastId = cursor?.lastId ?? 0;
     let written = 0;
     for (let i = 0; i < maxBatches; i++) {
-      const rows = await table.fetch(prisma, lastId);
+      const fetched = await table.fetch(prisma, lastId);
+      const cutoff = new Date(Date.now() - settleMs);
+      const unsettled = fetched.findIndex((r) => r.createdAt > cutoff);
+      const rows = unsettled < 0 ? fetched : fetched.slice(0, unsettled);
       if (!rows.length) break;
       const events = rows.map(table.toEvent).filter((e): e is PeopleEventInput => e !== null);
       written += (await recordPeopleEvents(prisma, events)).inserted;
       lastId = rows[rows.length - 1].id;
       await prisma.peopleSyncCursor.upsert({ where: { name: table.name }, create: { name: table.name, lastId }, update: { lastId } });
-      if (rows.length < BATCH) break;
+      if (rows.length < fetched.length || fetched.length < BATCH) break;
     }
     result[table.name] = written;
   }
