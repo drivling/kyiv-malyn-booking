@@ -111,3 +111,106 @@
     min-width: 0;
   }
 }
+
+/* 3. Повідомлення клієнту з бота (BookingMessagesPanel) */
+.booking-messages-intro {
+  padding: 0 16px 12px;
+  font-size: var(--pb-font-size-sm, 13px);
+  color: var(--pb-text-hint, #737373);
+}
+
+.booking-messages-intro p {
+  margin: 0 0 6px;
+  line-height: 1.45;
+}
+
+.booking-messages-placeholders code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--pb-bg-secondary, #f5f5f5);
+  color: var(--pb-text, #1a1a1a);
+  cursor: help;
+}
+
+.booking-message {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px 20px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--pb-border-light, #f0f0f0);
+}
+
+.booking-message-edit {
+  display: grid;
+  gap: 6px;
+}
+
+.booking-message-edit input,
+.booking-message-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--pb-border, #e0e0e0);
+  border-radius: var(--pb-radius, 8px);
+  background: var(--pb-card-bg, #fff);
+  color: inherit;
+  font: inherit;
+}
+
+.booking-message-edit input {
+  font-weight: var(--pb-font-weight-semibold, 600);
+}
+
+.booking-message-edit textarea {
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.booking-message-edit [aria-invalid='true'] {
+  border-color: var(--pb-danger, #c0392b);
+}
+
+.booking-message-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--pb-font-size-sm, 13px);
+  color: var(--pb-text-hint, #737373);
+}
+
+.booking-message-foot .is-error {
+  color: var(--pb-danger, #c0392b);
+}
+
+.booking-message-preview {
+  align-self: start;
+  padding: 10px 12px;
+  border-radius: 12px 12px 12px 2px;
+  background: var(--pb-primary-light, #eef4fb);
+  font-size: var(--pb-font-size-sm, 13px);
+}
+
+.booking-message-preview-label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--pb-text-hint, #737373);
+  font-size: 12px;
+}
+
+.booking-message-preview p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.booking-messages-actions {
+  flex-wrap: wrap;
+  padding: 12px 16px 16px;
+  border-top: 1px solid var(--pb-border-light, #f0f0f0);
+}
+
+@media (max-width: 640px) {
+  .booking-message {
+    grid-template-columns: 1fr;
+  }
+}

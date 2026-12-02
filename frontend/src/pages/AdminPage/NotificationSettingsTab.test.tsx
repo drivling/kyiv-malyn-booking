@@ -8,6 +8,9 @@ const api = vi.hoisted(() => ({
   getNotificationSettings: vi.fn(),
   getNotificationSettingsUsage: vi.fn(),
   updateNotificationSettings: vi.fn(),
+  // шаблони «Написати клієнту» — окремий тест BookingMessagesPanel.test.tsx
+  getBookingMessageTemplates: vi.fn(() => new Promise(() => {})),
+  setBookingMessageTemplates: vi.fn(),
 }));
 vi.mock('@/api/client', () => ({ apiClient: api }));
 

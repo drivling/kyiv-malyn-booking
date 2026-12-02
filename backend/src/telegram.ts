@@ -79,6 +79,20 @@ import { PHONE_BLOCKED_ADMIN_MESSAGE, PHONE_BLOCKED_BOT_MESSAGE, isPhoneBlockedE
 import { handleTelegramBotBlockedFromOutboundSend } from './revoke-telegram-bot';
 import { isTelegramBotBlockedByUserError } from './telegram-bot-blocked';
 import { sendPaidFallbackSms } from './sms-fallback';
+import {
+  BOOKING_MESSAGE_CALLBACK_PREFIX,
+  CUSTOM_TEXT_PROMPT_HEAD,
+  bookingMessageCallback,
+  customTextBookingId,
+  deliverClientMessage,
+  describeDelivery,
+  getBookingMessageTemplates,
+  parseBookingMessageCallback,
+  renderBookingMessage,
+  type BookingMessageFields,
+  type ClientMessageResult,
+} from './booking-client-message';
+import { getSupportPhoneForRoute } from './support-phone-route';
 import { displayName, firstNameOnly } from './person-name';
 import { collectPersonData, personDataExportFileName } from './person-data-export';
 import { describeEraseResult, erasePerson } from './person-erase';
@@ -1890,12 +1904,250 @@ ${isViberRide ? '✅ <i>Попутка підтверджена</i>' : '✅ <i>�
     }
     `.trim();
 
-    await bot.sendMessage(adminChatId, message, { parse_mode: 'HTML' });
+    await bot.sendMessage(adminChatId, message, {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: [[{ text: '✉️ Написати клієнту', callback_data: bookingMessageCallback.menu(booking.id) }]] },
+    });
     console.log(`✅ Telegram повідомлення надіслано адміну (booking #${booking.id})`);
   } catch (error) {
     console.error('❌ Помилка відправки Telegram повідомлення адміну:', error);
   }
 };
+
+// ---------- «Написати клієнту» з адмін-чату (шаблони й доставка — booking-client-message.ts) ----------
+
+type BookingForClientMessage = {
+  fields: BookingMessageFields;
+  phone: string;
+  personId: number | null;
+  telegramChatId: string | null;
+  telegramUsername: string | null;
+  telegramUserId: string | null;
+};
+
+/** Бронювання з усім, що треба для тексту й доставки; null — немає такого */
+async function loadBookingForClientMessage(bookingId: number): Promise<BookingForClientMessage | null> {
+  const b = await tgPrisma.booking.findUnique({
+    where: { id: bookingId },
+    select: {
+      id: true,
+      route: true,
+      date: true,
+      departureTime: true,
+      seats: true,
+      name: true,
+      phone: true,
+      personId: true,
+      telegramChatId: true,
+      telegramUserId: true,
+      schedule: { select: { supportPhone: true } },
+      person: { select: { phoneNormalized: true, telegramChatId: true, telegramUserId: true, telegramUsername: true } },
+    },
+  });
+  if (!b) return null;
+  const supportPhone =
+    b.schedule?.supportPhone ??
+    (await getSupportPhoneForRoute(tgPrisma, b.route).catch(() => null)) ??
+    zubastykPhones()[0]?.label ??
+    '';
+  return {
+    fields: {
+      id: b.id,
+      name: b.name,
+      route: getRouteName(b.route),
+      date: formatDate(b.date),
+      time: b.departureTime,
+      seats: b.seats,
+      supportPhone,
+    },
+    phone: b.person?.phoneNormalized ?? b.phone,
+    personId: b.personId,
+    telegramChatId: b.person?.telegramChatId ?? b.telegramChatId,
+    telegramUsername: b.person?.telegramUsername ?? null,
+    telegramUserId: b.person?.telegramUserId ?? b.telegramUserId,
+  };
+}
+
+const clientMessageHead = (b: BookingForClientMessage): string =>
+  `✉️ <b>Повідомлення клієнту · бронювання #${b.fields.id}</b>\n` +
+  `👤 ${escapeHtml(b.fields.name)} · 📞 ${formatPhoneTelLink(b.phone)}\n` +
+  `🚌 ${b.fields.route} · ${b.fields.date} о ${escapeHtml(b.fields.time)}`;
+
+const clientMessageChannel = (b: BookingForClientMessage): string =>
+  b.telegramChatId
+    ? 'Піде в бот; якщо не дійде — з особистого акаунта, потім SMS.'
+    : 'Клієнта немає в боті: піде з особистого Telegram-акаунта, якщо не вийде — SMS (платно).';
+
+type AdminMessageTarget = { chatId: string; messageId?: number; edit: boolean };
+
+/** Показати адміну текст з HTML: замінити повідомлення з кнопкою або надіслати нове */
+async function showAdminClientMessage(
+  t: AdminMessageTarget,
+  html: string,
+  keyboard: TelegramBot.InlineKeyboardButton[][]
+): Promise<number | undefined> {
+  if (!bot) return undefined;
+  const reply_markup = { inline_keyboard: keyboard };
+  if (t.edit && t.messageId) {
+    await bot.editMessageText(html, { chat_id: t.chatId, message_id: t.messageId, parse_mode: 'HTML', reply_markup });
+    return t.messageId;
+  }
+  const sent = await bot.sendMessage(t.chatId, html, { parse_mode: 'HTML', reply_markup });
+  return sent?.message_id;
+}
+
+/** Натискання, що вже шле (захист від подвійного тапу) */
+const clientMessageInFlight = new Set<string>();
+
+/** Надіслати клієнту текст і повернути підсумок доставки */
+async function sendClientMessage(b: BookingForClientMessage, text: string): Promise<ClientMessageResult> {
+  return deliverClientMessage(
+    {
+      sendBot: async (chatId, body) => {
+        if (!bot) return false;
+        try {
+          await bot.sendMessage(chatId, body);
+          return true;
+        } catch (error) {
+          await handleTelegramBotBlockedFromOutboundSend(tgPrisma, error, {
+            chatId,
+            personId: b.personId,
+            normalizedPhone: normalizePhone(b.phone),
+          });
+          console.error(`❌ Повідомлення клієнту (booking #${b.fields.id}) у бот не дійшло:`, error);
+          return false;
+        }
+      },
+      sendAccount: (target, body) =>
+        sendMessageViaUserAccount(target.phone, escapeHtml(body), {
+          telegramUsername: target.telegramUsername,
+          telegramUserId: target.telegramUserId,
+          purpose: 'bookingMessage',
+        }),
+      sendSms: (phone, body) =>
+        sendPaidFallbackSms(tgPrisma, { phone, text: body, useCase: 'adminMessage', context: { type: 'booking', id: b.fields.id } }),
+    },
+    { phone: b.phone, telegramChatId: b.telegramChatId, telegramUsername: b.telegramUsername, telegramUserId: b.telegramUserId },
+    text
+  );
+}
+
+/** Надіслати й записати підсумок у повідомлення адміна (без кнопок) */
+async function sendClientMessageAndReport(t: AdminMessageTarget, b: BookingForClientMessage, text: string): Promise<void> {
+  const quote = `<blockquote>${escapeHtml(text)}</blockquote>`;
+  const statusId = await showAdminClientMessage(t, `${clientMessageHead(b)}\n\n${quote}\n\n⏳ Надсилаю…`, []).catch(() => undefined);
+  const result = await sendClientMessage(b, text);
+  console.log(`✉️ Повідомлення клієнту (booking #${b.fields.id}): ${result.via}`);
+  // правимо саме «⏳ Надсилаю…» (нове або вже наше), ніколи не сповіщення про бронювання
+  await showAdminClientMessage(
+    statusId ? { chatId: t.chatId, messageId: statusId, edit: true } : { chatId: t.chatId, edit: false },
+    `${clientMessageHead(b)}\n\n${quote}\n\n${escapeHtml(describeDelivery(result))}`,
+    []
+  ).catch(() => {});
+}
+
+/** Кнопки «✉️ Написати клієнту» (callback_data `bkm:*`), лише в адмін-чаті */
+export async function handleBookingMessageCallback(query: TelegramBot.CallbackQuery, chatId: string): Promise<void> {
+  if (!bot) return;
+  const action = parseBookingMessageCallback(query.data ?? '');
+  const messageId = query.message?.message_id;
+  if (!action) {
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+    return;
+  }
+  if (action.kind === 'close') {
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+    if (messageId) await bot.deleteMessage(chatId, messageId).catch(() => {});
+    return;
+  }
+  const b = await loadBookingForClientMessage(action.bookingId);
+  if (!b) {
+    await bot.answerCallbackQuery(query.id, { text: `Бронювання #${action.bookingId} не знайдено`, show_alert: true });
+    return;
+  }
+  // З повідомлення «🎫 Нове бронювання» — нове повідомлення (сповіщення лишається як є), далі — правимо своє
+  const fromNotice = (query.message?.text ?? '').startsWith('🎫');
+  const target: AdminMessageTarget = { chatId, messageId, edit: !fromNotice };
+  const close = { text: '❌ Закрити', callback_data: bookingMessageCallback.close() };
+
+  if (action.kind === 'menu') {
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+    const { templates } = await getBookingMessageTemplates(tgPrisma);
+    const rows: TelegramBot.InlineKeyboardButton[][] = [];
+    for (let i = 0; i < templates.length; i += 2) {
+      rows.push(templates.slice(i, i + 2).map((tpl) => ({ text: tpl.title, callback_data: bookingMessageCallback.preview(b.fields.id, tpl.id) })));
+    }
+    rows.push([{ text: '✍️ Свій текст', callback_data: bookingMessageCallback.custom(b.fields.id) }, close]);
+    await showAdminClientMessage(target, `${clientMessageHead(b)}\n\n${clientMessageChannel(b)}\n\nОберіть шаблон (змінюються в адмінці «Сповіщення»):`, rows);
+    return;
+  }
+
+  if (action.kind === 'custom') {
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+    await bot.sendMessage(
+      chatId,
+      `${CUSTOM_TEXT_PROMPT_HEAD}${b.fields.id} (${b.fields.name})\n\n` +
+        'Напишіть текст відповіддю на це повідомлення — бот одразу надішле його клієнту. ' +
+        'Підстановки {клієнт}, {дата}, {час}, {маршрут}, {телефон} теж працюють.',
+      { reply_markup: { force_reply: true, input_field_placeholder: 'Текст клієнту' } }
+    );
+    return;
+  }
+
+  const { templates } = await getBookingMessageTemplates(tgPrisma);
+  const tpl = templates.find((t) => t.id === action.templateId);
+  if (!tpl) {
+    await bot.answerCallbackQuery(query.id, { text: 'Шаблон змінили в адмінці — оберіть ще раз', show_alert: true });
+    return;
+  }
+  const text = renderBookingMessage(tpl.text, b.fields);
+
+  if (action.kind === 'preview') {
+    await bot.answerCallbackQuery(query.id).catch(() => {});
+    await showAdminClientMessage(
+      target,
+      `${clientMessageHead(b)}\n\n<b>${escapeHtml(tpl.title)}</b>:\n<blockquote>${escapeHtml(text)}</blockquote>\n\n${clientMessageChannel(b)}`,
+      [
+        [{ text: '✅ Надіслати', callback_data: bookingMessageCallback.send(b.fields.id, tpl.id) }],
+        [{ text: '↩️ Інші шаблони', callback_data: bookingMessageCallback.menu(b.fields.id) }, close],
+      ]
+    );
+    return;
+  }
+
+  // send
+  const key = `${b.fields.id}:${tpl.id}:${messageId ?? ''}`;
+  if (clientMessageInFlight.has(key)) {
+    await bot.answerCallbackQuery(query.id, { text: 'Уже надсилаю…' }).catch(() => {});
+    return;
+  }
+  clientMessageInFlight.add(key);
+  try {
+    await bot.answerCallbackQuery(query.id, { text: 'Надсилаю…' }).catch(() => {});
+    await sendClientMessageAndReport(target, b, text);
+  } finally {
+    clientMessageInFlight.delete(key);
+  }
+}
+
+/** Відповідь адміна на «✍️ Свій текст клієнту · бронювання #N» → надіслати клієнту; false — це не така відповідь */
+export async function handleBookingCustomTextReply(msg: TelegramBot.Message, chatId: string, text: string): Promise<boolean> {
+  const replied = msg.reply_to_message;
+  if (!bot || !replied?.from?.is_bot) return false;
+  const bookingId = customTextBookingId(replied.text);
+  if (bookingId == null) return false;
+  const b = await loadBookingForClientMessage(bookingId);
+  if (!b) {
+    await bot.sendMessage(chatId, `❌ Бронювання #${bookingId} не знайдено.`);
+    return true;
+  }
+  if (text.length > 1000) {
+    await bot.sendMessage(chatId, '❌ Задовгий текст (до 1000 знаків). Напишіть коротше відповіддю на те саме повідомлення.');
+    return true;
+  }
+  await sendClientMessageAndReport({ chatId, edit: false }, b, renderBookingMessage(text, b.fields));
+  return true;
+}
 
 /**
  * Сповіщення адміну про першу реєстрацію в Telegram (ID раніше не був прив'язаний).
@@ -2778,7 +3030,7 @@ export async function resolveNameByPhoneFromOpendatabot(phone: string): Promise<
  * Експортується для одноразової реклами каналу (без оновлення telegramPromoSentAt).
  */
 /** Навіщо пишемо від особистого акаунта — для журналу `TelegramUserSendLog` і лічильників адмінки «Сповіщення» */
-export type TelegramUserSendPurpose = 'match' | 'authorConfirmation' | 'promo' | 'other';
+export type TelegramUserSendPurpose = 'match' | 'authorConfirmation' | 'promo' | 'bookingMessage' | 'other';
 
 export async function sendMessageViaUserAccount(
   phone: string,
@@ -5390,6 +5642,17 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
 
     if (!text) return;
 
+    // Адмін відповів на «✍️ Свій текст клієнту · бронювання #N» — надіслати клієнту
+    if (isTelegramAdminChat(chatId) && msg.reply_to_message) {
+      try {
+        if (await handleBookingCustomTextReply(msg, chatId, text)) return;
+      } catch (err) {
+        console.error('❌ Свій текст клієнту:', err);
+        await bot?.sendMessage(chatId, '❌ Не вдалося надіслати. Спробуйте ще раз.');
+        return;
+      }
+    }
+
     // Потік запрошення друга (номер / @username)
     {
       const personForInvite = await getPersonByTelegram(userId, chatId);
@@ -5985,6 +6248,20 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
     const messageId = query.message?.message_id;
     
     if (!chatId || !data) return;
+    // «✉️ Написати клієнту» під новим бронюванням — лише адмін-чат
+    if (data.startsWith(BOOKING_MESSAGE_CALLBACK_PREFIX)) {
+      if (!isTelegramAdminChat(chatId)) {
+        await bot?.answerCallbackQuery(query.id).catch(() => {});
+        return;
+      }
+      try {
+        await handleBookingMessageCallback(query, chatId);
+      } catch (err) {
+        console.error('❌ Написати клієнту:', err);
+        await bot?.answerCallbackQuery(query.id, { text: 'Помилка, спробуйте ще раз' }).catch(() => {});
+      }
+      return;
+    }
     // Адмін-inline (addtelegram_*): чужим чатам — тиха відмова, без підказок.
     if (data.startsWith('addtelegram_')) {
       if (!isTelegramAdminChat(chatId)) {
