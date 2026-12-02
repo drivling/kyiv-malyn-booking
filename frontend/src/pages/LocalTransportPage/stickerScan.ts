@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
+import { metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { sendOrQueue } from '@/pwa/outbox';
 import type { PassengerSummary, StickerSide } from '@/types';
@@ -79,6 +80,7 @@ export function useStickerScan(search: string): void {
     }
     if (!seen) {
       gaTrackEvent('transport_sticker_open', { stop: scan.stopId, side: scan.side });
+      metaTrackEvent('StickerScan', { stop: scan.stopId }, true);
       noteStickerScan(scan);
       const clientId = visitorId();
       const key = `scan:${scan.stopId}-${scan.side}:${getKyivDateString()}`;
