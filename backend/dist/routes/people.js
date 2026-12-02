@@ -7,10 +7,15 @@ exports.createPeopleRouter = createPeopleRouter;
  * - POST /people/events — події від інших сервісів, підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
+ * - вкладка «Люди» (лише адмін, people/admin.ts): GET /admin/people (список), /admin/people/overview (плитки й розподіли
+ *   першого візиту), /admin/people/:id (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані
+ *   номери відфільтрованих людей). Фільтр — однаковий рядок запиту для всіх.
  */
 const express_1 = require("express");
 const ingest_1 = require("../people/ingest");
 const store_1 = require("../people/store");
+const admin_1 = require("../people/admin");
+const require_admin_1 = require("../middleware/require-admin");
 const rawBodyOf = (req) => req.rawBody;
 exports.rawBodyOf = rawBodyOf;
 function createPeopleRouter(deps) {
@@ -46,6 +51,52 @@ function createPeopleRouter(deps) {
                     phones++;
             }
             res.json({ ok: true, received: items.length, inserted, linked, phones, ...(rejected.length ? { rejected } : {}), ...(stale ? { stale } : {}) });
+        }
+        catch (e) {
+            next(e);
+        }
+    });
+    const filterOf = (req) => (0, admin_1.parsePeopleFilter)(req.query);
+    r.get('/admin/people', require_admin_1.requireAdmin, async (req, res, next) => {
+        try {
+            const limit = Number(req.query.limit) || 50;
+            const offset = Number(req.query.offset) || 0;
+            res.json(await (0, admin_1.listPeople)(deps.prisma, filterOf(req), { sort: (0, admin_1.parsePeopleSort)(req.query.sort), limit, offset }));
+        }
+        catch (e) {
+            next(e);
+        }
+    });
+    r.get('/admin/people/overview', require_admin_1.requireAdmin, async (req, res, next) => {
+        try {
+            res.json(await (0, admin_1.peopleOverview)(deps.prisma, filterOf(req)));
+        }
+        catch (e) {
+            next(e);
+        }
+    });
+    r.get('/admin/people/audience.csv', require_admin_1.requireAdmin, async (req, res, next) => {
+        try {
+            const format = req.query.format === 'meta' ? 'meta' : 'google';
+            const csv = (0, admin_1.audienceCsv)(await (0, admin_1.audiencePhones)(deps.prisma, filterOf(req)), format);
+            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+            res.setHeader('Content-Disposition', `attachment; filename="people-${format}.csv"`);
+            res.setHeader('Cache-Control', 'no-store');
+            res.send(csv);
+        }
+        catch (e) {
+            next(e);
+        }
+    });
+    r.get('/admin/people/:id', require_admin_1.requireAdmin, async (req, res, next) => {
+        try {
+            const id = Number(req.params.id);
+            const card = Number.isInteger(id) && id > 0 ? await (0, admin_1.personHistory)(deps.prisma, id) : null;
+            if (!card) {
+                res.status(404).json({ error: 'Людину не знайдено' });
+                return;
+            }
+            res.json(card);
         }
         catch (e) {
             next(e);

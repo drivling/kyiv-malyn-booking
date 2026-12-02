@@ -1,0 +1,88 @@
+/**
+ * Вкладка «Люди» без бази (Docs/people.md): розбір фільтра з рядка запиту, умова SQL (київський час першого візиту,
+ * година через північ, пошук), аудиторія для Google Ads і Meta, адмін-доступ до маршрутів.
+ * Запити на справжньому Postgres — people.integration.test.ts.
+ */
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import request from 'supertest';
+import type { PrismaClient } from '@prisma/client';
+import { listenLocal } from './http-test-server';
+import { createApp } from './create-app';
+import { audienceCsv, parsePeopleFilter, parsePeopleSort, peopleWhere } from './people/admin';
+
+test('фільтр: зрозуміле береться, сміття ігнорується', () => {
+  assert.deepEqual(
+    parsePeopleFilter({
+      active: '30',
+      firstFrom: '2026-11-01',
+      firstTo: '2026-11-31x',
+      hourFrom: '22',
+      hourTo: '3',
+      wd: '6,7,7,9',
+      firstKind: 'sticker_scan',
+      kind: 'ad_completed',
+      source: 'liveshop',
+      place: 'shablya',
+      city: 'Malyn',
+      minEvents: '3',
+      minDays: '1',
+      phone: 'yes',
+      q: ' 0679 ',
+    }),
+    {
+      activeDays: 30,
+      firstFrom: '2026-11-01',
+      firstHourFrom: 22,
+      firstHourTo: 3,
+      firstWeekdays: [6, 7],
+      firstKind: 'sticker_scan',
+      kind: 'ad_completed',
+      source: 'liveshop',
+      placeId: 'shablya',
+      city: 'Malyn',
+      minEvents: 3,
+      phone: 'yes',
+      q: '0679',
+    },
+  );
+  assert.deepEqual(parsePeopleFilter({ hourFrom: '24', wd: '1,2,3,4,5,6,7', place: 'a b', phone: 'maybe', active: '-1' }), {});
+  assert.equal(parsePeopleSort('events'), 'events');
+  assert.equal(parsePeopleSort('drop table'), 'last');
+});
+
+test('умова SQL: година через північ, день тижня й дата — за Києвом; пошук номером, імʼям, #id', () => {
+  const now = new Date('2026-12-02T10:00:00Z');
+  const w = peopleWhere({ activeDays: 7, firstHourFrom: 22, firstHourTo: 3, firstWeekdays: [6, 7], firstFrom: '2026-11-01' }, now);
+  assert.match(w.sql, /AT TIME ZONE 'Europe\/Kyiv'/);
+  assert.match(w.sql, />= \? OR .* <= \?/);
+  assert.match(w.sql, /isodow/);
+  assert.deepEqual(w.values, [new Date('2026-11-25T10:00:00Z'), '2026-11-01', 22, 3, [6, 7]]);
+  assert.match(peopleWhere({ firstHourFrom: 8, firstHourTo: 11 }).sql, /BETWEEN/);
+
+  const phone = peopleWhere({ q: '+38 067 955' });
+  assert.match(phone.sql, /"phoneNormalized" LIKE/);
+  assert.deepEqual(phone.values, ['%38067955%']);
+  const name = peopleWhere({ q: 'Оле_на%' });
+  assert.match(name.sql, /ILIKE/);
+  assert.deepEqual(name.values, ['%Оле\\_на\\%%']);
+  assert.deepEqual(peopleWhere({ q: '#12' }).values, [12]);
+  assert.deepEqual(peopleWhere({ q: '12' }).values, [12]);
+  assert.match(peopleWhere({ phone: 'no' }).sql, /IS NULL/);
+});
+
+test('аудиторія: лише українські номери, без повторів, SHA-256 у форматі платформи', () => {
+  const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
+  const google = audienceCsv(['380679551952', '380679551952', '123', '48600100200'], 'google');
+  assert.equal(google, `Phone\n${sha('+380679551952')}\n`);
+  assert.equal(audienceCsv(['380679551952'], 'meta'), `phone\n${sha('380679551952')}\n`);
+  assert.equal(audienceCsv([], 'meta'), 'phone\n');
+});
+
+test('маршрути вкладки «Люди» — лише для адміна', async () => {
+  const server = await listenLocal(createApp({ prisma: {} as unknown as PrismaClient, adminPassword: 'people-admin-test' }));
+  for (const path of ['/admin/people', '/admin/people/overview', '/admin/people/5', '/admin/people/audience.csv']) {
+    await request(server).get(path).expect(401);
+  }
+});

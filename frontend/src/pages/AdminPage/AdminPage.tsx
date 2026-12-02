@@ -27,13 +27,14 @@ import { DzhuraTab } from './DzhuraTab';
 import { NotificationSettingsTab } from './NotificationSettingsTab';
 import { PersonArchiveTab } from './PersonArchiveTab';
 import { PersonsTab } from './persons/PersonsTab';
+import { PeopleTab } from './people/PeopleTab';
 import { UserSenderErrorsTab } from './userSender/UserSenderErrorsTab';
 import './AdminPage.css';
 
 // «Доведе» (розділи /admin/dovede/<розділ>) тягне словник місць і вулиці міста — окремим чанком, лише коли вкладку відкрито
 const DovedeTab = lazy(() => import('./dovede/DovedeTab'));
 
-type Tab = 'bookings' | 'schedules' | 'routes' | 'viber' | 'promo' | 'data' | 'personArchive' | 'mapEditor' | 'scheduleEditor' | 'stickers' | 'arrivals' | 'userSenderErrors' | 'referrals' | 'lunch' | 'dzhura' | 'dovede' | 'notifications';
+type Tab = 'bookings' | 'schedules' | 'routes' | 'viber' | 'promo' | 'data' | 'people' | 'personArchive' | 'mapEditor' | 'scheduleEditor' | 'stickers' | 'arrivals' | 'userSenderErrors' | 'referrals' | 'lunch' | 'dzhura' | 'dovede' | 'notifications';
 
 const DEFAULT_TAB: Tab = 'bookings';
 
@@ -52,6 +53,7 @@ const TAB_SLUGS: Record<Tab, string> = {
   dovede: 'dovede',
   notifications: 'notifications',
   data: 'data',
+  people: 'people',
   personArchive: 'archive',
   mapEditor: 'map-editor',
   scheduleEditor: 'route-schedule',
@@ -607,6 +609,12 @@ export const AdminPage: React.FC = () => {
             Дані
           </button>
           <button
+            className={`admin-tab ${activeTab === 'people' ? 'active' : ''}`}
+            onClick={() => setActiveTab('people')}
+          >
+            Люди
+          </button>
+          <button
             className={`admin-tab ${activeTab === 'personArchive' ? 'active' : ''}`}
             onClick={() => setActiveTab('personArchive')}
           >
@@ -696,6 +704,8 @@ export const AdminPage: React.FC = () => {
         {activeTab === 'promo' && <PromoTab section={section} />}
 
         {activeTab === 'data' && <PersonsTab />}
+
+        {activeTab === 'people' && <PeopleTab />}
 
         {activeTab === 'personArchive' && <PersonArchiveTab />}
 
