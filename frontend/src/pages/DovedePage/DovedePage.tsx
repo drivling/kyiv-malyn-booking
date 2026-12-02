@@ -31,6 +31,7 @@ import {
   remapForKorosten,
 } from './korosten/korostenCity';
 import { korostenSpot, loadKorostenStreets } from './korosten/korostenStreets';
+import { loadLvivStreets, lvivSpot } from './lviv/lvivStreets';
 import { korostenStopForName } from './korosten/korostenPlaces';
 import { LVIV, buildLvivPlaces, hasMalynOnlyPlaceForLviv, isLvivQuestion, lvivShape, lvivStopForName, mentionsLviv, mentionsOtherThanLviv, namesLvivAsEnd, remapForLviv } from './lviv/lvivCity';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
@@ -283,6 +284,10 @@ function DovedeSearch({
     setStopPlaces(index);
     return index;
   }, [stops, korosten, lviv]);
+  // вулиці й орієнтири Львова (кілька сотень КБ) — заздалегідь, поки людина пише питання
+  useEffect(() => {
+    if (lviv) void loadLvivStreets();
+  }, [lviv]);
   const [searchParams, setSearchParams] = useSearchParams();
   // Слова питання з посилання (чи з памʼяті вкладки) — у полі з першого кадру; відповідь будує ефект нижче.
   // Пошук монтується вже після перевірки доступу: слова, поставлені лише в ефекті, приходили б пізніше за відповідь
@@ -340,13 +345,15 @@ function DovedeSearch({
       if (geoOn && needsHere(asked)) {
         const fix = freshHere() ?? (await locateNow());
         if (id !== seq.current) return;
-        const r = applyHere(asked, fix, { pageCity: korosten ? 'Korosten' : lviv ? 'Lviv' : 'Malyn', isLocalKorosten: (w) => korostenSpot(w) != null });
+        const r = applyHere(asked, fix, { pageCity: korosten ? 'Korosten' : lviv ? 'Lviv' : 'Malyn', isLocal: (w) => (lviv ? lvivSpot(w) : korostenSpot(w)) != null });
         intent = r.intent;
         if (r.outcome.kind === 'far') setToast('Ви далеко від міст, які я знаю, — скажіть, звідки їдете.');
         else if (!fix && locateError() === 'denied') setToast('Без доступу до місця не знаю, звідки ви, — скажіть словами.');
       }
       // вулиці Коростеня — окремий шматок даних: потрібні в режимі Коростеня й для коридору Малин ↔ Коростень
       if (korosten || intent.from?.id === 'city.Korosten' || intent.to?.id === 'city.Korosten') await loadKorostenStreets();
+      // вулиці й орієнтири Львова — свій шматок, лише на сторінці Львова
+      if (lviv) await loadLvivStreets();
       const shape = korosten ? korostenShape(intent) : lviv ? lvivShape(intent) : classify(intent);
       const cities = corridorCities(shape);
       // один запит: розклад коридору й оголошення попуток на цей день
@@ -578,10 +585,12 @@ function DovedeSearch({
    * (або одразу до Коростеня): дороги між містами зі Львова сторінка не знає.
    */
   async function runLviv(q: string, parse: LocalParse, now: KyivNow, chosen?: TripIntent) {
+    // вулиці Львова потрібні вже тут: «Шевченка 5» є і в Малині, і у Львові — це не привід повертатися до Малина
+    if (!chosen && onCity) await loadLvivStreets();
     if (!chosen && onCity) {
       const other = isKorostenQuestion(q)
         ? KOROSTEN
-        : mentionsOtherThanLviv(q) || namesLvivAsEnd(q) || (!mentionsLviv(q) && hasMalynOnlyPlaceForLviv(parse.intent))
+        : mentionsOtherThanLviv(q) || namesLvivAsEnd(q) || (!mentionsLviv(q) && hasMalynOnlyPlaceForLviv(parse.intent, (w) => lvivSpot(w) != null))
           ? DEFAULT_TRANSPORT_CITY
           : null;
       if (other) {

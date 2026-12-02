@@ -27,15 +27,25 @@ export interface Street {
 
 export const STREETS = (streetsDoc as unknown as { streets: Street[] }).streets;
 const BY_ID = new Map(STREETS.map((s) => [s.id, s]));
-/** Вулиці іншого міста (Коростень: id `kstreet.…`, `korosten/korostenStreets.ts`) — щоб точність і підпис адреси працювали так само */
+/**
+ * Вулиці інших міст — щоб точність і підпис адреси працювали так само: Коростень (id `kstreet.…`,
+ * `korosten/korostenStreets.ts`), Львів (`lstreet.…`, `lviv/lvivStreets.ts`). Кожне місто — свій набір.
+ */
+const EXTRA_SETS = new Map<string, Map<string, Street>>();
 let EXTRA_BY_ID = new Map<string, Street>();
-export function setExtraStreets(streets: Street[]): void {
-  EXTRA_BY_ID = new Map(streets.map((s) => [s.id, s]));
+export function setExtraStreets(streets: Street[], city = 'Korosten'): void {
+  EXTRA_SETS.set(city, new Map(streets.map((s) => [s.id, s])));
+  EXTRA_BY_ID = new Map([...EXTRA_SETS.values()].flatMap((m) => [...m]));
 }
 
-/** Вулиці іншого міста, які вже завантажила сторінка (найближча адреса «де ви зараз» у Коростені) */
-export function extraStreets(): Street[] {
-  return [...EXTRA_BY_ID.values()];
+/** Місто вулиці за простором id: `kstreet.` — Коростень, `lstreet.` — Львів, `street.` — Малин */
+function streetCity(id: string): GazetteerPlace['city'] {
+  return id.startsWith('kstreet.') ? 'Korosten' : id.startsWith('lstreet.') ? 'Lviv' : 'Malyn';
+}
+
+/** Вулиці іншого міста, які вже завантажила сторінка (найближча адреса «де ви зараз» у Коростені чи Львові) */
+export function extraStreets(city = 'Korosten'): Street[] {
+  return [...(EXTRA_SETS.get(city)?.values() ?? [])];
 }
 
 const NUMBER_RE = /^\d+$/;
@@ -147,7 +157,7 @@ export function streetPlaceId(m: StreetMatch): string {
   return m.house ? `${m.street.id}:${m.house}` : m.street.id;
 }
 
-const ID_RE = /^(k?street\.[a-z0-9-]+)(?::([0-9]{1,3}[а-яіїєa-z]?))?$/;
+const ID_RE = /^([kl]?street\.[a-z0-9-]+)(?::([0-9]{1,3}[а-яіїєa-z]?))?$/;
 
 /** `street.x:20` → вулиця й номер будинку */
 export function parseStreetId(id: string): { street: Street; house: string | null } | null {
@@ -199,7 +209,7 @@ export function streetPlace(id: string): GazetteerPlace | undefined {
   const p = parseStreetId(id);
   if (!p) return undefined;
   const spot = streetSpot(p.street, p.house);
-  return { id, city: id.startsWith('kstreet.') ? 'Korosten' : 'Malyn', label: p.house ? `${p.street.label}, ${p.house}` : p.street.label, stems: [], latLng: [spot.lat, spot.lng] };
+  return { id, city: streetCity(id), label: p.house ? `${p.street.label}, ${p.house}` : p.street.label, stems: [], latLng: [spot.lat, spot.lng] };
 }
 
 /** Чи точка адреси приблизна (немає будинку в даних) — тоді відповідь чесно каже «приблизно» */

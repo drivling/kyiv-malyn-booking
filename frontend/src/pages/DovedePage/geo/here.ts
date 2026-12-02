@@ -32,7 +32,7 @@ export interface HereFix {
 export function makeHereFix(lat: number, lng: number, accuracyM: number, at: number, extraStreets: readonly Street[] = []): HereFix {
   const where = locateCity(lat, lng);
   const imprecise = accuracyM > IMPRECISE_M;
-  const streets = where.city === 'Malyn' ? STREETS : where.city === 'Korosten' ? extraStreets : [];
+  const streets = where.city === 'Malyn' ? STREETS : where.city === 'Korosten' || where.city === 'Lviv' ? extraStreets : [];
   const address = imprecise ? null : (nearestAddress(lat, lng, streets)?.label ?? null);
   return { lat, lng, accuracyM, city: where.city, address, imprecise, at };
 }
