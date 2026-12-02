@@ -42,8 +42,11 @@ export function peoplePhone(raw: unknown): string | null {
   return /^380\d{9}$/.test(p) ? p : null;
 }
 
-/** Людина за ідентифікатором; немає — нова людина з цим ідентифікатором (перша подія — `at`) */
-export async function visitorFor(db: Db, identity: Identity, at: Date, via: LinkVia = 'first'): Promise<number> {
+/**
+ * Людина за ідентифікатором; немає — нова людина з цим ідентифікатором (перша подія — `at`). `raceFallback = false` —
+ * для виклику всередині транзакції: гонку (P2002) тоді повторює той, хто відкрив транзакцію (linkIdentities).
+ */
+export async function visitorFor(db: Db, identity: Identity, at: Date, via: LinkVia = 'first', raceFallback = true): Promise<number> {
   const where = { source_externalId: { source: identity.source, externalId: identity.externalId } };
   const found = await db.peopleIdentity.findUnique({ where, select: { visitorId: true } });
   if (found) return found.visitorId;
@@ -55,7 +58,8 @@ export async function visitorFor(db: Db, identity: Identity, at: Date, via: Link
     await db.peopleIdentity.create({ data: { visitorId: visitor.id, source: identity.source, externalId: identity.externalId, linkedVia: via } });
     return visitor.id;
   } catch (e) {
-    if (!isUniqueViolation(e)) throw e;
+    // Усередині транзакції Postgres після помилки далі нічого не виконує — кидаємо як є, зовнішній виклик повторить
+    if (!raceFallback || !isUniqueViolation(e)) throw e;
     // інший запит щойно створив цей ідентифікатор — беремо його людину, свою порожню прибираємо
     await db.peopleVisitor.delete({ where: { id: visitor.id } }).catch(() => undefined);
     const again = await db.peopleIdentity.findUnique({ where, select: { visitorId: true } });
@@ -134,6 +138,9 @@ async function mergeVisitors(tx: Prisma.TransactionClient, keepId: number, dropI
   await tx.peopleEvent.updateMany({ where: { visitorId: dropId }, data: { visitorId: keepId } });
   if (keep.personId == null && drop.personId != null) {
     await tx.peopleVisitor.update({ where: { id: keepId }, data: { personId: drop.personId } });
+  } else if (keep.personId != null && drop.personId != null && keep.personId !== drop.personId) {
+    // дві людини з різними Person: лишається Person давнішої людини, другий звʼязок губиться — не мовчки
+    console.warn(`👥 Склейка людей ${keepId} ← ${dropId}: різні Person (${keep.personId} і ${drop.personId}), лишається ${keep.personId}`);
   }
   await tx.peopleVisitor.delete({ where: { id: dropId } });
   await recomputeVisitors(tx, [keepId]);
@@ -144,6 +151,18 @@ async function mergeVisitors(tx: Prisma.TransactionClient, keepId: number, dropI
  * додається до людини першого; дві різні людини зливаються в ту, що зʼявилась раніше. Повертає id людини.
  */
 export async function linkIdentities(db: PrismaClient, a: Identity, b: Identity, via: LinkVia, at = new Date()): Promise<number> {
+  // Дві одночасні склейки одного нового ідентифікатора: програвша транзакція падає з P2002 і не може продовжити —
+  // повторюємо її цілком, вона вже побачить ідентифікатор переможця
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await linkIdentitiesOnce(db, a, b, via, at);
+    } catch (e) {
+      if (!isUniqueViolation(e) || attempt >= 2) throw e;
+    }
+  }
+}
+
+function linkIdentitiesOnce(db: PrismaClient, a: Identity, b: Identity, via: LinkVia, at: Date): Promise<number> {
   return db.$transaction(async (tx) => {
     const find = (i: Identity) =>
       tx.peopleIdentity.findUnique({ where: { source_externalId: { source: i.source, externalId: i.externalId } }, select: { visitorId: true } });
@@ -159,7 +178,7 @@ export async function linkIdentities(db: PrismaClient, a: Identity, b: Identity,
     }
     const owner = ia ?? ib;
     const missing = ia ? b : a;
-    const visitorId = owner ? owner.visitorId : await visitorFor(tx, a, at);
+    const visitorId = owner ? owner.visitorId : await visitorFor(tx, a, at, 'first', false);
     await tx.peopleIdentity.create({ data: { visitorId, source: missing.source, externalId: missing.externalId, linkedVia: via } });
     return visitorId;
   });
@@ -172,9 +191,12 @@ export async function linkIdentities(db: PrismaClient, a: Identity, b: Identity,
 export async function linkPhone(db: PrismaClient, identity: Identity, rawPhone: unknown, name?: string | null): Promise<number | null> {
   const phone = peoplePhone(rawPhone);
   if (!phone) return null;
+  const existing = await db.person.findUnique({ where: { phoneNormalized: phone }, select: { id: true, fullName: true, phoneBlockedAt: true } });
+  // Номер заблоковано (архів Person): його не повертаємо в базу й не привʼязуємо до людини
+  if (existing?.phoneBlockedAt) return null;
   const visitorId = await linkIdentities(db, identity, { source: 'phone', externalId: phone }, 'phone');
   const cleanName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;
-  let person = await db.person.findUnique({ where: { phoneNormalized: phone }, select: { id: true, fullName: true } });
+  let person: { id: number; fullName: string | null } | null = existing;
   if (!person) {
     try {
       person = await db.person.create({ data: { phoneNormalized: phone, fullName: cleanName }, select: { id: true, fullName: true } });
@@ -185,6 +207,11 @@ export async function linkPhone(db: PrismaClient, identity: Identity, rawPhone: 
   } else if (!person.fullName && cleanName) {
     await db.person.update({ where: { id: person.id }, data: { fullName: cleanName } });
   }
-  if (person) await db.peopleVisitor.update({ where: { id: visitorId }, data: { personId: person.id } });
+  if (person) {
+    // Існуючий звʼязок з іншим Person не перезаписуємо: перший номер людини лишається, другий — лише в журнал
+    const current = await db.peopleVisitor.findUnique({ where: { id: visitorId }, select: { personId: true } });
+    if (current?.personId == null) await db.peopleVisitor.update({ where: { id: visitorId }, data: { personId: person.id } });
+    else if (current.personId !== person.id) console.warn(`👥 Людина ${visitorId}: уже привʼязана до Person ${current.personId}, номер належить Person ${person.id}`);
+  }
   return visitorId;
 }

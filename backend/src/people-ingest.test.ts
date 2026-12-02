@@ -10,8 +10,8 @@ import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 import { parseIngestEvent, parsePeopleBatch, peopleSignature, verifyPeopleSignature, MAX_BATCH } from './people/ingest';
-import { peoplePhone } from './people/store';
-import { adEvent, arrivalEvent, returnEvent, scanEvent } from './people/sync';
+import { linkPhone, peoplePhone } from './people/store';
+import { adEvent, arrivalEvent, returnEvent, scanEvent, syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
 
 const SECRET = 'people-test-secret';
 const NOW = new Date('2026-12-02T10:00:00Z');
@@ -57,7 +57,7 @@ test('подія LiveShop: заклад, стіл, склейка й номер;
   assert.equal(item.name, 'Олена');
 
   assert.equal(parseIngestEvent(ev({ at: '2027-01-01T00:00:00Z' }), NOW)?.event.occurredAt.toISOString(), NOW.toISOString());
-  assert.equal(parseIngestEvent(ev({ at: '2024-01-01T00:00:00Z' }), NOW), null);
+  assert.equal(parseIngestEvent(ev({ at: '2024-01-01T00:00:00Z' }), NOW), 'stale');
   assert.equal(parseIngestEvent(ev({ kind: 'Menu Open' }), NOW), null);
   assert.equal(parseIngestEvent(ev({ guestId: 'x' }), NOW), null);
   assert.equal(parseIngestEvent(ev({ id: '' }), NOW), null);
@@ -71,12 +71,20 @@ test('подія LiveShop: заклад, стіл, склейка й номер;
   assert.equal(odd.linkWeb, null);
 });
 
-test('пачка: від 1 до 200 подій, одна погана — уся пачка 400', () => {
-  assert.equal(parsePeopleBatch({ events: [ev()] }, NOW)?.length, 1);
+test('пачка: від 1 до 200 подій; погані пропускаються, а не валять усю пачку', () => {
+  assert.equal(parsePeopleBatch({ events: [ev()] }, NOW)?.items.length, 1);
   assert.equal(parsePeopleBatch({ events: [] }, NOW), null);
   assert.equal(parsePeopleBatch({ events: Array.from({ length: MAX_BATCH + 1 }, (_, i) => ev({ id: `ls:visit:${1000 + i}` })) }, NOW), null);
-  assert.equal(parsePeopleBatch({ events: [ev(), ev({ kind: '!' })] }, NOW), null);
   assert.equal(parsePeopleBatch(null, NOW), null);
+  // одна погана й одна стара подія не блокують решту
+  const mixed = parsePeopleBatch({ events: [ev(), ev({ kind: '!' }), ev({ id: 'ls:visit:old1', at: '2024-01-01T00:00:00Z' })] }, NOW);
+  assert.equal(mixed?.items.length, 1);
+  assert.deepEqual(mixed?.rejected, [1]);
+  assert.equal(mixed?.stale, 1);
+  // лише стара — не помилка відправника, повтор не зациклюється
+  assert.deepEqual(parsePeopleBatch({ events: [ev({ at: '2024-01-01T00:00:00Z' })] }, NOW)?.items, []);
+  // жодної правильної за форматом — 400
+  assert.equal(parsePeopleBatch({ events: [ev({ kind: '!' })] }, NOW), null);
 });
 
 test('номер для бази: лише українські 380XXXXXXXXX', () => {
@@ -168,4 +176,66 @@ test('POST /people/events: без секрету на сервері 503, чуж
     .set('X-People-Signature', peopleSignature(SECRET, ts, bad))
     .send(bad)
     .expect(400);
+});
+
+test('перенесення: курсор не перестрибує рядок, що ще не встиг закомітитись (молодший за вікно)', async () => {
+  const old = new Date(Date.now() - 120_000);
+  const fresh = new Date();
+  const rows = [
+    { id: 1, cityCode: 'Malyn', stopId: 'st_0015', side: 'a', clientId: 'aa11bb22-cc33-dd44-ee55-ff6677889900', createdAt: old },
+    { id: 3, cityCode: 'Malyn', stopId: 'st_0015', side: 'a', clientId: 'aa11bb22-cc33-dd44-ee55-ff6677889900', createdAt: fresh },
+    { id: 4, cityCode: 'Malyn', stopId: 'st_0015', side: 'a', clientId: 'aa11bb22-cc33-dd44-ee55-ff6677889900', createdAt: old },
+  ];
+  const cursor: Record<string, number> = {};
+  const recorded: string[] = [];
+  const prisma = {
+    peopleSyncCursor: {
+      findUnique: async ({ where }: { where: { name: string } }) => (where.name in cursor ? { lastId: cursor[where.name] } : null),
+      upsert: async ({ where, update }: { where: { name: string }; update: { lastId: number } }) => void (cursor[where.name] = update.lastId),
+    },
+    peopleIdentity: { findUnique: async () => ({ visitorId: 1 }) },
+    peopleEvent: {
+      createMany: async ({ data }: { data: { externalEventId: string }[] }) => {
+        recorded.push(...data.map((d) => d.externalEventId));
+        return { count: data.length };
+      },
+    },
+    $executeRaw: async () => 0,
+  } as unknown as PrismaClient;
+  const table = PEOPLE_SYNC_TABLES.filter((t) => t.name === 'sticker_scan').map((t) => ({
+    ...t,
+    fetch: async (_p: PrismaClient, after: number) => rows.filter((r) => r.id > after),
+  })) as unknown as typeof PEOPLE_SYNC_TABLES;
+  await syncPeopleFromSite(prisma, { tables: table });
+  // 3 — свіжий: курсор зупиняється на 1, а 4 (стиглий, але після нестиглого) теж чекає
+  assert.deepEqual(recorded, ['sticker_scan:1']);
+  assert.equal(cursor.sticker_scan, 1);
+  await syncPeopleFromSite(prisma, { tables: table, settleMs: 0 });
+  assert.equal(cursor.sticker_scan, 4);
+  assert.deepEqual(recorded, ['sticker_scan:1', 'sticker_scan:3', 'sticker_scan:4']);
+});
+
+test('номер: заблокований Person (архів) не привʼязується; існуючий звʼязок з іншим Person не перезаписується', async () => {
+  const calls: string[] = [];
+  const mkDb = (person: Record<string, unknown> | null, visitorPersonId: number | null) =>
+    ({
+      person: { findUnique: async () => person },
+      peopleVisitor: {
+        findUnique: async () => ({ personId: visitorPersonId }),
+        update: async () => void calls.push('visitor.update'),
+      },
+      peopleIdentity: { findUnique: async () => ({ visitorId: 9 }), create: async () => void calls.push('identity.create') },
+      $transaction: async (fn: (tx: unknown) => unknown) => fn(mkDb(person, visitorPersonId)),
+    }) as unknown as PrismaClient;
+  const id = { source: 'liveshop' as const, externalId: 'g_abcdef123456' };
+
+  assert.equal(await linkPhone(mkDb({ id: 1, fullName: 'А', phoneBlockedAt: new Date() }, null), id, '0679551952'), null);
+  assert.deepEqual(calls, []);
+
+  // уже привʼязана до Person 7, номер належить Person 1 — не чіпаємо
+  assert.equal(await linkPhone(mkDb({ id: 1, fullName: 'А', phoneBlockedAt: null }, 7), id, '0679551952'), 9);
+  assert.ok(!calls.includes('visitor.update'));
+  // привʼязки ще нема — ставимо
+  assert.equal(await linkPhone(mkDb({ id: 1, fullName: 'А', phoneBlockedAt: null }, null), id, '0679551952'), 9);
+  assert.ok(calls.includes('visitor.update'));
 });

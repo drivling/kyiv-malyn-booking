@@ -118,13 +118,13 @@ test.skipIf(!enabled)('Postgres: перенесення сканів сайту 
         { cityCode: 'Malyn', stopId: 'st_0019', side: 'b', clientId: null },
       ],
     });
-    const r1 = await syncPeopleFromSite(prisma, { tables: scanTable });
+    const r1 = await syncPeopleFromSite(prisma, { tables: scanTable, settleMs: 0 });
     assert.ok(r1.sticker_scan >= 2);
     const ident = await prisma.peopleIdentity.findUniqueOrThrow({ where: { source_externalId: { source: 'web', externalId: `${P}-s1` } } });
     const v = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: ident.visitorId } });
     assert.equal(v.events, 2);
     // другий прохід — курсор уже далі, нічого нового
-    assert.deepEqual(await syncPeopleFromSite(prisma, { tables: scanTable }), { sticker_scan: 0 });
+    assert.deepEqual(await syncPeopleFromSite(prisma, { tables: scanTable, settleMs: 0 }), { sticker_scan: 0 });
 
     const secret = 'it-secret';
     const server = await listenLocal(createApp({ prisma, adminPassword: 'people-it', peopleIngestSecret: () => secret }));

@@ -1,7 +1,7 @@
 /**
  * Єдина база людей (Docs/people.md):
  * - POST /people/events — події від інших сервісів (LiveShop), підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
- *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те — 400. Повтор події (той самий id)
+ *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
  */
 import { Router, type Request } from 'express';
@@ -29,11 +29,12 @@ export function createPeopleRouter(deps: PeopleRouterDeps): Router {
         res.status(401).json({ error: 'Bad signature' });
         return;
       }
-      const items = parsePeopleBatch(req.body);
-      if (!items) {
+      const batch = parsePeopleBatch(req.body);
+      if (!batch) {
         res.status(400).json({ error: 'Invalid events' });
         return;
       }
+      const { items, rejected, stale } = batch;
       const { inserted } = await recordPeopleEvents(deps.prisma, items.map((i) => i.event));
       let linked = 0;
       let phones = 0;
@@ -44,7 +45,7 @@ export function createPeopleRouter(deps: PeopleRouterDeps): Router {
         }
         if (item.phone && (await linkPhone(deps.prisma, item.event.identity, item.phone, item.name)) !== null) phones++;
       }
-      res.json({ ok: true, received: items.length, inserted, linked, phones });
+      res.json({ ok: true, received: items.length, inserted, linked, phones, ...(rejected.length ? { rejected } : {}), ...(stale ? { stale } : {}) });
     } catch (e) {
       next(e);
     }
