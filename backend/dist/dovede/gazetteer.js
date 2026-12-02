@@ -11,6 +11,7 @@ exports.CITY_LABEL = {
     Korosten: 'Коростень',
     Irpin: 'Ірпінь',
     Bucha: 'Буча',
+    Lviv: 'Львів',
 };
 exports.PLACES = [
     // Київ — точки посадки й метро (київського транспорту в даних немає, лише підказки)
@@ -39,6 +40,8 @@ exports.PLACES = [
     { id: 'city.Korosten', city: 'Korosten', label: 'Коростень', stems: ['коростен', 'korosten'], isCity: true },
     { id: 'city.Irpin', city: 'Irpin', label: 'Ірпінь', stems: ['ірпін', 'ирпен', 'irpin'], isCity: true },
     { id: 'city.Bucha', city: 'Bucha', label: 'Буча', stems: ['буча', 'бучі', 'бучу', 'буче', 'bucha'], isCity: true },
+    // Львів — окреме місто «Доведе» (режим міста `c=Lviv`, DovedePage/lviv/); з Малина туди дороги сторінка не знає
+    { id: 'city.Lviv', city: 'Lviv', label: 'Львів', stems: ['львів', 'львов', 'lviv', 'lvov'], isCity: true, locative: ['львові', 'львове'] },
     { id: 'city.Malyn', city: 'Malyn', label: 'Малин', stems: ['малин', 'malyn', 'malin'], isCity: true, locative: ['малині', 'малине'] },
     { id: 'city.Kyiv', city: 'Kyiv', label: 'Київ', stems: ['київ', 'києв', 'киев', 'кієв', 'kyiv', 'kiev', 'кив'], isCity: true, locative: ['києві', 'киеве'] },
 ];

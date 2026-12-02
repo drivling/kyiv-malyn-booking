@@ -17,9 +17,9 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const DOVEDE_URL_KEYS = ['f', 't', 'fd', 'td', 'd', 'h', 'a', 'p', 'm', 'r', 'x', 'q'] as const;
 /**
  * Міста, де місце всередині міста — `fd=` / `td=`: у Києві й Житомирі до нього веде сервер, у Коростені — назва
- * зупинки його датасету (етап 3, планувальник Коростеня)
+ * зупинки його датасету (етап 3, планувальник Коростеня), у Львові — місце словами на сторінці Львова
  */
-const DETAIL_CITIES = new Set(['city.Kyiv', 'city.Zhytomyr', 'city.Korosten']);
+const DETAIL_CITIES = new Set(['city.Kyiv', 'city.Zhytomyr', 'city.Korosten', 'city.Lviv']);
 const MAX_DETAIL = 80;
 /** Найдовше питання, яке приймає сторінка й сервер */
 const MAX_QUESTION = 300;

@@ -9,9 +9,10 @@ import { PLACES } from './gazetteer';
 import { INTENT_SCHEMA, IntentShapeError, validateIntent } from './intent';
 import { RING_STATIONS } from './kyivRingData';
 import { PROMPT_VERSION, buildSystemPrompt, buildUserText, weekdayUk } from './prompt';
-import { DEFAULT_DOVEDE_MODEL, createUnderstand, dovedeModelName, understandFromEnv, type DovedeMessagesClient } from './understand';
+import { DEFAULT_DOVEDE_MODEL, createUnderstand, dovedeModelName, understandCity, understandFromEnv, type DovedeMessagesClient } from './understand';
 import { dovedeDailyCap, isDovedeEnabled, kyivDayStart } from './guard';
 import { KOROSTEN_PROMPT_VERSION, buildKorostenSystemPrompt, korostenPlaceIds } from './korosten-prompt';
+import { LVIV_PROMPT_VERSION, buildLvivSystemPrompt, lvivPlaceIds, lvivSpokenRoute } from './lviv-prompt';
 
 const NOW = { date: '2026-11-13', mins: 14 * 60 + 20 };
 
@@ -48,9 +49,9 @@ test('validateIntent: чистий намір проходить, null-поля 
 });
 
 test('validateIntent: id, якого немає в словнику, стає null, а текст іде в unknown', () => {
-  const i = validateIntent({ ...GOOD, from: { id: 'city.Lviv', text: 'Львова' } });
+  const i = validateIntent({ ...GOOD, from: { id: 'city.Odesa', text: 'Одеси' } });
   assert.equal(i.from, null);
-  assert.deepEqual(i.unknown, ['Львова']);
+  assert.deepEqual(i.unknown, ['Одеси']);
   assert.equal(i.confidence, 'medium', 'з невідомим місцем «high» не буває');
 });
 
@@ -380,4 +381,51 @@ test('understand для Коростеня: свій промпт і версі�
   const malyn = await understand('з Пашин до міськлікарні', NOW, STOPS, ROUTES);
   assert.deepEqual(malyn.ok && [malyn.intent.from, malyn.promptVersion], [null, PROMPT_VERSION]);
   assert.equal((calls[1].body.system as Array<{ text: string }>)[0].text, buildSystemPrompt(STOPS, ROUTES));
+});
+
+// ─── Львів (Docs/lviv-transport-2026-12.md, фаза 2) ──────────────────────────────────────────────
+
+const L_STOPS = [
+  { id: 'st_5004728', name: 'Залізничний вокзал' },
+  { id: 'st_5042799', name: 'Залізничний вокзал' },
+  { id: 'st_5004853', name: 'Львівська політехніка' },
+  { id: 'st_5042756', name: 'Площа Ринок' },
+];
+const L_ROUTES = [
+  { id: 't01', no: 'Т01', fromName: 'Залізничний вокзал', toName: 'Погулянка' },
+  { id: 'tr22', no: 'Тр22', fromName: 'Університет', toName: 'Автовокзал' },
+  { id: 'a08a', no: 'А08а', fromName: 'вул. Зернова', toName: 'смт. Брюховичі' },
+];
+
+test('номер Львова так, як його кажуть: вид транспорту й без нуля', () => {
+  assert.equal(lvivSpokenRoute('Т01'), 'трамвай №1');
+  assert.equal(lvivSpokenRoute('Тр22'), 'тролейбус №22');
+  assert.equal(lvivSpokenRoute('А08а'), 'автобус №8а');
+  assert.equal(lvivSpokenRoute('А46'), 'автобус №46');
+  assert.equal(lvivSpokenRoute('Н-1'), 'маршрут №Н-1');
+});
+
+test('промпт Львова: зупинки одним місцем на назву, народні назви, вид маршруту; стабільний', () => {
+  const p = buildLvivSystemPrompt(L_STOPS, L_ROUTES);
+  assert.ok(p.startsWith(`[${LVIV_PROMPT_VERSION}]`));
+  assert.ok(p.includes('- st_5004728 — Залізничний вокзал (кажуть: вокзал, головний вокзал, жд вокзал, залізничний вокзал)'));
+  assert.ok(!p.includes('st_5042799'), 'обидва боки дороги — одне місце з найменшим id');
+  assert.ok(p.includes('- st_5042756 — Площа Ринок (кажуть: ринок, площа ринок, центр, ратуша)'));
+  assert.ok(p.includes('- t01 — трамвай №1 (у розкладі Т01): Залізничний вокзал — Погулянка'));
+  assert.ok(p.includes('- tr22 — тролейбус №22 (у розкладі Тр22)'));
+  assert.ok(p.includes('- city.Lviv — Львів') && p.includes('- city.Malyn — Малин'));
+  assert.ok(!p.includes('malyn.paperova') && !p.includes('st_1001'), 'місць Малина й Коростеня в промпті Львова нема');
+  assert.equal(p, buildLvivSystemPrompt([...L_STOPS].reverse(), [...L_ROUTES].reverse()));
+  assert.deepEqual([...lvivPlaceIds(L_STOPS)].sort(), ['st_5004728', 'st_5004853', 'st_5042756']);
+});
+
+test('understand для Львова: свій промпт і версія, id зупинок Львова проходять перевірку; місто з запиту', async () => {
+  assert.deepEqual(['Lviv', 'Korosten', 'Kyiv', undefined, 5].map(understandCity), ['Lviv', 'Korosten', 'Malyn', 'Malyn', 'Malyn']);
+  const reply = { ...GOOD, from: { id: 'st_5004728', text: 'з вокзалу' }, to: { id: 'st_5004853', text: 'до Політехніки' }, routes: ['t01'] };
+  const { client, calls } = stubClient(message({ content: [{ type: 'text', text: JSON.stringify(reply) }] }));
+  const understand = createUnderstand({ client });
+  const r = await understand('трамваєм з вокзалу до Політехніки', NOW, L_STOPS, L_ROUTES, [], 'Lviv');
+  assert.ok(r.ok);
+  assert.deepEqual(r.ok && [r.intent.from?.id, r.intent.to?.id, r.intent.routes, r.promptVersion], ['st_5004728', 'st_5004853', ['t01'], LVIV_PROMPT_VERSION]);
+  assert.equal((calls[0].body.system as Array<{ text: string }>)[0].text, buildLvivSystemPrompt(L_STOPS, L_ROUTES));
 });

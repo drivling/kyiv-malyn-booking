@@ -21,6 +21,11 @@ export interface LearnCity {
   maxDepth: number;
   /** місто має власний датасет міського транспорту (той самий `cityCode`) — його розклад можна звіряти з Google */
   ownDataset?: boolean;
+  /**
+   * Коридору з Малина немає: місце сторінка питає лише в режимі міста (`c=<code>`), словами людини як є, без
+   * «з Малина до <міста> до …» (`siteForm` у `crawl-core.ts` не проганяє назву через `detailForm`)
+   */
+  noCorridor?: boolean;
 }
 
 export const LEARN_CITIES = [
@@ -53,6 +58,18 @@ export const LEARN_CITIES = [
     // обхід углиб давав лише наші ж зупинки з відповідей Google (аналіз 2026-11-23)
     maxDepth: 0,
     ownDataset: true,
+  },
+  {
+    // Львів (Docs/lviv-transport-2026-12.md, фаза 2): лише містом, як Коростень; розклад — з GTFS власника
+    code: 'Lviv',
+    name: 'Львів',
+    genitive: 'Львова',
+    placeId: 'city.Lviv',
+    arrivalPoints: ['lviv.vokzal'],
+    defaultOrigins: ['lviv.vokzal'],
+    maxDepth: 0,
+    ownDataset: true,
+    noCorridor: true,
   },
 ] as const satisfies readonly LearnCity[];
 

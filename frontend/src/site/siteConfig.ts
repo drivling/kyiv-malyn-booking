@@ -16,7 +16,7 @@ import {
   resolveSiteKey as resolveSiteKeyRaw,
 } from '../../scripts/site-hosts.mjs';
 
-export type SiteKey = 'malyn' | 'korosten' | 'zhytomyr';
+export type SiteKey = 'malyn' | 'korosten' | 'zhytomyr' | 'lviv';
 
 export interface SiteConfig {
   key: SiteKey;

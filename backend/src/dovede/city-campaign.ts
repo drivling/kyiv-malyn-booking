@@ -39,6 +39,7 @@ import { kyivCheckPairs } from './kyiv-check';
 import { checkPairs, checkReport, checkResults, checkVerdict, type CheckAnswer, type CheckMeta, type CheckReport, type CheckRow, type CheckVerdict } from './city-check';
 import { loadTransportDataset, type TransportDataset } from '../local-transport';
 import { korostenStopForName } from './korostenPlaces';
+import { LVIV_ALIASES } from './lvivPlaces';
 import { CITY_NAME, MODE_PAIRS, nextSlot, storedPoint, type CityRouteQuery, type CityRoutes } from './city-route';
 import { ZT_OWN } from './zhytomyr-own-data';
 import { PRIMARY_SITE, siteUrl } from '../site-domains';
@@ -341,7 +342,8 @@ export async function buildPlan(prisma: PrismaClient, input: CampaignInput, ctx:
   // (звірка розкладу питає саме пари зупинок, а свій список — те, що написав власник)
   if (isOwnDataset(city) && !preset.check && !preset.custom) {
     const stops = (await dataset(city)).stops;
-    seeds = seeds.filter((s) => korostenStopForName(stops, s.place, 'contains') == null);
+    const aliases = city === 'Lviv' ? LVIV_ALIASES : undefined;
+    seeds = seeds.filter((s) => korostenStopForName(stops, s.place, 'contains', aliases) == null);
   }
   if (!seeds.length) throw new CampaignInputError(preset.custom ? 'Напишіть хоч одне місце' : 'Для цієї заготовки зараз немає місць');
   const own = Boolean(preset.ownSlots);
@@ -887,8 +889,10 @@ export function createCityCampaigns(deps: CityCampaignsDeps) {
     const { leader } = await queue();
     const plan = c.plan as unknown as CampaignPlan;
     const metaByKey = new Map(checkSeeds(plan).map((s) => [s.key, s.meta]));
-    // звірка: поки кампанія йде — вердикти за відповідями, що вже є; після завершення — збережений звіт
-    const check = c.status === 'done' ? null : await checkOf(id, plan);
+    // звірка: поки кампанія йде — вердикти за відповідями, що вже є; після завершення — збережений звіт. Звірка Києва
+    // рахується наново й після завершення: наші хвилини — з поточних даних КПТ (крок 8в-3), відповіді Google — збережені
+    const kyivCheck = plan.seeds.some((s) => s.check && s.origin?.startsWith('kpt-'));
+    const check = c.status === 'done' && !kyivCheck ? null : await checkOf(id, plan);
     const base = view(c, count('queued') + count('asking'), behind(c, leader));
     return {
       ...base,

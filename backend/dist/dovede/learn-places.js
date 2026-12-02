@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.LEARN_PLACES = exports.ZHYTOMYR_LEARN_PLACES = exports.KYIV_LEARN_PLACES = void 0;
+exports.LEARN_PLACES = exports.LVIV_LEARN_PLACES = exports.ZHYTOMYR_LEARN_PLACES = exports.KYIV_LEARN_PLACES = void 0;
 const korosten_learn_places_1 = require("./korosten-learn-places");
 exports.KYIV_LEARN_PLACES = [
     // Лікарні
@@ -106,5 +106,27 @@ exports.ZHYTOMYR_LEARN_PLACES = [
     'Гідропарк',
     'Замкова гора',
 ];
+/**
+ * Львів (Docs/lviv-transport-2026-12.md, фаза 2): місця, яких немає серед назв зупинок датасету, — так, як їх пише
+ * людина після «до …» на сторінці Львова (`c=Lviv`). Зупинки «Доведе» знає сам, Google вчить лише «яка наша зупинка
+ * поруч і скільки йти».
+ */
+exports.LVIV_LEARN_PLACES = [
+    // Лікарні
+    'Обласна клінічна лікарня',
+    'Обласна дитяча лікарня',
+    'Охматдит',
+    // Торгівля
+    'Форум Львів',
+    'Спартак',
+    'Ашан',
+    // Місця
+    'Оперний театр',
+    'Високий замок',
+    'Арена Львів',
+    'Аеропорт',
+    'Парк Знесіння',
+    'Філармонія',
+];
 /** Коростень — згенерований список (`korosten-learn-places.ts`): місця з OpenStreetMap і вулиці з переліку зупинок ради */
-exports.LEARN_PLACES = { Kyiv: exports.KYIV_LEARN_PLACES, Zhytomyr: exports.ZHYTOMYR_LEARN_PLACES, Korosten: korosten_learn_places_1.KOROSTEN_LEARN_PLACES };
+exports.LEARN_PLACES = { Kyiv: exports.KYIV_LEARN_PLACES, Zhytomyr: exports.ZHYTOMYR_LEARN_PLACES, Korosten: korosten_learn_places_1.KOROSTEN_LEARN_PLACES, Lviv: exports.LVIV_LEARN_PLACES };

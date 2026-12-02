@@ -1,4 +1,4 @@
-export type SiteKey = 'malyn' | 'korosten' | 'zhytomyr';
+export type SiteKey = 'malyn' | 'korosten' | 'zhytomyr' | 'lviv';
 
 export interface SiteHostConfig {
   key: SiteKey;

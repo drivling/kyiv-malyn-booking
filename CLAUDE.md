@@ -576,6 +576,15 @@ of `dist` in a commit.
   (`backend/src/dovede/korosten-prompt.ts`, `KOROSTEN_PROMPT_VERSION`; the Malyn prompt is unchanged) built from the
   Korosten stops / routes in the DB; Korosten places and folk names are one file `korosten/korostenPlaces.ts`, byte-identical
   in `backend/src/dovede/` (a frontend test diffs them); golden `eval/korosten-golden.json` (`DOVEDE_EVAL_CITY=Korosten`).
+  Lviv is a third page city the same way (`c=Lviv`, `DovedePage/lviv/lvivCity.ts`; `Docs/lviv-transport-2026-12.md`,
+  phase 2): the Korosten mode helpers are shared (`buildOwnCityPlaces`, `withCityWords`, `ownCityShape` in
+  `korosten/korostenCity.ts`; `korostenStopForName` takes the alias list), folk names in `lviv/lvivPlaces.ts`
+  (byte-identical in `backend/src/dovede/`), its own prompt `backend/src/dovede/lviv-prompt.ts` (`LVIV_PROMPT_VERSION`,
+  registry `CITY_PROMPTS` in `understand.ts`), learn city `Lviv` with `ownDataset` + `noCorridor` (no Malyn corridor:
+  `siteForm` sends names as they are; arrival point `lviv.vokzal`). Lviv route numbers carry the mode («Т01» tram,
+  «Тр22» trolleybus, «А08а» bus): `routeByNumber` in `nlu/routes.ts` matches «трамвай 1» / «тролейбус 22», and every
+  card or sentence names the vehicle through `compose/vehicle.ts` (`vehicleText`, `vehiclesText` — Malyn numbers stay
+  «автобус»). No streets / landmarks of Lviv yet (the server is asked), examples not editable in the admin.
   Korosten ↔ Malyn door to door (stage 3): anchor = Korosten railway station for elektrichka and marshrutka (owner,
   2026-11-18; `KOROSTEN_STATION` st_1001, `FarCity 'Korosten'`); only elektrichkas are in the timetable. The Malyn page
   loads the Korosten dataset as a second, passive planner (`usePlannerModel(city | null, { passive })` — keeps the page's
@@ -616,6 +625,7 @@ manual runs. Details and rules: `RAILWAY_CRON_REMINDERS.md`.
 | Copy site events (sticker scans/returns, «Доведе» ad views, arrival reports — rows with the anonymous browser id) into the unified people base `PeopleVisitor/PeopleIdentity/PeopleEvent` by id cursor `PeopleSyncCursor`; the first run backfills history (`Docs/people.md`; LiveShop posts its events to signed `POST /people/events`, `PEOPLE_INGEST_SECRET`) | `PEOPLE_SYNC_INTERVAL_MIN` (1) | `people/sync.ts` |
 | Record city-transport GPS tracks from the Korosten council feed into `TransportVehiclePosition` (30-day retention; admin-only `GET /admin/transport/gps`; run times between stops from those tracks against our segments — pure `transport-gps-times.ts`, `GET /admin/transport/gps/run-times?city=&days=`, card «Час у дорозі за GPS» on `/admin/route-schedule`, read-only) | `TRANSPORT_GPS_INTERVAL_MIN` (1), `TRANSPORT_GPS_RETENTION_DAYS` (30) | `transport-gps.ts` |
 | Elektrichkas from the SW Railway timetable (swrailway.gov.ua, line Kyiv – Teteriv – Korosten): one `Schedule` row per train per city pair (Kyiv ↔ Malyn / Korosten, Malyn ↔ Korosten) — adds, updates, removes its own rows, changes → admin chat; manual `POST /schedules/eltrain-sync` (`dryRun`, `force`, `pages`) | `ELTRAIN_SYNC_INTERVAL_MIN` (360) | `eltrain-sync.ts` |
+| Lviv city transport from the owner's GTFS (`LVIV_GTFS_URL`, default track.ua-gis.com): conditional GET, writes the `Lviv` dataset only when its fingerprint changed (journal `source: 'gtfs'`, admin chat), broken archive → nothing written; manual `POST /admin/transport/gtfs-sync { city: 'Lviv', dryRun?, force? }` | `LVIV_GTFS_INTERVAL_MIN` (360) | `lviv-gtfs-sync.ts` |
 | «Доведе» step 8г: Kyiv KPT live vehicle positions (GTFS-RT, `KYIV_GTFS_RT_URL` — Railway only, never committed; own protobuf reader `gtfs-rt.ts`, no plates) → visits near the route's control points (`dovede/kyiv-kpt-passes.ts`, ≤ 150 m, arrival / departure) in `KyivKptPass` (no raw points); report «GPS vs our timetable» between control points (`kyiv-kpt-gps-times.ts`) and the last tick at `GET /admin/dovede/kyiv/gps?days=` | `KYIV_GPS_INTERVAL_MIN` (1), `KYIV_GPS_RETENTION_DAYS` (30) | `dovede/kyiv-kpt-gps.ts` |
 | «Доведе» city learning: demand pairs, `SEED_PAIRS`, refresh of stale answers (within `learn.sharePct` of the Google cap) | `DOVEDE_CITY_LEARN_INTERVAL_MIN` (60) | `dovede/city-route.ts` `learnTick` |
 | «Доведе» learning campaigns started from the admin (≤ 20 asks per tick, approved Google budget, reserve for people) | `DOVEDE_CITY_CAMPAIGN_INTERVAL_MIN` (1) | `dovede/city-campaign.ts` `tick` |
@@ -1072,6 +1082,16 @@ host `scripts/serve-dist.mjs` and the SPA via `frontend/src/site/siteConfig.ts`)
   Korosten. A city is a transport tenant by `transport: true` in both site maps (`site-domains.ts`, `site-hosts.mjs`),
   independent of `active` (domain served): `parseTransportCity`, `canonicalTransportCity` and the admin city switcher use
   `transport`, while `siteForCityCode` / notifications still use `active`.
+- **Lviv city transport** (`Docs/lviv-transport-2026-12.md`, recovery file): fourth transport city, data only from the
+  owner's GTFS (track.ua-gis.com, «Львівавтодор»), loaded and kept up to date by the server itself (job above) — the
+  archive is not in git. Pure `backend/src/lviv-gtfs.ts` maps GTFS onto the site's model: main chain per direction, part
+  of it = short turn, other chains = variants «через …»; hop = median, `timepoints` where GTFS differs (≤ 2 min left);
+  weekdays / weekends with Saturday as the weekend day (Sunday-only trips dropped where a route has Saturday ones); stop
+  ids `st_` + 5 000 000 + GTFS id, route ids = number in Latin (`Тр22` → `tr22`). GTFS is the source of truth: manual
+  admin edits of Lviv are overwritten by the next changed feed. `npm run lviv:gtfs` (backend) writes
+  `data/lviv-transport/REPORT.md` without the DB. Site maps: `lviv` with `transport: true`, `active: false` (placeholder
+  domain; the domain comes later). `TripPoint` `Lviv` comes from migration `20261202130000_trip_point_lviv`
+  (`hasLocalTransport` on, from/to city); no source link in the footer (owner: «дані мої»). «Доведе» for Lviv: see above.
 - **Transport tenancy** (`Docs/transport-tenancy-2026-11.md`): the 11 city-transport tables carry `cityCode`
   (`TripPoint.code`, default `'Malyn'`). Every Prisma call on them is scoped by it — the DB functions take
   `cityCode = DEFAULT_TRANSPORT_CITY` / `opts.cityCode`, and `transport-tenancy.test.ts` fails on an unscoped call (add

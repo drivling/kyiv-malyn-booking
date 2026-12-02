@@ -10,8 +10,8 @@
  * `normalizeKey` і `dayTypeOf` живуть тут, а `city-route.ts` бере їх звідси: ключ пари в журналі обходу й у базі
  * має бути тим самим, а ядро — без залежностей від сервера, щоб його можна було зібрати в локальну команду.
  */
-import { detailForm } from './cityDetail';
-import { byLearnCity, learnCityByPlaceId, type LearnCityCode } from './learn-cities';
+import { detailForm, type DetailCity } from './cityDetail';
+import { byLearnCity, learnCity, learnCityByPlaceId, type LearnCityCode } from './learn-cities';
 
 export type CrawlCity = LearnCityCode;
 export type CrawlDayType = 'weekday' | 'saturday' | 'sunday';
@@ -99,6 +99,7 @@ export const POINT_LABEL: Record<string, string> = {
   'kyiv.borshch': 'платформа «Борщагівка»',
   'zhytomyr.avtovokzal': 'автовокзал Житомир-1',
   'korosten.vokzal': 'залізничний вокзал Коростеня',
+  'lviv.vokzal': 'головний залізничний вокзал Львова',
 };
 
 export const DAY_TYPES: CrawlDayType[] = ['weekday', 'saturday', 'sunday'];
@@ -266,7 +267,9 @@ export function usableName(name: string): boolean {
  */
 export function siteForm(city: CrawlCity, name: string): string | null {
   if (looksLikeMetro(name)) return null;
-  const form = detailForm(city, name);
+  // місто без коридору (Львів): сторінка шле слова людини як є
+  if (learnCity(city).noCorridor) return name;
+  const form = detailForm(city as DetailCity, name);
   if (!form) return null;
   return normalizeKey(form) === normalizeKey(name) ? name : form;
 }

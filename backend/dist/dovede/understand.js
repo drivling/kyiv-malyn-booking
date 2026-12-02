@@ -4,6 +4,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_DOVEDE_MODEL = void 0;
+exports.understandCity = understandCity;
+exports.cityPlaceIds = cityPlaceIds;
 exports.dovedeModelName = dovedeModelName;
 exports.makeAnthropicClient = makeAnthropicClient;
 exports.createUnderstand = createUnderstand;
@@ -19,10 +21,24 @@ const intent_1 = require("./intent");
 const prompt_1 = require("./prompt");
 const stopPlaces_1 = require("./stopPlaces");
 const korosten_prompt_1 = require("./korosten-prompt");
+const lviv_prompt_1 = require("./lviv-prompt");
 exports.DEFAULT_DOVEDE_MODEL = 'claude-opus-5-5';
 const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 const MAX_TOKENS = 4000;
 const TIMEOUT_MS = 8000;
+/** Значення поля `city` запиту → місто питання; будь-що інше — Малин */
+function understandCity(value) {
+    return value === 'Korosten' || value === 'Lviv' ? value : 'Malyn';
+}
+/** Промпт, id місць і версія промпту міста питання */
+const CITY_PROMPTS = {
+    Korosten: { build: korosten_prompt_1.buildKorostenSystemPrompt, ids: korosten_prompt_1.korostenPlaceIds, version: korosten_prompt_1.KOROSTEN_PROMPT_VERSION },
+    Lviv: { build: lviv_prompt_1.buildLvivSystemPrompt, ids: lviv_prompt_1.lvivPlaceIds, version: lviv_prompt_1.LVIV_PROMPT_VERSION },
+};
+/** id місць міста, які Claude може поставити у from / to */
+function cityPlaceIds(city, stops) {
+    return city === 'Malyn' ? new Set((0, stopPlaces_1.buildStopPlaces)(stops).map((e) => e.place.id)) : CITY_PROMPTS[city].ids(stops);
+}
 /** Лише claude-*: значення з env не має відкривати довільну модель */
 function dovedeModelName(raw) {
     const v = (raw ?? '').trim();
@@ -52,12 +68,11 @@ function createUnderstand(deps) {
         const was = built.get(city);
         if (was && was.stops === stops && was.routes === routes)
             return was;
-        const korosten = city === 'Korosten';
         const next = {
             stops,
             routes,
-            system: korosten ? (0, korosten_prompt_1.buildKorostenSystemPrompt)(stops ?? [], routes ?? []) : (0, prompt_1.buildSystemPrompt)(stops ?? [], routes ?? []),
-            stopIds: korosten ? (0, korosten_prompt_1.korostenPlaceIds)(stops ?? []) : new Set((0, stopPlaces_1.buildStopPlaces)(stops ?? []).map((e) => e.place.id)),
+            system: city === 'Malyn' ? (0, prompt_1.buildSystemPrompt)(stops ?? [], routes ?? []) : CITY_PROMPTS[city].build(stops ?? [], routes ?? []),
+            stopIds: cityPlaceIds(city, stops ?? []),
             routeIds: new Set((routes ?? []).map((r) => r.id)),
         };
         built.set(city, next);
@@ -66,7 +81,7 @@ function createUnderstand(deps) {
     return async (text, now, stops, routes, synonyms, city = 'Malyn') => {
         const { system, stopIds, routeIds } = promptFor(city, stops, routes);
         const started = clock();
-        const base = { model, promptVersion: city === 'Korosten' ? korosten_prompt_1.KOROSTEN_PROMPT_VERSION : prompt_1.PROMPT_VERSION };
+        const base = { model, promptVersion: city === 'Malyn' ? prompt_1.PROMPT_VERSION : CITY_PROMPTS[city].version };
         const fail = (failure, message, usage) => ({
             ok: false,
             failure,

@@ -16,7 +16,7 @@ const kyivRingData_1 = require("./kyivRingData");
 const landmarks_1 = require("./landmarks");
 const streets_1 = require("./streets");
 /** Міняти разом зі змістом промпту: видно в журналі DovedeQuery, щоб порівнювати розбори між версіями */
-exports.PROMPT_VERSION = 'dovede-understand-v11';
+exports.PROMPT_VERSION = 'dovede-understand-v12';
 /**
  * «Житомирська» — і станція метро в Києві (там зупиняються маршрутки з Малина), і вулиця в Малині. Словник у браузері
  * вважає саме слово станцією, а вулицею — лише зі словом «вулиця» чи номером будинку; Claude має читати так само,

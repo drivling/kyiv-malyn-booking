@@ -35,6 +35,18 @@ exports.LEARN_CITIES = [
         maxDepth: 0,
         ownDataset: true,
     },
+    {
+        // Львів (Docs/lviv-transport-2026-12.md, фаза 2): лише містом, як Коростень; розклад — з GTFS власника
+        code: 'Lviv',
+        name: 'Львів',
+        genitive: 'Львова',
+        placeId: 'city.Lviv',
+        arrivalPoints: ['lviv.vokzal'],
+        defaultOrigins: ['lviv.vokzal'],
+        maxDepth: 0,
+        ownDataset: true,
+        noCorridor: true,
+    },
 ];
 exports.LEARN_CITY_CODES = exports.LEARN_CITIES.map((c) => c.code);
 const isLearnCity = (value) => typeof value === 'string' && exports.LEARN_CITY_CODES.includes(value);

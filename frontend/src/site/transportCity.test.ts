@@ -6,8 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { canonicalTransportCity, transportCityOptions, transportProfile } from './transportCity';
 
 describe('transportCity', () => {
-  it('Житомир — у перемикачі міст адмінки після Малина й Коростеня', () => {
-    expect(transportCityOptions().map((o) => o.cityCode)).toEqual(['Malyn', 'Korosten', 'Zhytomyr']);
+  it('Житомир і Львів — у перемикачі міст адмінки після Малина й Коростеня', () => {
+    expect(transportCityOptions().map((o) => o.cityCode)).toEqual(['Malyn', 'Korosten', 'Zhytomyr', 'Lviv']);
   });
 
   it('?city= приймає місто з транспортом без урахування регістру', () => {
@@ -21,5 +21,15 @@ describe('transportCity', () => {
     expect(p.nameGenitive).toBe('Житомира');
     expect(p.domain).toBe('malin.kiev.ua');
     expect(p.sourceLinks.map((s) => s.label)).toContain('Розклад автобусів: zt.rozklad.in.ua');
+  });
+
+  it('профіль Львова (Docs/lviv-transport-2026-12.md): центр, назви, джерел у підвалі нема («дані мої»), домен — головний', () => {
+    expect(canonicalTransportCity('lviv')).toBe('Lviv');
+    const p = transportProfile('Lviv');
+    expect(p.center).toEqual([49.8419, 24.0315]);
+    expect([p.name, p.nameGenitive, p.nameLocative]).toEqual(['Львів', 'Львова', 'Львові']);
+    expect(p.domain).toBe('malin.kiev.ua');
+    expect(p.sourceLinks).toEqual([]);
+    expect(p.hasScheme).toBe(false);
   });
 });

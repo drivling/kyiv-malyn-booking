@@ -36,6 +36,7 @@ const FORMS: Record<string, [string, string]> = {
   'malyn.prozhektor': ['Прожектора', 'Прожектор'],
   'city.Zhytomyr': ['Житомира', 'Житомир'],
   'city.Korosten': ['Коростеня', 'Коростень'],
+  'city.Lviv': ['Львова', 'Львів'],
   'city.Bucha': ['Бучі', 'Бучу'],
   'city.Malyn': ['Малина', 'Малин'],
   'city.Kyiv': ['Києва', 'Київ'],

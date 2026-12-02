@@ -149,7 +149,7 @@ test('звіт: лише Google не в архіві; «Нормально» п�
   const server = await listenLocal(app);
 
   assert.equal((await request(server).get('/admin/dovede/city/quality')).status, 401);
-  assert.equal((await request(server).get('/admin/dovede/city/quality?city=Lviv').set('Authorization', AUTH)).status, 400);
+  assert.equal((await request(server).get('/admin/dovede/city/quality?city=Odesa').set('Authorization', AUTH)).status, 400);
   const kyiv = await request(server).get('/admin/dovede/city/quality?city=Kyiv').set('Authorization', AUTH);
   assert.equal(kyiv.status, 200);
   assert.equal(kyiv.body.items[0].label, 'ТЕУ');
