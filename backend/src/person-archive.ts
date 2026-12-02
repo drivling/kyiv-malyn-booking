@@ -171,6 +171,10 @@ export async function archivePersonData(
       await tx.viberRideEvent.deleteMany({ where: { personId: id } });
 
       await tx.smsSendLog.deleteMany({ where: { phoneNormalized: person.phoneNormalized } });
+      // Єдина база людей (Docs/people.md): анонімні люди лишаються, але без звʼязку з цим Person
+      await tx.peopleVisitor.updateMany({ where: { personId: id }, data: { personId: null } });
+      // і сам номер як ідентифікатор: Person лишається (телефон заблоковано), у базі людей номера бути не повинно
+      await tx.peopleIdentity.deleteMany({ where: { source: 'phone', externalId: person.phoneNormalized } });
       if (telegramUserSendErrors.length > 0) {
         await tx.telegramUserSendError.deleteMany({
           where: { id: { in: telegramUserSendErrors.map((e) => e.id) } },

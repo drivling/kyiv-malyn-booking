@@ -1,0 +1,55 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.rawBodyOf = void 0;
+exports.createPeopleRouter = createPeopleRouter;
+/**
+ * Єдина база людей (Docs/people.md):
+ * - POST /people/events — події від інших сервісів, підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
+ *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
+ *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
+ */
+const express_1 = require("express");
+const ingest_1 = require("../people/ingest");
+const store_1 = require("../people/store");
+const rawBodyOf = (req) => req.rawBody;
+exports.rawBodyOf = rawBodyOf;
+function createPeopleRouter(deps) {
+    const r = (0, express_1.Router)();
+    const secretOf = deps.ingestSecret ?? (() => process.env.PEOPLE_INGEST_SECRET?.trim());
+    r.post('/people/events', async (req, res, next) => {
+        try {
+            const secret = secretOf();
+            if (!secret) {
+                res.status(503).json({ error: 'People ingest is not configured' });
+                return;
+            }
+            const ok = (0, ingest_1.verifyPeopleSignature)(secret, { timestamp: req.get('x-people-timestamp'), signature: req.get('x-people-signature') }, (0, exports.rawBodyOf)(req));
+            if (!ok) {
+                res.status(401).json({ error: 'Bad signature' });
+                return;
+            }
+            const batch = (0, ingest_1.parsePeopleBatch)(req.body);
+            if (!batch) {
+                res.status(400).json({ error: 'Invalid events' });
+                return;
+            }
+            const { items, rejected, stale } = batch;
+            const { inserted } = await (0, store_1.recordPeopleEvents)(deps.prisma, items.map((i) => i.event));
+            let linked = 0;
+            let phones = 0;
+            for (const item of items) {
+                if (item.linkWeb) {
+                    await (0, store_1.linkIdentities)(deps.prisma, item.event.identity, { source: 'web', externalId: item.linkWeb }, 'hop', item.event.occurredAt);
+                    linked++;
+                }
+                if (item.phone && (await (0, store_1.linkPhone)(deps.prisma, item.event.identity, item.phone, item.name)) !== null)
+                    phones++;
+            }
+            res.json({ ok: true, received: items.length, inserted, linked, phones, ...(rejected.length ? { rejected } : {}), ...(stale ? { stale } : {}) });
+        }
+        catch (e) {
+            next(e);
+        }
+    });
+    return r;
+}

@@ -136,6 +136,9 @@ async function erasePerson(prisma, opts) {
             }
             await tx.telegramUserSendError.deleteMany({ where: { contact: { in: contacts } } });
             await tx.smsSendLog.deleteMany({ where: { phoneNormalized: person.phoneNormalized } });
+            // Єдина база людей (Docs/people.md): номер як ідентифікатор геть, анонімна людина лишається без Person
+            await tx.peopleIdentity.deleteMany({ where: { source: 'phone', externalId: person.phoneNormalized } });
+            await tx.peopleVisitor.updateMany({ where: { personId }, data: { personId: null } });
             // ---------- Person: вичистити, НЕ видаляти ----------
             await tx.person.update({
                 where: { id: personId },
