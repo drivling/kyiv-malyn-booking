@@ -4,7 +4,7 @@ exports.rawBodyOf = void 0;
 exports.createPeopleRouter = createPeopleRouter;
 /**
  * Єдина база людей (Docs/people.md):
- * - POST /people/events — події від інших сервісів (LiveShop), підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
+ * - POST /people/events — події від інших сервісів, підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
  */
