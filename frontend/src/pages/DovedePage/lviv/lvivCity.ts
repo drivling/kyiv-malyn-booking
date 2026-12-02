@@ -2,11 +2,11 @@
  * «Доведе» у Львові (Docs/lviv-transport-2026-12.md, фаза 2): питання про поїздку містом Львовом — «з Сихова до
  * Шувару», «коли трамвай 1 з вокзалу», «як від Політехніки до Оперного театру». Те саме, що режим Коростеня
  * (korosten/korostenCity.ts): `parseLocal` з місцями — зупинками датасету Львова й народними назвами (`lvivPlaces.ts`,
- * спільний із промптом Claude), відповідь — поїздка містом (`intra` / `route_info`) на планувальнику Львова; місце, якого
- * в зупинках нема («Оперний театр», «Форум Львів»), іде серверу словами (`city.Lviv` + `detail`), а від Google береться
- * лише «яка наша зупинка поруч і скільки йти». Коридору з Малина немає: Львів — окреме місто сторінки (`c=Lviv`).
- *
- * Вулиць і орієнтирів Львова в даних сторінки ще немає (`lvivShape` не знаходить адрес сам — їх питає сервер).
+ * спільний із промптом Claude), відповідь — поїздка містом (`intra` / `route_info`) на планувальнику Львова. Місце, якого
+ * в зупинках нема, лишається в намірі словами (`city.Lviv` + `detail`): адресу чи заклад («Городоцька 120», «Оперний
+ * театр») спершу шукаємо у своїх даних (`lvivStreets.ts`, знімок OSM) — знайшлось, то поїздка від точки до точки на
+ * планувальнику Львова без сервера; ні («Парк Знесіння») — питаємо сервер, а від Google береться лише «яка наша
+ * зупинка поруч і скільки йти». Коридору з Малина немає: Львів — окреме місто сторінки (`c=Lviv`).
  */
 import type { StopLike, StopPlace } from '../nlu/stopPlaces';
 import { resolvePlace } from '../nlu/places';
@@ -16,6 +16,7 @@ import type { TripShape } from '../compose/composeStories';
 import { buildOwnCityPlaces, ownCityShape, withCityWords } from '../korosten/korostenCity';
 import { korostenStopForName, type KorostenStopLike } from '../korosten/korostenPlaces';
 import { LVIV_ALIASES } from './lvivPlaces';
+import { lvivSpot } from './lvivStreets';
 
 export const LVIV = 'Lviv';
 const LVIV_ID = 'city.Lviv';
@@ -75,10 +76,15 @@ export function isLvivQuestion(text: string): boolean {
 
 /**
  * Розбір у режимі Львова знайшов місце, яке є лише в Малині (кураторське місце без львівської пари, вулицю чи орієнтир
- * Малина): без львівських слів таке питання — про Малин, сторінка повертається туди.
+ * Малина): без львівських слів таке питання — про Малин, сторінка повертається туди. Вулиця чи заклад, які є й у
+ * Львові («Шевченка 5», «Сільпо»), — не лише малинські: `isLocal` шукає ті самі слова в даних Львова (`lvivSpot`).
  */
-export function hasMalynOnlyPlaceForLviv(intent: TripIntent): boolean {
-  return [intent.from, intent.to].some((r) => r != null && !MALYN_TO_LVIV[r.id] && (r.id.startsWith('malyn.') || r.id.startsWith('street.') || r.id.startsWith('lm.')));
+export function hasMalynOnlyPlaceForLviv(intent: TripIntent, isLocal: (words: string) => boolean = () => false): boolean {
+  return [intent.from, intent.to].some((r) => {
+    if (r == null || MALYN_TO_LVIV[r.id]) return false;
+    if (r.id.startsWith('malyn.')) return true;
+    return (r.id.startsWith('street.') || r.id.startsWith('lm.')) && !isLocal(r.text);
+  });
 }
 
 function remapRef(ref: PlaceRef | null, unknown: string[]): PlaceRef | null {
@@ -108,5 +114,5 @@ export function remapForLviv(intent: TripIntent, text?: string): TripIntent {
 
 /** Форма відповіді для питання у Львові: поїздка містом, картка маршруту або уточнення */
 export function lvivShape(intent: TripIntent): TripShape {
-  return ownCityShape(intent, { cityId: LVIV_ID, far: 'Lviv', spot: () => null });
+  return ownCityShape(intent, { cityId: LVIV_ID, far: 'Lviv', spot: lvivSpot });
 }

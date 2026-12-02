@@ -28,10 +28,15 @@ export interface Landmark {
 
 export const LANDMARKS = (landmarksDoc as unknown as { landmarks: Landmark[] }).landmarks;
 const BY_ID = new Map(LANDMARKS.map((l) => [l.id, l]));
-/** Орієнтири іншого міста (Коростень: id `klm.…`, `korosten/korostenStreets.ts`) — щоб підпис і примітка про однойменні місця працювали так само */
+/**
+ * Орієнтири інших міст — щоб підпис і примітка про однойменні місця працювали так само: Коростень (id `klm.…`,
+ * `korosten/korostenStreets.ts`), Львів (`llm.…`, `lviv/lvivStreets.ts`). Кожне місто — свій набір.
+ */
+const EXTRA_SETS = new Map<string, Map<string, Landmark>>();
 let EXTRA_BY_ID = new Map<string, Landmark>();
-export function setExtraLandmarks(landmarks: Landmark[]): void {
-  EXTRA_BY_ID = new Map(landmarks.map((l) => [l.id, l]));
+export function setExtraLandmarks(landmarks: Landmark[], city = 'Korosten'): void {
+  EXTRA_SETS.set(city, new Map(landmarks.map((l) => [l.id, l])));
+  EXTRA_BY_ID = new Map([...EXTRA_SETS.values()].flatMap((m) => [...m]));
 }
 
 const NUMBER_RE = /^\d+$/;
@@ -103,5 +108,5 @@ export function landmarkById(id: string): Landmark | undefined {
 /** Місце словника для орієнтира (`lm.atb-market`): без зупинок, з точкою */
 export function landmarkPlace(id: string): GazetteerPlace | undefined {
   const l = landmarkById(id);
-  return l ? { id, city: id.startsWith('klm.') ? 'Korosten' : 'Malyn', label: l.label, stems: [], latLng: [l.lat, l.lng] } : undefined;
+  return l ? { id, city: id.startsWith('klm.') ? 'Korosten' : id.startsWith('llm.') ? 'Lviv' : 'Malyn', label: l.label, stems: [], latLng: [l.lat, l.lng] } : undefined;
 }

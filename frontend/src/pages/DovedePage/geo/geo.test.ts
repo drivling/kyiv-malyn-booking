@@ -154,8 +154,8 @@ describe('applyHere', () => {
   it('на сторінці Коростеня: від точки; інший кінець — слова не з наших даних — не підставляємо (їх питали б у сервера)', () => {
     const fix = makeHereFix(KOROSTEN[0], KOROSTEN[1], 20, NOW);
     const words = trip({ to: { id: 'city.Korosten', text: 'Коростень', detail: 'кафе Невідоме' } });
-    expect(applyHere(words, fix, { pageCity: 'Korosten', isLocalKorosten: () => false }).outcome.kind).toBe('skip');
-    expect(applyHere(words, fix, { pageCity: 'Korosten', isLocalKorosten: () => true }).intent.from?.id).toBe(HERE_ID);
+    expect(applyHere(words, fix, { pageCity: 'Korosten', isLocal: () => false }).outcome.kind).toBe('skip');
+    expect(applyHere(words, fix, { pageCity: 'Korosten', isLocal: () => true }).intent.from?.id).toBe(HERE_ID);
   });
 
   it('людина в Малині, а на сторінці Коростень — тут не підставляємо (місто сторінки вибирає run)', () => {

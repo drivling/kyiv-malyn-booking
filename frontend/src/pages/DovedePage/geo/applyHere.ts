@@ -18,8 +18,8 @@ export type HereOutcome =
 export interface ApplyHereOptions {
   /** місто, відкрите на сторінці */
   pageCity: 'Malyn' | 'Korosten' | 'Lviv';
-  /** чи знайдуться ці слова про Коростень у наших даних (`korostenSpot`) — інакше їх питали б у сервера, а там Google */
-  isLocalKorosten?: (words: string) => boolean;
+  /** чи знайдуться ці слова про місто сторінки в наших даних (`korostenSpot`, `lvivSpot`) — інакше їх питали б у сервера, а там Google */
+  isLocal?: (words: string) => boolean;
 }
 
 const TRIP_INTENTS = new Set<TripIntent['intent']>(['trip', 'schedule']);
@@ -35,7 +35,7 @@ export function applyHere(intent: TripIntent, fix: HereFix | null, opts: ApplyHe
   if (fix.city === 'far') return { intent, outcome: { kind: 'far' } };
   const to = resolvePlace(intent.to.id);
   if (!to) return skip;
-  const local = opts.isLocalKorosten ?? (() => false);
+  const local = opts.isLocal ?? (() => false);
   const used = (from: PlaceRef) => ({ intent: { ...intent, from }, outcome: { kind: 'used', imprecise: fix.imprecise } as HereOutcome });
   const here: PlaceRef = { id: HERE_ID, text: 'де я зараз' };
 
@@ -58,8 +58,11 @@ export function applyHere(intent: TripIntent, fix: HereFix | null, opts: ApplyHe
       return used({ id: 'city.Korosten', text: 'Коростень (де я зараз)', detail: HERE_DETAIL });
     }
     case 'Lviv': {
-      // лише на сторінці Львова; інший кінець словами (не зупинка) питали б у сервера разом із «звідки» — не підставляємо
-      if (opts.pageCity !== 'Lviv' || intent.to.id === 'city.Lviv') return skip;
+      // лише на сторінці Львова; інший кінець — слова, яких нема в наших даних (вулиці, орієнтири): їх питали б у сервера
+      // разом із «звідки» — не підставляємо
+      if (opts.pageCity !== 'Lviv') return skip;
+      const words = intent.to.id === 'city.Lviv' ? (intent.to.detail ?? '').trim() : '';
+      if (intent.to.id === 'city.Lviv' && (!words || !local(words))) return skip;
       return used(here);
     }
     case 'Kyiv':

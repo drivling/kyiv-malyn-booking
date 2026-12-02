@@ -5,6 +5,7 @@
  * сторінка працює як без місця.
  */
 import { loadKorostenStreets } from '../korosten/korostenStreets';
+import { loadLvivStreets } from '../lviv/lvivStreets';
 import { extraStreets } from '../nlu/streets';
 import { getHere, makeHereFix, setHere, type HereFix } from './here';
 
@@ -56,10 +57,10 @@ export function locateNow(): Promise<HereFix | null> {
       if (!pos) return null;
       const { latitude, longitude, accuracy } = pos.coords;
       let fix = makeHereFix(latitude, longitude, accuracy, Date.now());
-      // адресу в Коростені шукаємо в його вулицях — вони вантажаться окремо
-      if (fix.city === 'Korosten') {
-        await loadKorostenStreets();
-        fix = makeHereFix(latitude, longitude, accuracy, fix.at, extraStreets());
+      // адресу в Коростені чи Львові шукаємо в його вулицях — вони вантажаться окремо
+      if (fix.city === 'Korosten' || fix.city === 'Lviv') {
+        await (fix.city === 'Korosten' ? loadKorostenStreets() : loadLvivStreets());
+        fix = makeHereFix(latitude, longitude, accuracy, fix.at, extraStreets(fix.city));
       }
       lastError = null;
       setHere(fix);

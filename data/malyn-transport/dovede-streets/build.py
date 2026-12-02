@@ -149,9 +149,12 @@ MALYN_ABOUT = ('Вулиці Малина для «Доведе»: назва, �
                'Згенеровано data/malyn-transport/dovede-streets/build.py з OSM-знімка 2026-10; не редагувати вручну.')
 
 
-def build(osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALYN_ABOUT):
+def build(osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALYN_ABOUT, merge_same_id=False):
     """Вулиці міста зі знімка `osm` у файл сторінки `out_front`; `out_back` (назви для промпту) — лише Малин.
-    Інше місто кличе це зі свого build.py (data/korosten-transport/dovede-streets/build.py)."""
+    Інше місто кличе це зі свого build.py (data/korosten-transport/dovede-streets/build.py).
+    `merge_same_id` (Львів): одна вулиця в OSM під двома написаннями («Стрийська» і «Стрийська вулиця», «площа Ринок» і
+    «Ринок площа») — одна вулиця з будинками обох; без нього друге написання пропускається (так і лишилось у Малина й
+    Коростеня, щоб їхні файли не змінились)."""
     streets_raw = json.load(open(os.path.join(osm, 'streets.json'), encoding='utf-8'))['elements']
     addresses = json.load(open(os.path.join(osm, 'addresses.json'), encoding='utf-8'))['elements']
 
@@ -240,6 +243,7 @@ def build(osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALYN_ABOUT):
 
     out = []
     seen = set()
+    by_sid = {}
     for name in sorted(by_name):
         rec = by_name[name]
         kind, core = split_name(name)
@@ -247,19 +251,41 @@ def build(osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALYN_ABOUT):
             continue
         sid = 'street.' + slug(core) + ('' if kind == 'вулиця' else '-' + slug(kind))
         if sid in seen:
+            if merge_same_id:
+                first = by_sid[sid]
+                rec_first = by_name[first['_osm']]
+                rec_first['points'] = rec_first['points'] + rec['points']
+                rec_first['length'] += rec['length']
+                rec_first['old'] |= rec['old']
+                first['_merged'].append(name)
+                continue
             print('duplicate id, skipped:', sid, name, file=sys.stderr)
             continue
         seen.add(sid)
+        by_sid[sid] = {'_osm': name, '_merged': [], 'kind': kind, 'core': core, 'sid': sid}
+        out.append(by_sid[sid])
+
+    # поля вулиці — після злиття написань (точка, довжина, будинки всіх написань)
+    done = []
+    for item in out:
+        name, kind, core, sid = item['_osm'], item['kind'], item['core'], item['sid']
+        rec = by_name[name]
         pts = rec['points']
         cx = sum(p[0] for p in pts) / len(pts)
         cy = sum(p[1] for p in pts) / len(pts)
         # точка вулиці — її вершина, найближча до центру мас (центр мас кривої вулиці може лежати поза нею)
         mid = min(pts, key=lambda p: dist_m(p, (cx, cy)))
         old = sorted({split_name(o)[1] for o in rec['old']} - {core})
-        hs = houses.get(name, {})
-        ns = near_houses.get(name, {})
+        hs = dict(houses.get(name, {}))
+        ns = dict(near_houses.get(name, {}))
+        for other in item['_merged']:
+            for num, xy in houses.get(other, {}).items():
+                hs.setdefault(num, xy)
+            for num, xy in near_houses.get(other, {}).items():
+                ns.setdefault(num, xy)
+        ns = {k: v for k, v in ns.items() if k not in hs}
         by_num = lambda d: {k: d[k] for k in sorted(d, key=lambda x: (int(re.match(r'\d+', x).group()), x))}
-        out.append({
+        done.append({
             'id': sid,
             'kind': kind,
             'name': core,
@@ -271,6 +297,7 @@ def build(osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALYN_ABOUT):
             'houses': by_num(hs),
             'near': by_num(ns),
         })
+    out = done
 
     doc = {
         'about': about,

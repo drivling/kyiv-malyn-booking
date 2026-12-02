@@ -143,9 +143,27 @@ def numbered(name, city_adj='Малинський'):
     return []
 
 
-def kind_of(tags):
+SCHOOL_RE = re.compile(r'(?:школа|ліцей|гімназія|зош|сзш|сш)\s*(?:i{1,3}-iii ступенів\s*)?№\s?(\d+)', re.I)
+
+
+def school_forms(name):
+    """Великі міста (config `schoolNumbers`): «Середня загальноосвітня школа № 28», «Ліцей № 93» — «школа 28», «28 школа»,
+    «ліцей 93»; ліцеї — колишні школи з тим самим номером"""
+    m = SCHOOL_RE.search(name)
+    if not m:
+        return []
+    n = m.group(1)
+    out = [f'школа {n}', f'школи {n}', f'школу {n}', f'{n} школа', f'{n} школи', f'{n} школу']
+    if re.search(r'ліцей', name, re.I):
+        out += [f'ліцей {n}', f'ліцею {n}', f'{n} ліцей', f'{n} ліцею']
+    if re.search(r'гімназ', name, re.I):
+        out += [f'гімназія {n}', f'гімназії {n}', f'{n} гімназія', f'{n} гімназії']
+    return out
+
+
+def kind_of(tags, kinds=KINDS):
     for k in KIND_KEYS:
-        if k in tags and f'{k}={tags[k]}' in KINDS:
+        if k in tags and f'{k}={tags[k]}' in kinds:
             return f'{k}={tags[k]}'
     return None
 
@@ -162,6 +180,9 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
     cfg = json.load(open(os.path.join(here, 'config.json'), encoding='utf-8'))
     exclude = [re.compile(p, re.I) for p in cfg['exclude']]
     centre = cfg['centre']
+    # великі міста (Львів): ще роди місць (театр, університет…) і слова, з якими рід у підписі не пишемо
+    kinds = {**KINDS, **cfg.get('extraKinds', {})}
+    kind_in_name = re.compile(KIND_IN_NAME.pattern + '|' + cfg['kindInName'], re.I) if cfg.get('kindInName') else KIND_IN_NAME
     elements = json.load(open(os.path.join(osm, 'places.json'), encoding='utf-8'))['elements']
 
     # 1. кандидати: названі місця дозволених родів
@@ -169,7 +190,7 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
     for el in sorted(elements, key=lambda e: (e['type'], e['id'])):
         tags = el.get('tags', {})
         raw = tags.get('name')
-        tag = kind_of(tags)
+        tag = kind_of(tags, kinds)
         pos = el_coords(el)
         if not raw or not tag or not pos:
             continue
@@ -181,8 +202,9 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
         street = tags.get('addr:street')
         house = tags.get('addr:housenumber')
         found.append({
-            'name': name, 'tag': tag, 'kind': KINDS[tag], 'pos': [round(pos[0], 6), round(pos[1], 6)],
+            'name': name, 'tag': tag, 'kind': kinds[tag], 'pos': [round(pos[0], 6), round(pos[1], 6)],
             'address': f'{street}, {house}' if street and house else None,
+            'brand': tags.get('brand'),
         })
 
     # 2. одне місце двічі в OSM (точка й будівля, поруч) — лишаємо одне, з адресою
@@ -204,6 +226,8 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
         if short != name and name not in cfg['noShort']:
             out.append(short)
         out += numbered(name, city_adj)
+        if cfg.get('schoolNumbers'):
+            out += school_forms(name)
         for extra in cfg['aliases'].get(name, []):
             out.append(extra)
         seen, res = set(), []
@@ -212,6 +236,24 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
                 seen.add(norm(n))
                 res.append(n)
         return res
+
+    # 3а. мережа з багатьма закладами в місті («АТБ», «Аптека Доброго Дня» у Львові) — не місце: «до АТБ» без вулиці
+    # нічого не каже, тож таке питання йде до сервера; поріг — `maxPlacesPerName` у config.json (у малих містах його нема).
+    # Мережу рахуємо і за назвою, і за брендом OSM: та сама мережа буває під кількома назвами («АТБ», «АТБ-Маркет»)
+    limit = cfg.get('maxPlacesPerName')
+    if limit:
+        count = {}
+        for p in places:
+            for key in {('name', norm(p['name'])), ('brand', norm(p['brand'] or ''))}:
+                if key[1]:
+                    count[key] = count.get(key, 0) + 1
+        brands = {norm(p['brand']) for p in places if p['brand'] and count[('brand', norm(p['brand']))] > limit}
+        # «Атб» без бренду — та сама мережа «АТБ-Маркет»: назва, що є початком бренду мережі, теж мережа
+        heads = {' '.join(b.split()[:k]) for b in brands for k in range(1, len(b.split()) + 1)}
+        chain = lambda p: count[('name', norm(p['name']))] > limit or (p['brand'] and norm(p['brand']) in brands) or norm(p['name']) in heads
+        chains = sorted({p['name'] for p in places if chain(p)})
+        places = [p for p in places if not chain(p)]
+        print(f'мережі (понад {limit} місць з однією назвою, не беремо): {len(chains)}', file=sys.stderr)
 
     # 4. id: slug назви; однойменні місця в різних кінцях міста — «-2», «-3» (ближчі до центру — першими)
     places.sort(key=lambda p: (norm(p['name']), dist_m(p['pos'], centre), p['pos']))
@@ -223,7 +265,7 @@ def build(here=HERE, osm=OSM, out_front=OUT_FRONT, out_back=OUT_BACK, about=MALY
             continue
         used[base] = used.get(base, 0) + 1
         n = used[base]
-        label = p['name'] if KIND_IN_NAME.search(p['name']) else f"{p['kind']} {p['name']}"
+        label = p['name'] if kind_in_name.search(p['name']) else f"{p['kind']} {p['name']}"
         out.append({
             'id': f'lm.{base}' + (f'-{n}' if n > 1 else ''),
             'kind': p['kind'],
