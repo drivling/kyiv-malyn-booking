@@ -612,6 +612,7 @@ manual runs. Details and rules: `RAILWAY_CRON_REMINDERS.md`.
 | Watch external timetable sources (Korosten council page, data.gov.ua sets) → admin-chat alert on change | `TRANSPORT_SOURCE_WATCH_INTERVAL_MIN` (360) | `transport-source-watch.ts` |
 | Record city-transport GPS tracks from the Korosten council feed into `TransportVehiclePosition` (30-day retention; admin-only `GET /admin/transport/gps`; run times between stops from those tracks against our segments — pure `transport-gps-times.ts`, `GET /admin/transport/gps/run-times?city=&days=`, card «Час у дорозі за GPS» on `/admin/route-schedule`, read-only) | `TRANSPORT_GPS_INTERVAL_MIN` (1), `TRANSPORT_GPS_RETENTION_DAYS` (30) | `transport-gps.ts` |
 | Elektrichkas from the SW Railway timetable (swrailway.gov.ua, line Kyiv – Teteriv – Korosten): one `Schedule` row per train per city pair (Kyiv ↔ Malyn / Korosten, Malyn ↔ Korosten) — adds, updates, removes its own rows, changes → admin chat; manual `POST /schedules/eltrain-sync` (`dryRun`, `force`, `pages`) | `ELTRAIN_SYNC_INTERVAL_MIN` (360) | `eltrain-sync.ts` |
+| Lviv city transport from the owner's GTFS (`LVIV_GTFS_URL`, default track.ua-gis.com): conditional GET, writes the `Lviv` dataset only when its fingerprint changed (journal `source: 'gtfs'`, admin chat), broken archive → nothing written; manual `POST /admin/transport/gtfs-sync { city: 'Lviv', dryRun?, force? }` | `LVIV_GTFS_INTERVAL_MIN` (360) | `lviv-gtfs-sync.ts` |
 | «Доведе» step 8г: Kyiv KPT live vehicle positions (GTFS-RT, `KYIV_GTFS_RT_URL` — Railway only, never committed; own protobuf reader `gtfs-rt.ts`, no plates) → visits near the route's control points (`dovede/kyiv-kpt-passes.ts`, ≤ 150 m, arrival / departure) in `KyivKptPass` (no raw points); report «GPS vs our timetable» between control points (`kyiv-kpt-gps-times.ts`) and the last tick at `GET /admin/dovede/kyiv/gps?days=` | `KYIV_GPS_INTERVAL_MIN` (1), `KYIV_GPS_RETENTION_DAYS` (30) | `dovede/kyiv-kpt-gps.ts` |
 | «Доведе» city learning: demand pairs, `SEED_PAIRS`, refresh of stale answers (within `learn.sharePct` of the Google cap) | `DOVEDE_CITY_LEARN_INTERVAL_MIN` (60) | `dovede/city-route.ts` `learnTick` |
 | «Доведе» learning campaigns started from the admin (≤ 20 asks per tick, approved Google budget, reserve for people) | `DOVEDE_CITY_CAMPAIGN_INTERVAL_MIN` (1) | `dovede/city-campaign.ts` `tick` |
@@ -1052,6 +1053,15 @@ host `scripts/serve-dist.mjs` and the SPA via `frontend/src/site/siteConfig.ts`)
   Korosten. A city is a transport tenant by `transport: true` in both site maps (`site-domains.ts`, `site-hosts.mjs`),
   independent of `active` (domain served): `parseTransportCity`, `canonicalTransportCity` and the admin city switcher use
   `transport`, while `siteForCityCode` / notifications still use `active`.
+- **Lviv city transport** (`Docs/lviv-transport-2026-12.md`, recovery file): fourth transport city, data only from the
+  owner's GTFS (track.ua-gis.com, «Львівавтодор»), loaded and kept up to date by the server itself (job above) — the
+  archive is not in git. Pure `backend/src/lviv-gtfs.ts` maps GTFS onto the site's model: main chain per direction, part
+  of it = short turn, other chains = variants «через …»; hop = median, `timepoints` where GTFS differs (≤ 2 min left);
+  weekdays / weekends with Saturday as the weekend day (Sunday-only trips dropped where a route has Saturday ones); stop
+  ids `st_` + 5 000 000 + GTFS id, route ids = number in Latin (`Тр22` → `tr22`). GTFS is the source of truth: manual
+  admin edits of Lviv are overwritten by the next changed feed. `npm run lviv:gtfs` (backend) writes
+  `data/lviv-transport/REPORT.md` without the DB. Site maps: `lviv` with `transport: true`, `active: false` (placeholder
+  domain). «Доведе» for Lviv is phase 2 of that file.
 - **Transport tenancy** (`Docs/transport-tenancy-2026-11.md`): the 11 city-transport tables carry `cityCode`
   (`TripPoint.code`, default `'Malyn'`). Every Prisma call on them is scoped by it — the DB functions take
   `cityCode = DEFAULT_TRANSPORT_CITY` / `opts.cityCode`, and `transport-tenancy.test.ts` fails on an unscoped call (add

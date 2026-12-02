@@ -36,6 +36,7 @@ import type { DovedeAccessConfig } from './dovede/access';
 import { createAdminNotificationSettingsRouter } from './routes/admin-notification-settings';
 import { createTransportRouter } from './routes/transport';
 import type { SourceWatchDeps } from './transport-source-watch';
+import type { LvivGtfsSync } from './lviv-gtfs-sync';
 import { requestTiming } from './middleware/request-timing';
 import { materializeTelegramUserSession } from './telegram-user-session';
 import { isAdminRequest, resolveAdminPassword, setAdminPassword } from './middleware/require-admin';
@@ -70,6 +71,8 @@ export type CreateAppDeps = {
   zubastykPhones?: ZubastykPhonesStore;
   /** Стеження за джерелами розкладу (transport-source-watch.ts): тести підміняють мережу й сповіщення */
   sourceWatch?: Partial<SourceWatchDeps>;
+  /** Автооновлення транспорту Львова з GTFS (lviv-gtfs-sync.ts): той самий обʼєкт, що й у таймера index.ts; тести підміняють */
+  lvivGtfsSync?: LvivGtfsSync;
   /** Годинник «Факту прибуття» (arrival-reports.ts): вікна прийому, доба рейсу, відсів повторів. Не задано — `new Date()`; тести фіксують час */
   now?: () => Date;
 };
@@ -176,6 +179,7 @@ app.use(
     prisma,
     adminPassword: ADMIN_PASSWORD,
     sourceWatch: { notify: sendAdminAlertHtml, ...deps.sourceWatch },
+    ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   }),
 );

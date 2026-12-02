@@ -172,6 +172,7 @@ const MALYN_PROFILE: TransportProfile = {
 const CITY_CENTERS: Record<string, [number, number]> = {
   Korosten: [50.9506, 28.6384],
   Zhytomyr: [50.2547, 28.6587],
+  Lviv: [49.8419, 24.0315],
 };
 
 /** Міста, крім Малина, зі схемою маршрутів (LocalTransportPage/scheme/registry.ts; Docs/korosten-scheme-2026-11.md) */

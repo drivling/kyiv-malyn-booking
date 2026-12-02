@@ -29,6 +29,8 @@ import { listGpsPointsSince, listGpsPositions, parseGpsRange, parseRunTimesDays,
 import { buildRunTimes } from '../transport-gps-times';
 import { timeCandidates } from '../transport-time-check';
 import { latestCheckResults } from '../dovede/city-campaign';
+import { createLvivGtfsSync, defaultLvivGtfsSyncDeps, type LvivGtfsSync } from '../lviv-gtfs-sync';
+import { LVIV_CITY } from '../lviv-gtfs';
 import { DEFAULT_TRANSPORT_CITY, parseTransportCity, resolveTransportCity, type TransportCityAccess } from '../transport-city';
 import {
   WATCHED_SOURCES,
@@ -46,6 +48,8 @@ export function createTransportRouter(deps: {
   sourceWatch?: Partial<SourceWatchDeps>;
   /** Годинник «Факту прибуття»: вікна прийому, доба рейсу, відсів повторів (тести фіксують час) */
   now?: () => Date;
+  /** Автооновлення транспорту Львова з GTFS (lviv-gtfs-sync.ts); не задано — свій екземпляр без сповіщень */
+  lvivGtfsSync?: LvivGtfsSync;
 }): Router {
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
@@ -67,6 +71,7 @@ export function createTransportRouter(deps: {
   // Той самий звіт про рейс із того самого клієнта за 10 хв — подвійне натискання, не новий факт
   const isRepeatArrival = createScanDeduper(10 * 60 * 1000);
   const gtfs = createGtfsFeedProvider(prisma);
+  const lvivGtfsSync = deps.lvivGtfsSync ?? createLvivGtfsSync(prisma, defaultLvivGtfsSyncDeps(async () => false));
 
   /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
   const openDataHeaders = (revision: string) => ({
@@ -556,6 +561,20 @@ export function createTransportRouter(deps: {
       console.error('[POST /admin/transport/sources/check]', e);
       res.status(500).json({ error: 'Failed to check watched sources' });
     }
+  });
+
+  /**
+   * Адмін: оновити транспорт міста з його GTFS зараз, не чекаючи таймера (поки лише Львів — Docs/lviv-transport-2026-12.md).
+   * Body: { city: 'Lviv', dryRun?: boolean — лише перевірити, force?: boolean — записати, навіть коли розклад той самий }
+   */
+  r.post('/admin/transport/gtfs-sync', requireAdmin, async (req, res) => {
+    const body = (req.body ?? {}) as { city?: unknown; dryRun?: unknown; force?: unknown };
+    if (parseTransportCity(body.city) !== LVIV_CITY) {
+      res.status(400).json({ error: 'GTFS sync is available for city=Lviv only' });
+      return;
+    }
+    const result = await lvivGtfsSync({ dryRun: body.dryRun === true, force: body.force === true });
+    res.status(result.status === 'error' ? 502 : result.status === 'invalid' ? 422 : 200).json(result);
   });
 
   /** Адмін: «Переглянуто» — зміну джерела враховано */

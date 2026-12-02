@@ -165,6 +165,8 @@ function describeTransportDiff(diff) {
 /** Підсумок рядка журналу: diff, а коли його нема або він порожній — що це за запис за source */
 function describeTransportRevision(row) {
     if (!row.diff) {
+        if (row.source === 'gtfs')
+            return 'Дані завантажено з GTFS';
         return row.source === 'seed' ? 'Дані завантажено з початкового набору' : 'Перша збережена версія даних — попереднього стану для порівняння немає';
     }
     const text = describeTransportDiff(row.diff);
