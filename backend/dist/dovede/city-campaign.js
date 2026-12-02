@@ -735,8 +735,10 @@ function createCityCampaigns(deps) {
         const { leader } = await queue();
         const plan = c.plan;
         const metaByKey = new Map(checkSeeds(plan).map((s) => [s.key, s.meta]));
-        // звірка: поки кампанія йде — вердикти за відповідями, що вже є; після завершення — збережений звіт
-        const check = c.status === 'done' ? null : await checkOf(id, plan);
+        // звірка: поки кампанія йде — вердикти за відповідями, що вже є; після завершення — збережений звіт. Звірка Києва
+        // рахується наново й після завершення: наші хвилини — з поточних даних КПТ (крок 8в-3), відповіді Google — збережені
+        const kyivCheck = plan.seeds.some((s) => s.check && s.origin?.startsWith('kpt-'));
+        const check = c.status === 'done' && !kyivCheck ? null : await checkOf(id, plan);
         const base = view(c, count('queued') + count('asking'), behind(c, leader));
         return {
             ...base,
