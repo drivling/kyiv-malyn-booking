@@ -77,6 +77,12 @@ X-People-Signature: v1=<hex HMAC-SHA256(secret, "<timestamp>.<сире тіло>
 на «зараз», старша за рік — пропускається (`stale`, не помилка відправника). Відповідь: `{ ok, received, inserted, linked, phones }`
 плюс `rejected` / `stale`, коли є що пропущено. Номер заблокованого (архівованого) Person до бази не повертається.
 
+Відгуки гостей закладів приходять подіями `kind = 'review'` (`id` `ls:review:<id>`): `detail` — `score` (1–5), `tags`
+(чипи словами, як їх бачив гість), `comment` (до 600 знаків), `dishes` (до 8 оцінених страв, «Борщ 👍»), `table`,
+`from` (`menu` / `bill`); номер, який лишив гість, — у `phone`, як у будь-якої події. Для аналізу:
+`SELECT * FROM "PeopleEvent" WHERE kind = 'review' ORDER BY "occurredAt" DESC` (індекс `kind, occurredAt` є). У картці
+людини відгук показується оцінкою, чипами й словами гостя, а фільтр «Була подія → Відгук закладу» знаходить усіх, хто його лишав.
+
 ## Вкладка «Люди» (/admin/people)
 
 `src/people/admin.ts`, маршрути `GET /admin/people`, `/admin/people/overview`, `/admin/people/:id`,

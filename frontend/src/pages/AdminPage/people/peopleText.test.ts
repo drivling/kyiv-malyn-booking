@@ -41,6 +41,14 @@ describe('peopleText', () => {
     expect(placeLabel(null, null, null)).toBe('—');
     expect(detailText({ side: 'a', device: 'ios', video: null })).toBe('бік a · пристрій ios');
     expect(detailText(null)).toBe('');
+    expect(kindLabel('review')).toBe('Відгук закладу');
+    expect(
+      detailText(
+        { score: 2, tags: ['Довго чекали'], comment: 'Чекали піцу 40 хвилин', dishes: ['Борщ 👍'], table: '5', from: 'bill' },
+        'review',
+      ),
+    ).toBe('оцінка 2 з 5 · Довго чекали · «Чекали піцу 40 хвилин» · страви Борщ 👍 · стіл 5 · з рахунку');
+    expect(detailText({ score: 5 }, 'review')).toBe('оцінка 5 з 5');
     expect(phoneText('380679551952')).toBe('+380 67 955 19 52');
   });
 });

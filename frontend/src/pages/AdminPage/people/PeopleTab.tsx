@@ -131,7 +131,7 @@ function PersonCardView({ id, onClose }: { id: number; onClose: () => void }) {
                         <span className="people-timeline-kind">{kindLabel(e.kind)}</span>
                         <span>{placeLabel(e.placeType, e.placeId, e.placeName)}</span>
                         {e.cityCode ? <span className="people-note">{cityLabel(e.cityCode)}</span> : null}
-                        {e.detail ? <span className="people-note">{detailText(e.detail)}</span> : null}
+                        {e.detail ? <span className="people-note">{detailText(e.detail, e.kind)}</span> : null}
                       </li>
                     ))}
                   </ul>

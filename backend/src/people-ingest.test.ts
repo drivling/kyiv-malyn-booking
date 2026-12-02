@@ -239,3 +239,32 @@ test('номер: заблокований Person (архів) не привʼя
   assert.equal(await linkPhone(mkDb({ id: 1, fullName: 'А', phoneBlockedAt: null }, null), id, '0679551952'), 9);
   assert.ok(calls.includes('visitor.update'));
 });
+
+test('відгук гостя закладу: слова, оцінка й номер доходять до бази людей', () => {
+  const NOW_R = new Date('2026-12-02T12:00:00Z');
+  const comment = 'Чекали піцу 40 хвилин, але "Маргарита" смачна.\nДякуємо! '.repeat(10).slice(0, 600);
+  const item = parseIngestEvent(
+    {
+      id: 'ls:review:17',
+      guestId: 'g_abcdef123456',
+      kind: 'review',
+      at: '2026-12-02T11:30:00Z',
+      place: { id: 'shablya', name: 'Шабля', city: 'Malyn' },
+      detail: {
+        score: 2,
+        tags: ['Довго чекали', 'Страва холодна або не та'],
+        comment,
+        dishes: Array.from({ length: 8 }, (_, i) => `${'Страва'.repeat(8)} ${i} 👎`),
+        table: 'Стіл 12',
+        from: 'bill',
+      },
+      phone: '0679551952',
+    },
+    NOW_R,
+  );
+  assert.ok(item && item !== 'stale');
+  assert.equal(item.event.kind, 'review');
+  // найдовший відгук, який шле LiveShop (600 знаків, 8 страв по 50), вміщається в detail цілим
+  assert.equal((item.event.detail as { comment?: string } | null)?.comment, comment);
+  assert.equal(item.phone, '380679551952');
+});
