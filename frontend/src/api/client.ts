@@ -34,6 +34,7 @@ import type {
   PeopleList,
   PeopleOverview,
   PeopleCard,
+  PeoplePlace,
   AdminReferralReport,
   PersonReferralDetails,
   ReferralBudgetStatus,
@@ -1465,6 +1466,11 @@ class ApiClient {
   /** Адмін, «Люди»: плитки й розподіли першого візиту для того самого фільтра */
   async getPeopleOverview(query: string): Promise<PeopleOverview> {
     return this.request(`/admin/people/overview${query ? `?${query}` : ''}`);
+  }
+
+  /** Адмін, «Люди»: усі місця бази (зупинки з назвами, заклади) — список фільтра «Місце» */
+  async getPeoplePlaces(): Promise<{ places: PeoplePlace[] }> {
+    return this.request('/admin/people/places');
   }
 
   /** Адмін, «Люди»: картка людини з повною історією */

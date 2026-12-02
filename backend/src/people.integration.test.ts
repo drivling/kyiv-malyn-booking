@@ -11,7 +11,7 @@ import { PrismaClient } from '@prisma/client';
 import { linkIdentities, linkPhone, recordPeopleEvents, type PeopleEventInput } from './people/store';
 import { syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
 import { peopleSignature } from './people/ingest';
-import { audiencePhones, listPeople, peopleForPhone, peopleOverview, personHistory } from './people/admin';
+import { audiencePhones, listPeople, peopleForPhone, peopleOverview, peoplePlaces, personHistory } from './people/admin';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 
@@ -38,6 +38,7 @@ async function cleanup(prisma: PrismaClient) {
   await prisma.peopleVisitor.deleteMany({ where: { id: { in: [...ids, ...phoneIds].map((i) => i.visitorId) } } });
   await prisma.person.deleteMany({ where: { phoneNormalized: PHONE } });
   await prisma.stickerScan.deleteMany({ where: { clientId: { startsWith: P } } });
+  await prisma.transportStop.deleteMany({ where: { cityCode: 'Malyn', id: { startsWith: P } } });
 }
 
 test.skipIf(!enabled)('Postgres: події, повтори, підсумки, склейка, номер', async () => {
@@ -203,6 +204,28 @@ test.skipIf(!enabled)('Postgres: вкладка «Люди» — фільтри 
     assert.equal(sum?.events, 2);
     assert.deepEqual(sum?.places.map((pl) => pl.placeId), ['st_0015']);
     assert.equal(await peopleForPhone(prisma, '380000000000'), null);
+
+    // Зупинка події сайту — назвою з датасету міста: у списку, розподілі «де вперше», історії й списку місць
+    const stopId = `${P}_stop`;
+    await prisma.transportStop.create({ data: { cityCode: 'Malyn', id: stopId, name: 'Тестова зупинка', lat: 50.77, lng: 29.24 } });
+    const c = await recordPeopleEvents(prisma, [
+      web('pc', 'sticker_scan', '2026-11-29T08:00:00Z', { placeId: stopId }),
+      // та сама зупинка в іншому місті — не її назва; заклад має власну
+      web('pc', 'sticker_return', '2026-11-29T09:00:00Z', { placeId: stopId, cityCode: 'Korosten' }),
+      web('pc', 'menu_open', '2026-11-29T10:00:00Z', { placeType: 'store', placeId: `${P}_cafe`, placeName: 'Кафе' }),
+    ]);
+    const named = await listPeople(prisma, { ...mine, placeId: stopId }, { limit: 200 });
+    assert.equal(named.rows.find((r) => r.id === c.visitorIds[0])?.firstPlaceName, 'Тестова зупинка');
+    const ovPlace = await peopleOverview(prisma, { ...mine, placeId: stopId });
+    assert.deepEqual(ovPlace.byFirstPlace, [{ placeType: 'stop', placeId: stopId, city: 'Malyn', placeName: 'Тестова зупинка', n: 1 }]);
+    const cardC = await personHistory(prisma, c.visitorIds[0]);
+    assert.equal(cardC?.firstPlaceName, 'Тестова зупинка');
+    assert.deepEqual(cardC?.events.map((e) => e.placeName), ['Кафе', null, 'Тестова зупинка']);
+    const places = (await peoplePlaces(prisma)).filter((pl) => pl.placeId.startsWith(P));
+    assert.deepEqual(
+      places.map((pl) => `${pl.placeType}:${pl.city}:${pl.placeName}:${pl.people}`).sort(),
+      ['stop:Korosten:null:1', 'stop:Malyn:Тестова зупинка:1', 'store:Malyn:Кафе:1'],
+    );
   } finally {
     await cleanup(prisma);
     await prisma.$disconnect();

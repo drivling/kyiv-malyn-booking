@@ -9,6 +9,7 @@ exports.parsePeopleSort = parsePeopleSort;
 exports.peopleWhere = peopleWhere;
 exports.listPeople = listPeople;
 exports.peopleOverview = peopleOverview;
+exports.peoplePlaces = peoplePlaces;
 exports.personHistory = personHistory;
 exports.audienceCsv = audienceCsv;
 exports.audiencePhones = audiencePhones;
@@ -19,6 +20,10 @@ exports.peopleForPhone = peopleForPhone;
  *
  * Час першого візиту (дата, година, день тижня) рахується за Києвом. Фільтр — рядок запиту (`parsePeopleFilter`),
  * той самий для списку, плиток і вивантаження, тож вивантажується рівно те, що видно у вкладці.
+ *
+ * Події сайту транспорту несуть лише id зупинки (`st_…`), тож назву зупинки вкладка бере з датасету міста події
+ * (`TransportStop` за `cityCode` + id) у момент показу: перейменована зупинка одразу видна під новою назвою, а
+ * видалена лишається id-шником. Заклади LiveShop приходять уже з назвою.
  */
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const client_1 = require("@prisma/client");
@@ -126,6 +131,10 @@ function peopleWhere(f, now = new Date()) {
     return client_1.Prisma.join(c, ' AND ');
 }
 const FROM = client_1.Prisma.sql `FROM "PeopleVisitor" v LEFT JOIN "Person" p ON p.id = v."personId"`;
+/** Зупинка першого візиту людини `v` у датасеті її міста — для назви замість id */
+const FIRST_STOP = client_1.Prisma.sql `LEFT JOIN "TransportStop" s ON v."firstPlaceType" = 'stop' AND s."cityCode" = v."firstCity" AND s.id = v."firstPlaceId"`;
+/** Зупинка події `e` у датасеті міста події */
+const EVENT_STOP = client_1.Prisma.sql `LEFT JOIN "TransportStop" s ON e."placeType" = 'stop' AND s."cityCode" = e."cityCode" AND s.id = e."placeId"`;
 const ORDER = {
     last: client_1.Prisma.sql `v."lastSeenAt" DESC, v.id DESC`,
     first: client_1.Prisma.sql `v."firstSeenAt" DESC, v.id DESC`,
@@ -138,10 +147,11 @@ async function listPeople(db, f, opts = {}) {
     const offset = Math.max(opts.offset ?? 0, 0);
     const [rows, count] = await Promise.all([
         db.$queryRaw `
-      SELECT v.id, v."firstSeenAt", v."firstSource", v."firstKind", v."firstPlaceType", v."firstPlaceId", v."firstPlaceName",
+      SELECT v.id, v."firstSeenAt", v."firstSource", v."firstKind", v."firstPlaceType", v."firstPlaceId",
+             coalesce(v."firstPlaceName", s.name) AS "firstPlaceName",
              v."firstCity", v."lastSeenAt", v."events", v."activeDays", v."sources", v."kinds", v."cities", v."personId",
              p."fullName", p."phoneNormalized" AS phone
-      ${FROM} WHERE ${where} ORDER BY ${ORDER[opts.sort ?? 'last']} LIMIT ${limit} OFFSET ${offset}`,
+      ${FROM} ${FIRST_STOP} WHERE ${where} ORDER BY ${ORDER[opts.sort ?? 'last']} LIMIT ${limit} OFFSET ${offset}`,
         db.$queryRaw `SELECT count(*)::int AS n ${FROM} WHERE ${where}`,
     ]);
     return { total: count[0]?.n ?? 0, rows };
@@ -165,8 +175,9 @@ async function peopleOverview(db, f, now = new Date()) {
         db.$queryRaw `
       SELECT v."firstKind" AS kind, count(*)::int AS n ${FROM} WHERE ${where} GROUP BY 1 ORDER BY 2 DESC`,
         db.$queryRaw `
-      SELECT v."firstPlaceType" AS "placeType", v."firstPlaceId" AS "placeId", max(v."firstPlaceName") AS "placeName", count(*)::int AS n
-      ${FROM} WHERE ${where} AND v."firstPlaceId" IS NOT NULL GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 15`,
+      SELECT v."firstPlaceType" AS "placeType", v."firstPlaceId" AS "placeId", v."firstCity" AS city,
+             coalesce(max(v."firstPlaceName"), max(s.name)) AS "placeName", count(*)::int AS n
+      ${FROM} ${FIRST_STOP} WHERE ${where} AND v."firstPlaceId" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 5 DESC, 2 LIMIT 15`,
         db.$queryRaw `
       SELECT array(SELECT DISTINCT unnest("kinds") FROM "PeopleVisitor" ORDER BY 1) AS kinds,
              array(SELECT DISTINCT unnest("sources") FROM "PeopleVisitor" ORDER BY 1) AS sources,
@@ -193,6 +204,33 @@ async function peopleOverview(db, f, now = new Date()) {
         cities: all[0]?.cities ?? [],
     };
 }
+/** Усі місця бази (зупинки з назвами, заклади) з кількістю людей — для списку фільтра «Місце» */
+async function peoplePlaces(db) {
+    return db.$queryRaw `
+    SELECT e."placeType", e."placeId", e."cityCode" AS city, coalesce(max(e."placeName"), max(s.name)) AS "placeName",
+           count(DISTINCT e."visitorId")::int AS people
+    FROM "PeopleEvent" e ${EVENT_STOP}
+    WHERE e."placeId" IS NOT NULL GROUP BY 1, 2, 3 ORDER BY 5 DESC, 2 LIMIT 500`;
+}
+/** Назви зупинок для місць без власної назви: ключ «місто\u0000id» → назва з датасету цього міста */
+async function stopNames(db, refs) {
+    const byCity = new Map();
+    for (const r of refs) {
+        if (r.placeType !== 'stop' || !r.placeId || !r.cityCode || r.placeName)
+            continue;
+        if (!byCity.has(r.cityCode))
+            byCity.set(r.cityCode, new Set());
+        byCity.get(r.cityCode)?.add(r.placeId);
+    }
+    const names = new Map();
+    for (const [cityCode, ids] of byCity) {
+        const stops = await db.transportStop.findMany({ where: { cityCode, id: { in: [...ids] } }, select: { id: true, name: true } });
+        for (const st of stops)
+            names.set(`${cityCode}\u0000${st.id}`, st.name);
+    }
+    return names;
+}
+const stopNameOf = (names, r) => r.placeName ?? (r.placeType === 'stop' && r.cityCode && r.placeId ? (names.get(`${r.cityCode}\u0000${r.placeId}`) ?? null) : null);
 exports.HISTORY_LIMIT = 1000;
 /** Картка людини: підсумки, ідентифікатори, номер і повна історія подій (найновіші першими, до HISTORY_LIMIT) */
 async function personHistory(db, id) {
@@ -213,9 +251,19 @@ async function personHistory(db, id) {
     });
     // анонімний id браузера — службовий; в адмінці показуємо лише його початок
     const identities = visitor.identities.map((i) => ({ ...i, externalId: i.source === 'phone' ? i.externalId : `${i.externalId.slice(0, 8)}…` }));
+    // зупинки подій сайту — назвами з датасету міста події
+    const first = { cityCode: visitor.firstCity, placeType: visitor.firstPlaceType, placeId: visitor.firstPlaceId, placeName: visitor.firstPlaceName };
+    const names = await stopNames(db, [first, ...events]);
     // `events` у картці — сама історія; лічильник подій людини — `eventCount`
     const { events: eventCount, ...rest } = visitor;
-    return { ...rest, eventCount, identities, events, eventsShown: events.length };
+    return {
+        ...rest,
+        firstPlaceName: stopNameOf(names, first),
+        eventCount,
+        identities,
+        events: events.map((e) => ({ ...e, placeName: stopNameOf(names, e) })),
+        eventsShown: events.length,
+    };
 }
 const sha256 = (s) => node_crypto_1.default.createHash('sha256').update(s).digest('hex');
 /**
@@ -241,8 +289,8 @@ async function peopleForPhone(db, phone) {
     if (!v)
         return null;
     const places = await db.$queryRaw `
-    SELECT "placeType", "placeId", max("placeName") AS "placeName", count(*)::int AS events
-    FROM "PeopleEvent" WHERE "visitorId" = ${v.id} AND "placeId" IS NOT NULL
+    SELECT e."placeType", e."placeId", coalesce(max(e."placeName"), max(s.name)) AS "placeName", count(*)::int AS events
+    FROM "PeopleEvent" e ${EVENT_STOP} WHERE e."visitorId" = ${v.id} AND e."placeId" IS NOT NULL
     GROUP BY 1, 2 ORDER BY 4 DESC LIMIT 10`;
     return { visitorId: v.id, firstSeenAt: v.firstSeenAt, lastSeenAt: v.lastSeenAt, events: v.events, activeDays: v.activeDays, sources: v.sources, places };
 }

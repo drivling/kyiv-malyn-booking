@@ -820,9 +820,15 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Statistics only for now:
   admin tab `/admin/arrivals` (`ArrivalReportsTab`). Logic in `backend/src/arrival-reports.ts`,
   `useLongPress.ts`, `arrivalReport.ts`. Facebook post for users: `Docs/arrivals-facebook-post.md`.
-- «Люди» (`/admin/people`, `PeopleTab`, `backend/src/people/admin.ts`, `Docs/people.md`): the unified people base
-  (site events + LiveShop venues) with filters by first-visit date / Kyiv hour / weekday / first event, place, city,
-  phone; a person card with the full event history by Kyiv day; hashed-phone audience CSV for Google Ads / Meta.
+- «Люди» (`/admin/people`, `AdminPage/people/`, `backend/src/people/admin.ts`, `Docs/people.md`): the unified people base
+  (site events + LiveShop venues). Three sections on the shared admin kit with one filter kept in the page address:
+  `/admin/people` (table; a row opens the person card, `?person=<id>`), `first-visit` (hour / weekday / day / first
+  event / first place — a bar or row sets the filter) and `audience` (hashed-phone CSV for Google Ads / Meta; only people
+  with a phone, and phones come only from LiveShop events). The page keeps the city filter as `?misto=` because `?city=`
+  is the admin's transport city; the API still takes `city`. Stops are shown by name: site events store only `st_…`, so
+  `people/admin.ts` joins `TransportStop` by the event's `cityCode` at read time (list, «де вперше», card,
+  `GET /admin/people/places` for the «Місце» select). Event details are worded in `people/peopleText.ts` (`detailText`,
+  one ad view = one timeline row via `timelineItems`); a new event kind or detail key gets its label there.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →
