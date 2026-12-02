@@ -57,6 +57,7 @@ async function makeApp(overrides: Partial<typeof BASE_PERSON> = {}, seed: Record
     smsSendLog: [],
     telegramUserSendError: [],
     pendingReferralCode: [],
+    peopleVisitor: [],
     ...seed,
   };
 
@@ -105,6 +106,7 @@ async function makeApp(overrides: Partial<typeof BASE_PERSON> = {}, seed: Record
     smsSendLog: model('smsSendLog'),
     telegramUserSendError: model('telegramUserSendError'),
     pendingReferralCode: model('pendingReferralCode'),
+    peopleVisitor: model('peopleVisitor'),
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
   } as unknown as PrismaClient;
 
@@ -258,6 +260,8 @@ test('POST /archive: Person вичищається, але НЕ видаляєт
   // Архівація завжди означає заборону
   assert.ok(data.phoneBlockedAt instanceof Date);
   assert.equal(data.smsOptOut, true);
+  // Єдина база людей: анонімні люди лишаються, але без звʼязку з цим Person
+  assert.deepEqual(find(calls, 'peopleVisitor', 'updateMany')?.args, { where: { personId: 42 }, data: { personId: null } });
 });
 
 test('POST /archive: виплачені нарахування лишаються, але знеособлюються', async () => {

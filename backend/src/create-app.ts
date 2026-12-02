@@ -26,6 +26,7 @@ import { createAdminDzhuraRouter } from './routes/admin-dzhura';
 import { createAdminDovedeRouter } from './routes/admin-dovede';
 import type { KyivGpsRecorder } from './dovede/kyiv-kpt-gps';
 import { createAdsRouter } from './routes/ads';
+import { createPeopleRouter } from './routes/people';
 import type { UnderstandFn } from './dovede/understand';
 import type { CityRoutes } from './dovede/city-route';
 import type { DovedeSettings } from './dovede/settings';
@@ -72,6 +73,8 @@ export type CreateAppDeps = {
   sourceWatch?: Partial<SourceWatchDeps>;
   /** Годинник «Факту прибуття» (arrival-reports.ts): вікна прийому, доба рейсу, відсів повторів. Не задано — `new Date()`; тести фіксують час */
   now?: () => Date;
+  /** Секрет POST /people/events (routes/people.ts); не задано — PEOPLE_INGEST_SECRET. Тести підставляють свій */
+  peopleIngestSecret?: () => string | undefined;
 };
 
 // Маркер версії коду — змінити при оновленні, щоб у логах Railway було видно новий деплой
@@ -130,6 +133,11 @@ app.use(cors(corsOptions));
 const bigDatasetJson = express.json({ limit: '8mb' });
 // лише для адміна: решта йде звичайним лімітом і далі — у 401 від requireAdmin
 app.put('/transport/dataset', (req, res, next) => (isAdminRequest(req) ? bigDatasetJson(req, res, next) : next()));
+// Події людей від інших сервісів (routes/people.ts): підпис рахується від сирого тіла, тож його зберігаємо тут
+app.post(
+  '/people/events',
+  express.json({ limit: '1mb', verify: (req, _res, buf) => void ((req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf)) }),
+);
 app.use(express.json({ limit: '2mb' }));
 app.use('/poputky', createPoputkyRouter({ prisma }));
 
@@ -170,6 +178,7 @@ app.use(createAdminDzhuraRouter({ prisma }));
 app.use(createAdminDovedeRouter({ prisma, understand: deps.dovedeUnderstand, access: deps.dovedeAccess, ...(deps.cityRoutes ? { cityRoutes: deps.cityRoutes } : {}), ...(deps.dovedeSettings ? { settings: deps.dovedeSettings } : {}), ...(deps.cityCampaigns ? { campaigns: deps.cityCampaigns } : {}), ...(deps.kyivGps ? { kyivGps: deps.kyivGps } : {}) }));
 app.use(createSiteSettingsRouter({ prisma, ...(deps.zubastykPhones ? { zubastykPhones: deps.zubastykPhones } : {}) }));
 app.use(createAdsRouter({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
+app.use(createPeopleRouter({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}) }));
 app.use(createAdminNotificationSettingsRouter({ prisma }));
 app.use(
   createTransportRouter({

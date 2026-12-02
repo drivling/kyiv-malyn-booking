@@ -19,6 +19,7 @@ import {
 import { fetchAndImportTelegramGroupMessages, sendAdminAlertHtml } from './telegram';
 import { startTelegramImportScheduler, type TelegramImportScheduler } from './telegram-dzhura-source';
 import { startIntervalJob, type IntervalJob } from './interval-job';
+import { syncPeopleFromSite } from './people/sync';
 import { ensureInitialTransportRevision } from './transport-revisions';
 import { deactivateExpiredListings } from './viber-listing-expiry';
 import { archiveOldListings } from './viber-listing-archive';
@@ -40,6 +41,7 @@ function main(): void {
   let reminderJob: IntervalJob | null = null;
   let sourceWatchJob: IntervalJob | null = null;
   let gpsJob: IntervalJob | null = null;
+  let peopleSyncJob: IntervalJob | null = null;
   let kyivGpsJob: IntervalJob | null = null;
   let cityLearnJob: IntervalJob | null = null;
   let cityCampaignJob: IntervalJob | null = null;
@@ -166,6 +168,17 @@ function main(): void {
       );
       // GPS-треки міського транспорту з публічного фіду (Коростень) — для звірки шляхів і зупинок;
       // TRANSPORT_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), точки старші за TRANSPORT_GPS_RETENTION_DAYS (30) — геть
+      // Єдина база людей (Docs/people.md): скани, повернення, реклама й «Факт прибуття» → PeopleEvent; перший запуск
+      // переносить історію пачками. PEOPLE_SYNC_INTERVAL_MIN (за замовч. 1, 0 = вимкнено)
+      peopleSyncJob = startIntervalJob(
+        'people-sync',
+        async () => {
+          const r = await syncPeopleFromSite(prisma);
+          const total = Object.values(r).reduce((a, b) => a + b, 0);
+          if (total) console.log(`👥 Люди: перенесено подій ${total} (${Object.entries(r).map(([k, v]) => `${k}=${v}`).join(', ')})`);
+        },
+        { intervalMin: Number(process.env.PEOPLE_SYNC_INTERVAL_MIN ?? 1), firstDelayMs: 2 * 60_000 },
+      );
       gpsJob = startIntervalJob(
         'transport-gps',
         async () => {
@@ -231,6 +244,7 @@ function main(): void {
     reminderJob?.stop();
     sourceWatchJob?.stop();
     gpsJob?.stop();
+    peopleSyncJob?.stop();
     kyivGpsJob?.stop();
     await kyivGps?.flush();
     cityLearnJob?.stop();

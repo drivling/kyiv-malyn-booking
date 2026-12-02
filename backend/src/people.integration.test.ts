@@ -1,0 +1,154 @@
+/**
+ * Єдина база людей (Docs/people.md) на справжньому Postgres: запис подій і повтори, підсумки людини за київськими
+ * добами, склейка двох людей, номер телефону (Person), перенесення подій сайту з курсором і POST /people/events.
+ * Лише з RUN_INTEGRATION_TESTS=1 і DATABASE_URL / INTEGRATION_DATABASE_URL бази з накоченими міграціями
+ * (`npm run test:integration-db`). Свої рядки тест прибирає за унікальним префіксом.
+ */
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { PrismaClient } from '@prisma/client';
+import { linkIdentities, linkPhone, recordPeopleEvents, type PeopleEventInput } from './people/store';
+import { syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
+import { peopleSignature } from './people/ingest';
+import { listenLocal } from './http-test-server';
+import { createApp } from './create-app';
+
+const url = process.env.INTEGRATION_DATABASE_URL || process.env.DATABASE_URL;
+const enabled = process.env.RUN_INTEGRATION_TESTS === '1' && !!url;
+const P = `it${Date.now().toString(36)}`;
+const PHONE = `38099${String(Date.now()).slice(-7)}`;
+
+const web = (id: string, kind: string, at: string, extra: Partial<PeopleEventInput> = {}): PeopleEventInput => ({
+  identity: { source: 'web', externalId: `${P}-${id}` },
+  source: 'web',
+  kind,
+  externalEventId: `${P}:${kind}:${at}`,
+  occurredAt: new Date(at),
+  cityCode: 'Malyn',
+  placeType: 'stop',
+  placeId: 'st_0015',
+  ...extra,
+});
+
+async function cleanup(prisma: PrismaClient) {
+  const ids = await prisma.peopleIdentity.findMany({ where: { externalId: { startsWith: P } }, select: { visitorId: true } });
+  const phoneIds = await prisma.peopleIdentity.findMany({ where: { source: 'phone', externalId: PHONE }, select: { visitorId: true } });
+  await prisma.peopleVisitor.deleteMany({ where: { id: { in: [...ids, ...phoneIds].map((i) => i.visitorId) } } });
+  await prisma.person.deleteMany({ where: { phoneNormalized: PHONE } });
+  await prisma.stickerScan.deleteMany({ where: { clientId: { startsWith: P } } });
+}
+
+test.skipIf(!enabled)('Postgres: події, повтори, підсумки, склейка, номер', async () => {
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  try {
+    await cleanup(prisma);
+    // 23:30 і 00:30 за Києвом — дві різні доби; повтор тієї самої події не пишеться
+    const first = await recordPeopleEvents(prisma, [
+      web('a', 'sticker_scan', '2026-11-30T21:30:00Z'),
+      web('a', 'ad_completed', '2026-11-30T22:30:00Z', { placeId: null, placeType: null }),
+    ]);
+    assert.equal(first.inserted, 2);
+    const again = await recordPeopleEvents(prisma, [web('a', 'sticker_scan', '2026-11-30T21:30:00Z')]);
+    assert.equal(again.inserted, 0);
+    const a = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: first.visitorIds[0] } });
+    assert.equal(a.events, 2);
+    assert.equal(a.activeDays, 2);
+    assert.equal(a.firstKind, 'sticker_scan');
+    assert.equal(a.firstPlaceId, 'st_0015');
+    assert.deepEqual(a.kinds, ['ad_completed', 'sticker_scan']);
+    assert.deepEqual(a.sources, ['web']);
+    assert.equal(a.lastSeenAt.toISOString(), '2026-11-30T22:30:00.000Z');
+
+    // гість кафе, що зʼявився пізніше, з подією, що сталася РАНІШЕ за все, що є в людини a
+    const cafe: PeopleEventInput = {
+      identity: { source: 'liveshop', externalId: `${P}-g1` },
+      source: 'liveshop',
+      kind: 'menu_open',
+      externalEventId: `${P}:menu:1`,
+      occurredAt: new Date('2026-11-29T10:00:00Z'),
+      cityCode: 'Malyn',
+      placeType: 'store',
+      placeId: 'shablya',
+      placeName: 'Шабля',
+    };
+    const b = await recordPeopleEvents(prisma, [cafe]);
+    assert.notEqual(b.visitorIds[0], a.id);
+
+    // склейка: лишається людина з меншим id, перша подія тепер — меню кафе
+    const merged = await linkIdentities(prisma, cafe.identity, { source: 'web', externalId: `${P}-a` }, 'hop');
+    assert.equal(merged, a.id);
+    assert.equal(await prisma.peopleVisitor.count({ where: { id: b.visitorIds[0] } }), 0);
+    const m = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: a.id }, include: { identities: true } });
+    assert.equal(m.events, 3);
+    assert.equal(m.activeDays, 3);
+    assert.equal(m.firstKind, 'menu_open');
+    assert.equal(m.firstPlaceName, 'Шабля');
+    assert.deepEqual(m.sources, ['liveshop', 'web']);
+    assert.deepEqual(m.identities.map((i) => `${i.source}:${i.linkedVia}`).sort(), ['liveshop:hop', 'web:first']);
+    // повторна склейка тих самих — нічого не міняє
+    assert.equal(await linkIdentities(prisma, cafe.identity, { source: 'web', externalId: `${P}-a` }, 'hop'), a.id);
+
+    // номер: Person створюється з іменем; інша людина з тим самим номером зливається
+    assert.equal(await linkPhone(prisma, cafe.identity, `+${PHONE}`, 'Олена'), a.id);
+    const person = await prisma.person.findUniqueOrThrow({ where: { phoneNormalized: PHONE } });
+    assert.equal(person.fullName, 'Олена');
+    assert.equal((await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: a.id } })).personId, person.id);
+    const c = await recordPeopleEvents(prisma, [web('c', 'sticker_scan', '2026-12-01T08:00:00Z')]);
+    assert.equal(await linkPhone(prisma, { source: 'web', externalId: `${P}-c` }, PHONE, 'Інше імʼя'), a.id);
+    assert.equal(await prisma.peopleVisitor.count({ where: { id: c.visitorIds[0] } }), 0);
+    assert.equal((await prisma.person.findUniqueOrThrow({ where: { id: person.id } })).fullName, 'Олена');
+    assert.equal(await linkPhone(prisma, cafe.identity, '12345'), null);
+  } finally {
+    await cleanup(prisma);
+    await prisma.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('Postgres: перенесення сканів сайту з курсором і POST /people/events', async () => {
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  const scanTable = PEOPLE_SYNC_TABLES.filter((t) => t.name === 'sticker_scan');
+  try {
+    await cleanup(prisma);
+    await prisma.peopleSyncCursor.deleteMany({ where: { name: 'sticker_scan' } });
+    await prisma.stickerScan.createMany({
+      data: [
+        { cityCode: 'Malyn', stopId: 'st_0015', side: 'a', clientId: `${P}-s1` },
+        { cityCode: 'Malyn', stopId: 'st_0019', side: 'b', clientId: `${P}-s1` },
+        { cityCode: 'Malyn', stopId: 'st_0019', side: 'b', clientId: null },
+      ],
+    });
+    const r1 = await syncPeopleFromSite(prisma, { tables: scanTable });
+    assert.ok(r1.sticker_scan >= 2);
+    const ident = await prisma.peopleIdentity.findUniqueOrThrow({ where: { source_externalId: { source: 'web', externalId: `${P}-s1` } } });
+    const v = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: ident.visitorId } });
+    assert.equal(v.events, 2);
+    // другий прохід — курсор уже далі, нічого нового
+    assert.deepEqual(await syncPeopleFromSite(prisma, { tables: scanTable }), { sticker_scan: 0 });
+
+    const secret = 'it-secret';
+    const server = await listenLocal(createApp({ prisma, adminPassword: 'people-it', peopleIngestSecret: () => secret }));
+    const body = JSON.stringify({
+      events: [
+        { id: `${P}:visit:1`, guestId: `${P}-g2`, kind: 'menu_open', at: new Date().toISOString(), place: { id: 'shablya', name: 'Шабля', city: 'Malyn' }, webId: `${P}-s1` },
+        { id: `${P}:order:1`, guestId: `${P}-g2`, kind: 'guest_order', at: new Date().toISOString(), place: { id: 'shablya' }, phone: PHONE, detail: { total_cents: 25000 } },
+      ],
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const res = await request(server)
+      .post('/people/events')
+      .set('Content-Type', 'application/json')
+      .set('X-People-Timestamp', ts)
+      .set('X-People-Signature', peopleSignature(secret, ts, body))
+      .send(body)
+      .expect(200);
+    assert.deepEqual(res.body, { ok: true, received: 2, inserted: 2, linked: 1, phones: 1 });
+    const after = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: v.id }, include: { identities: true } });
+    assert.equal(after.events, 4);
+    assert.deepEqual(after.identities.map((i) => i.source).sort(), ['liveshop', 'phone', 'web']);
+    assert.ok(after.personId);
+  } finally {
+    await cleanup(prisma);
+    await prisma.$disconnect();
+  }
+});

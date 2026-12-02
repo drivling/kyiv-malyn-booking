@@ -173,6 +173,8 @@ model Person {
   referralRewardsAsReferred ReferralReward[] @relation("ReferredRewards")
   rideCompletionProofs    RideCompletionProof[]
   dataArchives            PersonDataArchive[]
+  /// Єдина база людей (Docs/people.md): анонімні люди, яких звʼязали з цим номером
+  peopleVisitors          PeopleVisitor[]
 
   @@index([telegramUsername])
   @@index([referredByPersonId])
@@ -1687,4 +1689,90 @@ model TransportVehiclePosition {
   @@unique([cityCode, vehicleId, at])
   @@index([cityCode, at])
   @@index([cityCode, routeNo, at])
+}
+
+/// Єдина база людей (Docs/people.md): одна людина з усіх сервісів — сайт транспорту (анонімний id браузера з
+/// наклейок, реклами «Доведе», «Факту прибуття»), QR-меню й магазини LiveShop (cookie гостя), телефон. Номер людини — id.
+/// Підсумкові поля (first*, lastSeenAt, events, activeDays, sources, kinds, cities) перераховує people/store.ts з
+/// PeopleEvent після кожного запису й злиття — руками їх не міняти.
+model PeopleVisitor {
+  id            Int       @id @default(autoincrement())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  /// Перша подія людини: коли, яка, де (зупинка st_… або заклад), місто
+  firstSeenAt   DateTime
+  firstSource   String
+  firstKind     String
+  firstPlaceType String?
+  firstPlaceId  String?
+  firstPlaceName String?
+  firstCity     String?
+  lastSeenAt    DateTime
+  /// Подій усього і різних київських діб із подіями
+  events        Int       @default(0)
+  activeDays    Int       @default(0)
+  /// Різні джерела (web | liveshop), види подій і міста людини
+  sources       String[]
+  kinds         String[]
+  cities        String[]
+  /// Людина з номером телефону (Person) — коли номер дали в кафе, магазині чи боті
+  personId      Int?
+  person        Person?   @relation(fields: [personId], references: [id], onDelete: SetNull)
+
+  identities    PeopleIdentity[]
+  eventsLog     PeopleEvent[]
+
+  @@index([firstSeenAt])
+  @@index([lastSeenAt])
+  @@index([personId])
+}
+
+/// Ідентифікатор людини в сервісі: web — анонімний id браузера сайту транспорту (той самий, що StickerScan.clientId),
+/// liveshop — cookie гостя QR-меню й магазинів, phone — нормалізований номер 380XXXXXXXXX. Один ідентифікатор —
+/// одна людина; коли два ідентифікатори виявляються однією людиною, people/store.ts зливає їх (linkedVia).
+model PeopleIdentity {
+  id          Int           @id @default(autoincrement())
+  visitorId   Int
+  visitor     PeopleVisitor @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  source      String
+  externalId  String
+  /// first — зʼявився сам; hop — склейка переходом через malin.kiev.ua; phone — за номером; link — інше посилання
+  linkedVia   String        @default("first")
+  createdAt   DateTime      @default(now())
+
+  @@unique([source, externalId])
+  @@index([visitorId])
+}
+
+/// Подія людини: скан наклейки, повернення, реклама, «Факт прибуття», відкриття QR-меню, замовлення гостя…
+/// externalEventId — ключ ідемпотентності (sticker_scan:123, ls:visit:45): повтор не пишеться.
+model PeopleEvent {
+  id              Int           @id @default(autoincrement())
+  visitorId       Int
+  visitor         PeopleVisitor @relation(fields: [visitorId], references: [id], onDelete: Cascade)
+  /// web | liveshop
+  source          String
+  kind            String
+  cityCode        String?
+  /// stop | store
+  placeType       String?
+  placeId         String?
+  placeName       String?
+  detail          Json?
+  externalEventId String
+  occurredAt      DateTime
+  createdAt       DateTime      @default(now())
+
+  @@unique([source, externalEventId])
+  @@index([visitorId, occurredAt])
+  @@index([kind, occurredAt])
+  @@index([placeId, visitorId])
+  @@index([occurredAt])
+}
+
+/// Курсор перенесення подій сайту транспорту в PeopleEvent (people/sync.ts): останній перенесений id кожної таблиці
+model PeopleSyncCursor {
+  name      String   @id
+  lastId    Int      @default(0)
+  updatedAt DateTime @updatedAt
 }

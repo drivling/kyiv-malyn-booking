@@ -32,6 +32,7 @@ const admin_lunch_1 = require("./routes/admin-lunch");
 const admin_dzhura_1 = require("./routes/admin-dzhura");
 const admin_dovede_1 = require("./routes/admin-dovede");
 const ads_1 = require("./routes/ads");
+const people_1 = require("./routes/people");
 const site_settings_1 = require("./routes/site-settings");
 const admin_notification_settings_1 = require("./routes/admin-notification-settings");
 const transport_1 = require("./routes/transport");
@@ -92,6 +93,8 @@ function createApp(deps) {
     const bigDatasetJson = express_1.default.json({ limit: '8mb' });
     // лише для адміна: решта йде звичайним лімітом і далі — у 401 від requireAdmin
     app.put('/transport/dataset', (req, res, next) => ((0, require_admin_1.isAdminRequest)(req) ? bigDatasetJson(req, res, next) : next()));
+    // Події людей від інших сервісів (routes/people.ts): підпис рахується від сирого тіла, тож його зберігаємо тут
+    app.post('/people/events', express_1.default.json({ limit: '1mb', verify: (req, _res, buf) => void (req.rawBody = Buffer.from(buf)) }));
     app.use(express_1.default.json({ limit: '2mb' }));
     app.use('/poputky', (0, poputky_1.createPoputkyRouter)({ prisma }));
     const ADMIN_PASSWORD = (0, require_admin_1.resolveAdminPassword)(deps.adminPassword);
@@ -126,6 +129,7 @@ function createApp(deps) {
     app.use((0, admin_dovede_1.createAdminDovedeRouter)({ prisma, understand: deps.dovedeUnderstand, access: deps.dovedeAccess, ...(deps.cityRoutes ? { cityRoutes: deps.cityRoutes } : {}), ...(deps.dovedeSettings ? { settings: deps.dovedeSettings } : {}), ...(deps.cityCampaigns ? { campaigns: deps.cityCampaigns } : {}), ...(deps.kyivGps ? { kyivGps: deps.kyivGps } : {}) }));
     app.use((0, site_settings_1.createSiteSettingsRouter)({ prisma, ...(deps.zubastykPhones ? { zubastykPhones: deps.zubastykPhones } : {}) }));
     app.use((0, ads_1.createAdsRouter)({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
+    app.use((0, people_1.createPeopleRouter)({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}) }));
     app.use((0, admin_notification_settings_1.createAdminNotificationSettingsRouter)({ prisma }));
     app.use((0, transport_1.createTransportRouter)({
         prisma,
