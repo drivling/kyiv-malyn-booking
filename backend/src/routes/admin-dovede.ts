@@ -220,7 +220,7 @@ export function createAdminDovedeRouter(deps: {
     if (days == null) return res.status(400).json({ error: `days — ціле від 1 до ${KYIV_GPS_DAYS_MAX}` });
     try {
       const report = await kyivGpsReport(prisma, days, clock());
-      res.json({ recording: !!deps.kyivGps, last: deps.kyivGps?.status() ?? null, ...report });
+      res.json({ recording: !!deps.kyivGps, last: deps.kyivGps?.status() ?? null, minutes: cityRoutes.kyivGpsStatus?.() ?? null, ...report });
     } catch (e) {
       console.error('❌ GET /admin/dovede/kyiv/gps:', e);
       res.status(500).json({ error: 'Не вдалося прочитати онлайн-рух Києва' });

@@ -183,7 +183,7 @@ function createAdminDovedeRouter(deps) {
             return res.status(400).json({ error: `days — ціле від 1 до ${kyiv_kpt_gps_1.KYIV_GPS_DAYS_MAX}` });
         try {
             const report = await (0, kyiv_kpt_gps_1.kyivGpsReport)(prisma, days, clock());
-            res.json({ recording: !!deps.kyivGps, last: deps.kyivGps?.status() ?? null, ...report });
+            res.json({ recording: !!deps.kyivGps, last: deps.kyivGps?.status() ?? null, minutes: cityRoutes.kyivGpsStatus?.() ?? null, ...report });
         }
         catch (e) {
             console.error('❌ GET /admin/dovede/kyiv/gps:', e);

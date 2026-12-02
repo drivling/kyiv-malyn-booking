@@ -60,6 +60,9 @@ export const isValidDailyCap = (v: unknown): v is number => typeof v === 'number
 const TIMEOUT_MS = 4000;
 import { ownZhytomyrRoute } from './zhytomyr-own';
 import { withKyivOwnLines } from './kyiv-own-lines';
+import { createKyivGpsMinutes, type KyivGpsMinutes } from './kyiv-kpt-gps';
+import type { KptData } from './kyiv-kpt';
+import { KYIV_KPT } from './kyiv-kpt-data';
 import { isOwnOnlyKyiv } from './kyiv-lines-report';
 import { KPT_POINT_RE, kptPoint } from './kyiv-check';
 import { halvesOf, ownKyivTrip, type OwnTrip, type TripHalf } from './kyiv-own-trip';
@@ -334,6 +337,8 @@ export interface CityRoutesDeps {
   settings?: DovedeSettings;
   /** пасажирська зупинка датасету міста за id (`st_1001`); у тестах — заглушка, типово — з бази з кешем на 5 хв */
   stopPoint?: (city: CityCode, id: string) => Promise<{ name: string; lat: number; lng: number } | null>;
+  /** Київ, крок 8д: дані КПТ із хвилинами за GPS (`createKyivGpsMinutes`); немає — розклад */
+  kyivGps?: KyivGpsMinutes;
 }
 
 export function cityRoutesEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -435,7 +440,8 @@ export function createCityRoutes(deps: CityRoutesDeps) {
     try {
       const fromAnswer = new Map((fresh ?? []).filter((s) => s.lat != null && s.lng != null).map((s) => [s.name, { lat: s.lat as number, lng: s.lng as number }]));
       const stored = await knownStops(q.city);
-      return withKyivOwnLines({ steps, minutes, date: q.date, time: q.time, stopAt: (name) => fromAnswer.get(name.trim()) ?? stored.get(name.trim()) ?? null });
+      const kpt = await kptData();
+      return withKyivOwnLines({ steps, minutes, date: q.date, time: q.time, stopAt: (name) => fromAnswer.get(name.trim()) ?? stored.get(name.trim()) ?? null }, { kpt });
     } catch (e) {
       console.error('❌ city-route: свої лінії Києва:', e);
       return { steps, minutes };
@@ -467,7 +473,7 @@ export function createCityRoutes(deps: CityRoutesDeps) {
       }
       return [...seen.values()];
     };
-    return ownKyivTrip({ starts: collect(outs, 'start'), ends: collect(ins, 'end'), date: q.date, time: q.time });
+    return ownKyivTrip({ starts: collect(outs, 'start'), ends: collect(ins, 'end'), date: q.date, time: q.time }, await kptData());
   }
 
   /** Точка питання: зупинка датасету міста за id (з координатами) або те, що знає `resolveCityPoint` */
@@ -487,6 +493,8 @@ export function createCityRoutes(deps: CityRoutesDeps) {
   }
   // Власні дані Житомира: маршрути й зупинки із сайту власника, хвилини виправлено за Google
   const ownEnabled = async (): Promise<boolean> => (deps.ownEnabled ? deps.ownEnabled() : settingsStore.bool('city.own'));
+  /** Дані КПТ для своїх ліній і своєї поїздки: з хвилинами за GPS, коли вони є й не вимкнені (`city.gpsMinutes`) */
+  const kptData = async (): Promise<KptData> => (deps.kyivGps && (await settingsStore.bool('city.gpsMinutes')) ? deps.kyivGps.data() : KYIV_KPT);
   // Лічильник і пауза — у базі (`DovedeCityGoogleDay`), спільні для всіх контейнерів. Памʼять — лише запас, коли база
   // не відповідає: тоді рахуємо в цьому процесі, як раніше
   let memoDay = '';
@@ -1198,7 +1206,14 @@ export function createCityRoutes(deps: CityRoutesDeps) {
     return { reset: r.count };
   }
 
-  return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
+  /** Хвилини за GPS (крок 8д): стан для адмінки; null — не підключено */
+  const kyivGpsStatus = () => deps.kyivGps?.status() ?? null;
+  /** Порахувати хвилини за GPS одразу (після старту), щоб перша людина не отримала розклад */
+  const warmKyivGps = (): void => {
+    deps.kyivGps?.data();
+  };
+
+  return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, kyivGpsStatus, warmKyivGps, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
 }
 
 export type CityRoutes = ReturnType<typeof createCityRoutes>;
@@ -1211,5 +1226,10 @@ export function nextWeekdayMorning(now: Date): { date: string; utc: Date } {
 }
 
 export function cityRoutesFromEnv(prisma: PrismaClient, settings?: DovedeSettings): CityRoutes {
-  return createCityRoutes({ prisma, key: () => (process.env.GOOGLE_MAPS_API_KEY ?? '').trim() || null, ...(settings ? { settings } : {}) });
+  return createCityRoutes({
+    prisma,
+    key: () => (process.env.GOOGLE_MAPS_API_KEY ?? '').trim() || null,
+    ...(settings ? { settings } : {}),
+    kyivGps: createKyivGpsMinutes({ prisma }),
+  });
 }
