@@ -722,10 +722,17 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   Telegram account is tried first (free), then paid SMS (TurboSMS). The owner switches the personal account per
   scenario — match notices (`tgUserMatchEnabled`) and the author's listing confirmation
   (`tgUserAuthorConfirmationEnabled`) — plus DMs by id (above). Every `sendMessageViaUserAccount` call carries a
-  `purpose` (`match` | `authorConfirmation` | `promo` | `other`) and writes one row to `TelegramUserSendLog` (purpose,
+  `purpose` (`match` | `authorConfirmation` | `promo` | `bookingMessage` | `other`) and writes one row to `TelegramUserSendLog` (purpose,
   how it got through, ok — never the contact or text); `GET /admin/notification-settings/usage` returns those counts
   (`telegramUser`), SMS per scenario this month (`smsByUseCase`) and the last five account errors without the contact.
   Switches save at once, fields with «Зберегти».
+  **«✉️ Написати клієнту»** (`backend/src/booking-client-message.ts`): the admin-chat notice «🎫 Нове бронювання #N» carries
+  a button → template list (callback `bkm:*`, admin chat only) → preview with the booking's fields → «Надіслати»; «✍️ Свій
+  текст» asks for a reply (force_reply, header `CUSTOM_TEXT_PROMPT_HEAD`) and sends it at once. Delivery: bot → personal
+  account (`purpose: 'bookingMessage'`) → paid SMS `useCase: 'adminMessage'` (only the master switch and caps, no dedup).
+  Templates are plain text with `{клієнт} {маршрут} {дата} {час} {місць} {бронь} {телефон}`, stored in `SiteSetting`
+  `booking.clientMessages` (`{}` = defaults in code), edited in the same tab (`AdminPage/BookingMessagesPanel.tsx`,
+  `GET` / `PUT /admin/notification-settings/booking-messages`, `{ reset: true }` = defaults); the bot reads them on every press.
 - Python phone-lookup scripts under `backend/opendatabot-fop-parser/` and
   `backend/internet-phone-search/`, invoked from `phone-lookup.ts`/`phonecheck.ts`.
 

@@ -3,6 +3,7 @@ import { apiClient } from '@/api/client';
 import { Alert } from '@/components/Alert';
 import { formatPhoneDisplay } from '@/utils/constants';
 import type { NotificationSettings, NotificationSettingsPatch, NotificationSettingsUsage, SendTally, SmsMatchTypeThreshold } from '@/types';
+import { BookingMessagesPanel } from './BookingMessagesPanel';
 import { AdminSectionHeader, EmptyState, StatTile, StatTiles, StatusPill, type StatusTone } from './kit';
 import './SchedulesTab.css';
 import './NotificationSettingsTab.css';
@@ -19,6 +20,7 @@ const USE_CASE_LABEL: Record<string, string> = {
   bookingReminder: 'нагадування',
   inactivityReminder: 'реактивація',
   channelPromo: 'реклама каналу',
+  adminMessage: 'лист адміна',
 };
 
 const SMS_SCENARIOS: Array<{ key: keyof NotificationSettings & `sms${string}Enabled`; useCase: string; label: string; help: string }> = [
@@ -392,6 +394,8 @@ export const NotificationSettingsTab: React.FC = () => {
           meta={s.hasToken ? `збережено: ${s.tokenHint ?? '••••'}` : <strong className="notif-flag">не задано — SMS не підуть</strong>}
         />
       </section>
+
+      <BookingMessagesPanel />
 
       <section className="sched-group" aria-label="Останні SMS">
         <header className="sched-group-head">

@@ -8,6 +8,7 @@ const express_1 = __importDefault(require("express"));
 const require_admin_1 = require("../middleware/require-admin");
 const notification_settings_1 = require("../notification-settings");
 const telegram_user_dm_guard_1 = require("../telegram-user-dm-guard");
+const booking_client_message_1 = require("../booking-client-message");
 /** Рядки groupBy → { ключ: { sent, failed } } */
 function tally(rows, key) {
     var _a;
@@ -153,6 +154,25 @@ function createAdminNotificationSettingsRouter(deps) {
         catch (e) {
             console.error('❌ GET /admin/notification-settings/usage:', e);
             res.status(500).json({ error: 'Не вдалося прочитати статистику відправок' });
+        }
+    });
+    /** Шаблони «✉️ Написати клієнту» під новим бронюванням у боті (booking-client-message.ts) */
+    r.get('/admin/notification-settings/booking-messages', require_admin_1.requireAdmin, async (_req, res) => {
+        res.json(await (0, booking_client_message_1.getBookingMessageTemplates)(prisma));
+    });
+    /** `{ templates: [{ id?, title, text }] }` або `{ reset: true }` — повернути типові з коду */
+    r.put('/admin/notification-settings/booking-messages', require_admin_1.requireAdmin, async (req, res) => {
+        const body = (req.body ?? {});
+        try {
+            res.json(await (0, booking_client_message_1.setBookingMessageTemplates)(prisma, body.reset === true ? null : body.templates));
+        }
+        catch (e) {
+            if (e instanceof RangeError) {
+                res.status(400).json({ error: e.message });
+                return;
+            }
+            console.error('❌ PUT /admin/notification-settings/booking-messages:', e);
+            res.status(500).json({ error: 'Не вдалося зберегти шаблони' });
         }
     });
     return r;
