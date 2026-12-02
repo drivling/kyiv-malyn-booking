@@ -682,3 +682,16 @@ test('звірка: поки кампанія йде, перегляд пока�
   assert.equal(live?.status, 'waiting');
   assert.deepEqual([live?.report?.check?.pairs, live?.report?.check?.answered], [6, 2]);
 });
+
+test('звірка Києва після завершення рахується наново з поточних даних КПТ, а не зі збереженого звіту (крок 8в-3)', async () => {
+  const t = make(() => ({ answer: fail('no_route'), google: true }));
+  const made = await t.svc.create({ preset: 'check', city: 'Kyiv', budget: 2, dailyBudget: 2 });
+  await t.svc.tick();
+  const row = t.dovedeCityCampaign.rows.find((r) => r.id === made.id)!;
+  assert.equal(row.status, 'done');
+  // збережений звіт — старий (наприклад, до виправлення даних)
+  row.report = { ...(row.report as object), check: { pairs: 1, answered: 0, counts: {}, rows: [], byRoute: [] } };
+  const got = await t.svc.get(made.id);
+  assert.ok((got?.report?.check?.pairs ?? 0) > 300);
+  assert.deepEqual([got?.report?.check?.answered, got?.report?.check?.counts.none], [2, 2]);
+});
