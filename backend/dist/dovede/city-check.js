@@ -7,6 +7,7 @@ exports.checkResults = checkResults;
 exports.checkReport = checkReport;
 const transport_segments_1 = require("../transport-segments");
 const korosten_google_1 = require("../korosten-google");
+const kyiv_own_lines_1 = require("./kyiv-own-lines");
 exports.CHECK_VERDICTS = ['same', 'google_faster', 'ours_faster', 'other_line', 'walk', 'none'];
 /** Кінці пари ближче за це — пішки швидше, Google автобуса не дасть */
 exports.CHECK_MIN_M = 400;
@@ -101,6 +102,8 @@ function checkPairs(dataset) {
 const rides = (steps) => (Array.isArray(steps) ? steps : [])
     .filter((s) => s && s.walk === undefined && typeof s.line === 'string')
     .map((s) => ({ line: String(s.line), min: Number(s.min) || 0 }));
+/** Наш номер і номер Google — та сама лінія; у Києві й автобус на заміну «14тр» = «14», «37а» = «37A» (крок 8в-3) */
+const sameLine = (own, google) => (0, korosten_google_1.normalizeLine)(own) === (0, korosten_google_1.normalizeLine)(google) || (0, kyiv_own_lines_1.sameKptLineNo)(own, google);
 /** Вердикт по парі; null — відповіді ще немає (питання в черзі чи не вдалося) */
 function checkVerdict(meta, answer) {
     if (answer.status === 'no_route')
@@ -111,7 +114,7 @@ function checkVerdict(meta, answer) {
     if (!ridden.length)
         return { verdict: 'walk' };
     const googleLines = [...new Set(ridden.map((r) => r.line).filter(Boolean))];
-    const ours = ridden.length === 1 ? meta.lines.find((l) => (0, korosten_google_1.normalizeLine)(l.routeNo) === (0, korosten_google_1.normalizeLine)(ridden[0].line)) : undefined;
+    const ours = ridden.length === 1 ? meta.lines.find((l) => sameLine(l.routeNo, ridden[0].line)) : undefined;
     if (!ours)
         return { verdict: 'other_line', googleLines };
     const googleMin = ridden[0].min;

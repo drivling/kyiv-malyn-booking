@@ -9,7 +9,7 @@ import type { KptData } from './kyiv-kpt';
 import { KYIV_KPT } from './kyiv-kpt-data';
 import type { KyivTaxiData } from './kyiv-taxi';
 import { KYIV_TAXI } from './kyiv-taxi-data';
-import { normLineNo, taxiFor } from './kyiv-own-lines';
+import { kptDirsByLine, taxiFor } from './kyiv-own-lines';
 
 export type LineKind = 'kpt' | 'taxi' | 'metro' | 'ring' | 'rail' | 'funicular' | 'none';
 export const LINE_KINDS: readonly LineKind[] = ['kpt', 'taxi', 'metro', 'ring', 'rail', 'funicular', 'none'];
@@ -41,8 +41,7 @@ export function lineKind(step: Pick<CityStep, 'mode' | 'line' | 'headsign'>, kpt
   if (mode === 'SUBWAY') return { kind: 'metro' };
   if (mode === 'FUNICULAR' || /фунікулер/i.test(line)) return { kind: 'funicular' };
   if (isRail(mode)) return /city express/i.test(line) || /^E[12]\b/.test(String(step.headsign ?? '')) ? { kind: 'ring' } : { kind: 'rail' };
-  const no = normLineNo(line);
-  const dir = kpt.dirs.find((d) => d.mode === mode && normLineNo(d.no) === no);
+  const dir = kptDirsByLine(mode, line, kpt)[0];
   if (dir) return { kind: 'kpt', name: dir.name };
   const tx = taxiFor({ kind: 'transit', minutes: 0, mode, line }, kpt, taxi);
   if (tx) return { kind: 'taxi', name: tx.name };
@@ -88,8 +87,7 @@ export function kyivLinesReport(rows: Array<{ fromKey: string; toKey: string; st
  * напрямку за 90 хв до початку години … до її кінця (рейс, що вирушив раніше, ще в дорозі). null — такої лінії КПТ нема
  */
 export function kptLineRunsAt(mode: string, line: string, dayType: string, hour: number, kpt: KptData = KYIV_KPT): boolean | null {
-  const no = normLineNo(line);
-  const dirs = kpt.dirs.filter((d) => d.mode === String(mode).toUpperCase() && normLineNo(d.no) === no);
+  const dirs = kptDirsByLine(mode, line, kpt);
   if (!dirs.length) return null;
   const from = hour * 60 - 90;
   const to = hour * 60 + 59;

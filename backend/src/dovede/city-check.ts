@@ -11,6 +11,7 @@
 import type { TransportDataset } from '../local-transport';
 import { segmentChains } from '../transport-segments';
 import { normalizeLine } from '../korosten-google';
+import { sameKptLineNo } from './kyiv-own-lines';
 import type { CrawlDayType } from './crawl-core';
 
 export type CheckVerdict = 'same' | 'google_faster' | 'ours_faster' | 'other_line' | 'walk' | 'none';
@@ -152,6 +153,9 @@ const rides = (steps: unknown): Ride[] =>
     .filter((s) => s && s.walk === undefined && typeof s.line === 'string')
     .map((s) => ({ line: String(s.line), min: Number(s.min) || 0 }));
 
+/** Наш номер і номер Google — та сама лінія; у Києві й автобус на заміну «14тр» = «14», «37а» = «37A» (крок 8в-3) */
+const sameLine = (own: string, google: string): boolean => normalizeLine(own) === normalizeLine(google) || sameKptLineNo(own, google);
+
 /** Вердикт по парі; null — відповіді ще немає (питання в черзі чи не вдалося) */
 export function checkVerdict(meta: CheckMeta, answer: CheckAnswer): CheckResult | null {
   if (answer.status === 'no_route') return { verdict: 'none' };
@@ -159,7 +163,7 @@ export function checkVerdict(meta: CheckMeta, answer: CheckAnswer): CheckResult 
   const ridden = rides(answer.steps);
   if (!ridden.length) return { verdict: 'walk' };
   const googleLines = [...new Set(ridden.map((r) => r.line).filter(Boolean))];
-  const ours = ridden.length === 1 ? meta.lines.find((l) => normalizeLine(l.routeNo) === normalizeLine(ridden[0].line)) : undefined;
+  const ours = ridden.length === 1 ? meta.lines.find((l) => sameLine(l.routeNo, ridden[0].line)) : undefined;
   if (!ours) return { verdict: 'other_line', googleLines };
   const googleMin = ridden[0].min;
   const diff = googleMin - ours.ownMin;

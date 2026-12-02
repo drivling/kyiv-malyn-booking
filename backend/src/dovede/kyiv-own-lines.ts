@@ -39,6 +39,34 @@ export function normLineNo(s: string): string {
     .replace(/[\s-]+/g, '');
 }
 
+/**
+ * Автобус на заміну трамвая чи тролейбуса в архіві КПТ — «14тр», «12т», «91Т», «22Тд»: Google пише той самий маршрут
+ * без літер заміни («14», «91»). Номер без них; null — номер не такий (крок 8в-3)
+ */
+export function replacementBase(no: string): string | null {
+  const m = /^(\d+)Т[А-ЯІЇЄҐ]*$/.exec(normLineNo(no));
+  return m ? m[1] : null;
+}
+
+/** Номер лінії КПТ і номер у відповіді Google — та сама лінія: збіг (латиниця = кирилиця) чи автобус на заміну з тим самим номером */
+export function sameKptLineNo(kptNo: string, line: string): boolean {
+  const no = normLineNo(line);
+  return normLineNo(kptNo) === no || replacementBase(kptNo) === no;
+}
+
+/**
+ * Напрямки КПТ лінії Google (вид + номер): точний номер, інакше автобус на заміну з тим самим номером — лише коли такий
+ * маршрут один («22» → «22т», «22тк», «22Тд», «22Тл» — не знаємо котрий, не беремо)
+ */
+export function kptDirsByLine(mode: string, line: string, data: KptData = KYIV_KPT): KptDir[] {
+  const m = String(mode).toUpperCase();
+  const no = normLineNo(line);
+  const exact = data.dirs.filter((d) => d.mode === m && normLineNo(d.no) === no);
+  if (exact.length) return exact;
+  const repl = data.dirs.filter((d) => d.mode === m && replacementBase(d.no) === no);
+  return new Set(repl.map((d) => d.id.split('/')[0])).size === 1 ? repl : [];
+}
+
 export const clock = (mins: number): string => {
   const m = ((Math.round(mins) % 1440) + 1440) % 1440;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -127,8 +155,7 @@ export interface KptMatch {
 /** Напрямки лінії КПТ для кроку Google: за координатами зупинок, інакше за написом, інакше всі основні */
 export function kptDirsFor(step: CityStep, at: { from?: LatLng | null; to?: LatLng | null }, data: KptData = KYIV_KPT): KptMatch[] {
   if (step.kind !== 'transit' || !step.line || !step.mode) return [];
-  const no = normLineNo(step.line);
-  const all = data.dirs.filter((d) => d.mode === step.mode && normLineNo(d.no) === no);
+  const all = kptDirsByLine(step.mode, step.line, data);
   // основні набори точок (`/0`) — повні рейси; короткі рейси до посадки можуть не доїжджати
   const main = all.filter((d) => d.id.endsWith('/0'));
   if (!main.length) return [];
@@ -206,7 +233,7 @@ export function kptStepInfo(matches: KptMatch[], boardAt: number, date: string, 
 export function taxiFor(step: CityStep, kpt: KptData = KYIV_KPT, taxi: KyivTaxiData = KYIV_TAXI) {
   if (step.kind !== 'transit' || !step.line || (step.mode !== 'SHARE_TAXI' && step.mode !== 'BUS')) return null;
   const no = normLineNo(step.line);
-  if (step.mode === 'BUS' && kpt.dirs.some((d) => d.mode === 'BUS' && normLineNo(d.no) === no)) return null;
+  if (step.mode === 'BUS' && kptDirsByLine('BUS', step.line, kpt).length) return null;
   return taxi.routes.find((r) => normLineNo(r.no) === no) ?? null;
 }
 

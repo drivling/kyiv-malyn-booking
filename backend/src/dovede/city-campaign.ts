@@ -477,9 +477,18 @@ export interface CampaignReport {
   check?: CheckReport;
 }
 
-/** Пари звірки з плану: ключ «звідки|куди» (id зупинок) */
+/** Київ: наші хвилини пар звірки з поточних даних КПТ (крок 8в-3 — після виправлення даних звіт перераховується без Google) */
+let kyivCheckNow: Map<string, CheckMeta> | null = null;
+const kyivCheckMeta = (from: string, to: string): CheckMeta | undefined => {
+  kyivCheckNow ??= new Map(kyivCheckPairs().map((p) => [`${p.from}|${p.to}`, { fromName: p.fromName, toName: p.toName, lines: p.lines }]));
+  return kyivCheckNow.get(`${from}|${to}`);
+};
+
+/** Пари звірки з плану: ключ «звідки|куди» (id зупинок); у Києві наші хвилини — з поточних даних, не з плану */
 const checkSeeds = (plan: CampaignPlan): Array<{ key: string; meta: CheckMeta }> =>
-  plan.seeds.filter((s): s is CampaignSeed & { check: CheckMeta; origin: string } => Boolean(s.check && s.origin)).map((s) => ({ key: `${s.origin}|${normalizeKey(s.place)}`, meta: s.check }));
+  plan.seeds
+    .filter((s): s is CampaignSeed & { check: CheckMeta; origin: string } => Boolean(s.check && s.origin))
+    .map((s) => ({ key: `${s.origin}|${normalizeKey(s.place)}`, meta: (s.origin.startsWith('kpt-') && kyivCheckMeta(s.origin, s.place)) || s.check }));
 
 /**
  * Остання завершена звірка розкладу міста з Google — усі пари з відповіддю (зокрема «збігається»). Для картки «Час у

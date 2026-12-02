@@ -323,8 +323,16 @@ function estimateCost(plan, level0) {
 const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const LEARN_URL = (0, site_domains_1.siteUrl)(site_domains_1.PRIMARY_SITE, '/admin/dovede/learning');
 const pct = (part, all) => (all ? Math.round((part / all) * 100) : 0);
-/** Пари звірки з плану: ключ «звідки|куди» (id зупинок) */
-const checkSeeds = (plan) => plan.seeds.filter((s) => Boolean(s.check && s.origin)).map((s) => ({ key: `${s.origin}|${(0, crawl_core_1.normalizeKey)(s.place)}`, meta: s.check }));
+/** Київ: наші хвилини пар звірки з поточних даних КПТ (крок 8в-3 — після виправлення даних звіт перераховується без Google) */
+let kyivCheckNow = null;
+const kyivCheckMeta = (from, to) => {
+    kyivCheckNow ?? (kyivCheckNow = new Map((0, kyiv_check_1.kyivCheckPairs)().map((p) => [`${p.from}|${p.to}`, { fromName: p.fromName, toName: p.toName, lines: p.lines }])));
+    return kyivCheckNow.get(`${from}|${to}`);
+};
+/** Пари звірки з плану: ключ «звідки|куди» (id зупинок); у Києві наші хвилини — з поточних даних, не з плану */
+const checkSeeds = (plan) => plan.seeds
+    .filter((s) => Boolean(s.check && s.origin))
+    .map((s) => ({ key: `${s.origin}|${(0, crawl_core_1.normalizeKey)(s.place)}`, meta: (s.origin.startsWith('kpt-') && kyivCheckMeta(s.origin, s.place)) || s.check }));
 /**
  * Остання завершена звірка розкладу міста з Google — усі пари з відповіддю (зокрема «збігається»). Для картки «Час у
  * дорозі за GPS»: GPS — головне джерело хвилин, Google — друга думка (`transport-time-check.ts`). null — звірки ще не було.
