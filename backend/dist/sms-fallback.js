@@ -18,6 +18,7 @@ const USE_CASE_FLAG = {
     bookingReminder: 'smsBookingReminderEnabled',
     inactivityReminder: 'smsInactivityReminderEnabled',
     channelPromo: 'smsChannelPromoEnabled',
+    adminMessage: 'smsFallbackEnabled',
 };
 /** Чи проходить тип збігу поточний поріг. */
 function matchTypePassesThreshold(matchType, threshold) {
@@ -67,8 +68,9 @@ async function sendPaidFallbackSms(prisma, args) {
         return { sent: false, via: 'none', reason: 'phone_blocked' };
     if (person?.smsOptOut)
         return { sent: false, via: 'none', reason: 'opted_out' };
-    // Дедуп по контексту — крім match (у нього власний дедуп через ViberMatchPairNotification).
-    if (context && useCase !== 'match') {
+    // Дедуп по контексту — крім match (у нього власний дедуп через ViberMatchPairNotification) і листів адміна
+    // (кожне натискання — окреме повідомлення).
+    if (context && useCase !== 'match' && useCase !== 'adminMessage') {
         const existing = await prisma.smsSendLog.findFirst({
             where: {
                 contextType: context.type,

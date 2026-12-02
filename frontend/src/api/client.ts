@@ -1390,6 +1390,21 @@ class ApiClient {
     return this.request('/admin/notification-settings/usage');
   }
 
+  /** Адмін: шаблони «✉️ Написати клієнту» під новим бронюванням у боті */
+  async getBookingMessageTemplates(): Promise<import('@/types').BookingMessageTemplatesView> {
+    return this.request('/admin/notification-settings/booking-messages');
+  }
+
+  /** Адмін: задати шаблони (`null` — повернути типові з коду) */
+  async setBookingMessageTemplates(
+    templates: Array<{ id?: string; title: string; text: string }> | null,
+  ): Promise<import('@/types').BookingMessageTemplatesView> {
+    return this.request('/admin/notification-settings/booking-messages', {
+      method: 'PUT',
+      body: JSON.stringify(templates === null ? { reset: true } : { templates }),
+    });
+  }
+
   async updateNotificationSettings(patch: NotificationSettingsPatch): Promise<NotificationSettings> {
     return this.request('/admin/notification-settings', {
       method: 'PATCH',
