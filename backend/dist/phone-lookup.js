@@ -9,6 +9,7 @@ const os_1 = __importDefault(require("os"));
 const path_1 = __importDefault(require("path"));
 const child_process_1 = require("child_process");
 const phonecheck_1 = require("./phonecheck");
+const admin_1 = require("./people/admin");
 const telegram_1 = require("./telegram");
 function formatFirstFopShort(entries) {
     const first = entries[0];
@@ -113,6 +114,22 @@ function buildReportText(report) {
         lines.push('У базі не знайдено.');
     }
     lines.push('');
+    lines.push('— База людей (сайт і заклади) —');
+    if (report.people) {
+        const pl = report.people;
+        const day = (d) => new Date(d).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const SRC = { web: 'сайт транспорту', liveshop: 'заклади LiveShop' };
+        lines.push(`Людина #${pl.visitorId}: ${pl.sources.map((x) => SRC[x] ?? x).join(', ') || '—'}`);
+        lines.push(`Перша подія: ${day(pl.firstSeenAt)}, остання: ${day(pl.lastSeenAt)}`);
+        lines.push(`Подій: ${pl.events}, різних діб: ${pl.activeDays}`);
+        for (const place of pl.places) {
+            lines.push(`  ${place.placeType === 'store' ? 'заклад' : 'зупинка'} ${place.placeName || place.placeId}: ${place.events}`);
+        }
+    }
+    else {
+        lines.push('Номера в базі людей немає.');
+    }
+    lines.push('');
     lines.push('— Telegram (ResolvePhone) —');
     lines.push(`Ім'я: ${report.telegram.name || '—'}`);
     lines.push(`@username: ${report.telegram.username ? `@${report.telegram.username}` : '—'}`);
@@ -172,6 +189,11 @@ async function lookupPhoneReport(prisma, rawPhone) {
             viberListings: personRow._count.viberListings,
         }
         : null;
+    // база людей — додаткова; її збій не ламає пошук за номером
+    const people = await (0, admin_1.peopleForPhone)(prisma, phone).catch((e) => {
+        console.error('⚠️ phone-lookup: база людей', e);
+        return null;
+    });
     const [nameFromTelegram, usernameFromTelegram, opendatabot, phoneCheck] = await Promise.all([
         (0, telegram_1.resolveNameByPhoneFromTelegram)(phone),
         (0, telegram_1.resolveUsernameByPhoneFromTelegram)(phone),
@@ -191,6 +213,7 @@ async function lookupPhoneReport(prisma, rawPhone) {
             ? { url: phoneCheck.url, hasData: phoneCheck.hasData }
             : null,
         suggestedName: newName,
+        people,
     };
     return {
         ...draft,

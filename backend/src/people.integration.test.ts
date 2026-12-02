@@ -11,6 +11,7 @@ import { PrismaClient } from '@prisma/client';
 import { linkIdentities, linkPhone, recordPeopleEvents, type PeopleEventInput } from './people/store';
 import { syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
 import { peopleSignature } from './people/ingest';
+import { audiencePhones, listPeople, peopleForPhone, peopleOverview, personHistory } from './people/admin';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 
@@ -147,6 +148,60 @@ test.skipIf(!enabled)('Postgres: перенесення сканів сайту 
     assert.equal(after.events, 4);
     assert.deepEqual(after.identities.map((i) => i.source).sort(), ['liveshop', 'phone', 'web']);
     assert.ok(after.personId);
+  } finally {
+    await cleanup(prisma);
+    await prisma.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('Postgres: вкладка «Люди» — фільтри першого візиту, плитки, картка, аудиторія, пошук за номером', async () => {
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  try {
+    await cleanup(prisma);
+    // a: перший візит у суботу 28.11 о 23:30 за Києвом (21:30Z), скан; потім реклама; номер є
+    // b: перший візит у понеділок 30.11 о 09:00 за Києвом (07:00Z), реклама
+    const a = await recordPeopleEvents(prisma, [
+      web('pa', 'sticker_scan', '2026-11-28T21:30:00Z'),
+      web('pa', 'ad_completed', '2026-11-29T10:00:00Z', { placeId: null, placeType: null }),
+    ]);
+    const b = await recordPeopleEvents(prisma, [web('pb', 'ad_shown', '2026-11-30T07:00:00Z', { placeId: 'st_0019' })]);
+    await linkPhone(prisma, { source: 'web', externalId: `${P}-pa` }, PHONE, 'Тест');
+    const mine = { firstFrom: '2026-11-28', firstTo: '2026-11-30', city: 'Malyn' };
+    const ids = (rows: Array<{ id: number }>) => rows.map((r) => r.id).filter((id) => id === a.visitorIds[0] || id === b.visitorIds[0]);
+
+    // 23:30 у суботу — це 28.11 за Києвом, хоча за UTC теж 28-ме; година 23, день 6
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, firstHourFrom: 22, firstHourTo: 3 }, { limit: 200 })).rows), [a.visitorIds[0]]);
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, firstWeekdays: [1] }, { limit: 200 })).rows), [b.visitorIds[0]]);
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, firstKind: 'ad_shown' }, { limit: 200 })).rows), [b.visitorIds[0]]);
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, kind: 'ad_completed' }, { limit: 200 })).rows), [a.visitorIds[0]]);
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, placeId: 'st_0019' }, { limit: 200 })).rows), [b.visitorIds[0]]);
+    const withPhone = await listPeople(prisma, { ...mine, q: PHONE.slice(-7) }, { limit: 200 });
+    assert.deepEqual(ids(withPhone.rows), [a.visitorIds[0]]);
+    assert.equal(withPhone.rows.find((r) => r.id === a.visitorIds[0])?.fullName, 'Тест');
+    assert.deepEqual(ids((await listPeople(prisma, { ...mine, minDays: 2 }, { limit: 200 })).rows), [a.visitorIds[0]]);
+
+    const ov = await peopleOverview(prisma, { ...mine, q: PHONE.slice(-7) });
+    assert.equal(ov.total, 1);
+    assert.equal(ov.withPhone, 1);
+    assert.equal(ov.returning, 1);
+    assert.equal(ov.byHour[23], 1);
+    assert.equal(ov.byWeekday[5], 1);
+    assert.deepEqual(ov.byDay, [{ day: '2026-11-28', n: 1 }]);
+    assert.deepEqual(ov.byFirstKind, [{ kind: 'sticker_scan', n: 1 }]);
+    assert.ok(ov.kinds.includes('ad_completed'));
+
+    const card = await personHistory(prisma, a.visitorIds[0]);
+    assert.ok(card);
+    assert.deepEqual(card.events.map((e) => e.kind), ['ad_completed', 'sticker_scan']);
+    assert.equal(card.person?.phoneNormalized, PHONE);
+    assert.ok(card.identities.some((i) => i.source === 'web' && i.externalId.endsWith('…')));
+    assert.equal(await personHistory(prisma, 2_000_000_000), null);
+
+    assert.deepEqual(await audiencePhones(prisma, { ...mine, q: PHONE.slice(-7) }), [PHONE]);
+    const sum = await peopleForPhone(prisma, PHONE);
+    assert.equal(sum?.events, 2);
+    assert.deepEqual(sum?.places.map((pl) => pl.placeId), ['st_0015']);
+    assert.equal(await peopleForPhone(prisma, '380000000000'), null);
   } finally {
     await cleanup(prisma);
     await prisma.$disconnect();

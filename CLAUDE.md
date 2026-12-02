@@ -810,6 +810,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Statistics only for now:
   admin tab `/admin/arrivals` (`ArrivalReportsTab`). Logic in `backend/src/arrival-reports.ts`,
   `useLongPress.ts`, `arrivalReport.ts`. Facebook post for users: `Docs/arrivals-facebook-post.md`.
+- «Люди» (`/admin/people`, `PeopleTab`, `backend/src/people/admin.ts`, `Docs/people.md`): the unified people base
+  (site events + LiveShop venues) with filters by first-visit date / Kyiv hour / weekday / first event, place, city,
+  phone; a person card with the full event history by Kyiv day; hashed-phone audience CSV for Google Ads / Meta.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →

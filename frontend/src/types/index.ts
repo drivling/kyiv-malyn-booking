@@ -1844,3 +1844,65 @@ export interface GpsTimeCheck {
   finishedAt: string | null;
   candidates: GpsTimeCandidate[];
 }
+
+/** Вкладка «Люди» (/admin/people, Docs/people.md): людина єдиної бази в списку */
+export interface PeopleRow {
+  id: number;
+  firstSeenAt: string;
+  firstSource: string;
+  firstKind: string;
+  firstPlaceType: string | null;
+  firstPlaceId: string | null;
+  firstPlaceName: string | null;
+  firstCity: string | null;
+  lastSeenAt: string;
+  events: number;
+  activeDays: number;
+  sources: string[];
+  kinds: string[];
+  cities: string[];
+  personId: number | null;
+  fullName: string | null;
+  phone: string | null;
+}
+
+export interface PeopleList {
+  total: number;
+  rows: PeopleRow[];
+}
+
+/** Плитки й розподіли першого візиту (київський час) для того самого фільтра, що й список */
+export interface PeopleOverview {
+  total: number;
+  withPhone: number;
+  crossService: number;
+  returning: number;
+  byHour: number[];
+  byWeekday: number[];
+  byDay: Array<{ day: string; n: number }>;
+  byFirstKind: Array<{ kind: string; n: number }>;
+  byFirstPlace: Array<{ placeType: string | null; placeId: string; placeName: string | null; n: number }>;
+  kinds: string[];
+  sources: string[];
+  cities: string[];
+}
+
+export interface PeopleEventItem {
+  id: number;
+  source: string;
+  kind: string;
+  occurredAt: string;
+  cityCode: string | null;
+  placeType: string | null;
+  placeId: string | null;
+  placeName: string | null;
+  detail: Record<string, unknown> | null;
+}
+
+/** Картка людини: підсумки, ідентифікатори (id браузера — лише початок), номер, історія найновішими першими */
+export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone'> {
+  person: { id: number; fullName: string | null; phoneNormalized: string; telegramUsername: string | null } | null;
+  identities: Array<{ source: string; externalId: string; linkedVia: string; createdAt: string }>;
+  events: PeopleEventItem[];
+  eventsShown: number;
+}

@@ -3,11 +3,16 @@
  * - POST /people/events — події від інших сервісів (LiveShop), підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те — 400. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
+ * - вкладка «Люди» (лише адмін, people/admin.ts): GET /admin/people (список), /admin/people/overview (плитки й розподіли
+ *   першого візиту), /admin/people/:id (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані
+ *   номери відфільтрованих людей). Фільтр — однаковий рядок запиту для всіх.
  */
 import { Router, type Request } from 'express';
 import type { PrismaClient } from '@prisma/client';
 import { parsePeopleBatch, verifyPeopleSignature } from '../people/ingest';
 import { linkIdentities, linkPhone, recordPeopleEvents } from '../people/store';
+import { audienceCsv, audiencePhones, listPeople, parsePeopleFilter, parsePeopleSort, peopleOverview, personHistory } from '../people/admin';
+import { requireAdmin } from '../middleware/require-admin';
 
 export type PeopleRouterDeps = { prisma: PrismaClient; ingestSecret?: () => string | undefined };
 
@@ -45,6 +50,53 @@ export function createPeopleRouter(deps: PeopleRouterDeps): Router {
         if (item.phone && (await linkPhone(deps.prisma, item.event.identity, item.phone, item.name)) !== null) phones++;
       }
       res.json({ ok: true, received: items.length, inserted, linked, phones });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  const filterOf = (req: Request) => parsePeopleFilter(req.query as Record<string, unknown>);
+
+  r.get('/admin/people', requireAdmin, async (req, res, next) => {
+    try {
+      const limit = Number(req.query.limit) || 50;
+      const offset = Number(req.query.offset) || 0;
+      res.json(await listPeople(deps.prisma, filterOf(req), { sort: parsePeopleSort(req.query.sort), limit, offset }));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/admin/people/overview', requireAdmin, async (req, res, next) => {
+    try {
+      res.json(await peopleOverview(deps.prisma, filterOf(req)));
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/admin/people/audience.csv', requireAdmin, async (req, res, next) => {
+    try {
+      const format = req.query.format === 'meta' ? 'meta' : 'google';
+      const csv = audienceCsv(await audiencePhones(deps.prisma, filterOf(req)), format);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="people-${format}.csv"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(csv);
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  r.get('/admin/people/:id', requireAdmin, async (req, res, next) => {
+    try {
+      const id = Number(req.params.id);
+      const card = Number.isInteger(id) && id > 0 ? await personHistory(deps.prisma, id) : null;
+      if (!card) {
+        res.status(404).json({ error: 'Людину не знайдено' });
+        return;
+      }
+      res.json(card);
     } catch (e) {
       next(e);
     }

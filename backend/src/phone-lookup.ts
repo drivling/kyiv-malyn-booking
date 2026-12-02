@@ -4,6 +4,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import type { PrismaClient } from '@prisma/client';
 import { runPhoneCheckForPhone } from './phonecheck';
+import { peopleForPhone, type PhonePeopleSummary } from './people/admin';
 import {
   normalizePhone,
   pickBestNameFromCandidates,
@@ -48,6 +49,8 @@ export interface PhoneLookupReport {
     hasData: boolean;
   } | null;
   suggestedName: string | null;
+  /** Що про номер знає єдина база людей (Docs/people.md): сайт транспорту, заклади LiveShop */
+  people: PhonePeopleSummary | null;
   reportText: string;
 }
 
@@ -158,6 +161,22 @@ function buildReportText(report: Omit<PhoneLookupReport, 'reportText'>): string 
   }
   lines.push('');
 
+  lines.push('— База людей (сайт і заклади) —');
+  if (report.people) {
+    const pl = report.people;
+    const day = (d: Date) => new Date(d).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const SRC: Record<string, string> = { web: 'сайт транспорту', liveshop: 'заклади LiveShop' };
+    lines.push(`Людина #${pl.visitorId}: ${pl.sources.map((x) => SRC[x] ?? x).join(', ') || '—'}`);
+    lines.push(`Перша подія: ${day(pl.firstSeenAt)}, остання: ${day(pl.lastSeenAt)}`);
+    lines.push(`Подій: ${pl.events}, різних діб: ${pl.activeDays}`);
+    for (const place of pl.places) {
+      lines.push(`  ${place.placeType === 'store' ? 'заклад' : 'зупинка'} ${place.placeName || place.placeId}: ${place.events}`);
+    }
+  } else {
+    lines.push('Номера в базі людей немає.');
+  }
+  lines.push('');
+
   lines.push('— Telegram (ResolvePhone) —');
   lines.push(`Ім'я: ${report.telegram.name || '—'}`);
   lines.push(`@username: ${report.telegram.username ? `@${report.telegram.username}` : '—'}`);
@@ -225,6 +244,12 @@ export async function lookupPhoneReport(
       }
     : null;
 
+  // база людей — додаткова; її збій не ламає пошук за номером
+  const people = await peopleForPhone(prisma, phone).catch((e: unknown) => {
+    console.error('⚠️ phone-lookup: база людей', e);
+    return null;
+  });
+
   const [nameFromTelegram, usernameFromTelegram, opendatabot, phoneCheck] = await Promise.all([
     resolveNameByPhoneFromTelegram(phone),
     resolveUsernameByPhoneFromTelegram(phone),
@@ -251,6 +276,7 @@ export async function lookupPhoneReport(
       ? { url: phoneCheck.url, hasData: phoneCheck.hasData }
       : null,
     suggestedName: newName,
+    people,
   };
 
   return {

@@ -31,6 +31,9 @@ import type {
   BehaviorPromoScenarioKey,
   PhoneCheckAnalyzeResponse,
   PhoneLookupReport,
+  PeopleList,
+  PeopleOverview,
+  PeopleCard,
   AdminReferralReport,
   PersonReferralDetails,
   ReferralBudgetStatus,
@@ -1437,6 +1440,31 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify(body),
     });
+  }
+
+  /** Адмін, «Люди»: список людей за фільтром (`query` — рядок запиту з peopleQuery, без «?») */
+  async getPeople(query: string): Promise<PeopleList> {
+    return this.request(`/admin/people${query ? `?${query}` : ''}`);
+  }
+
+  /** Адмін, «Люди»: плитки й розподіли першого візиту для того самого фільтра */
+  async getPeopleOverview(query: string): Promise<PeopleOverview> {
+    return this.request(`/admin/people/overview${query ? `?${query}` : ''}`);
+  }
+
+  /** Адмін, «Люди»: картка людини з повною історією */
+  async getPeopleCard(id: number): Promise<PeopleCard> {
+    return this.request(`/admin/people/${id}`);
+  }
+
+  /** Адмін, «Люди»: CSV аудиторії (хешовані номери відфільтрованих людей) для Google Ads або Meta */
+  async downloadPeopleAudience(query: string, format: 'google' | 'meta'): Promise<{ blob: Blob; fileName: string }> {
+    const url = `${this.baseUrl}/admin/people/audience.csv?${query ? `${query}&` : ''}format=${format}`;
+    const headers = new Headers();
+    if (this.authToken) headers.set('Authorization', this.authToken);
+    const response = await fetch(url, { headers });
+    if (!response.ok) throw new Error(`Помилка ${response.status}`);
+    return { blob: await response.blob(), fileName: `people-${format}.csv` };
   }
 
   /** Адмін: звіти про факт прибуття — зведення по рейсах на зупинках і останні звіти за `days` */
