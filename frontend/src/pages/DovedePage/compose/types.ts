@@ -210,7 +210,7 @@ export interface CityStep {
 
 export interface CityRoute {
   /** google — щойно від Google; stored — з нашої бази (до 30 днів); own — дані власника */
-  source: 'google' | 'stored' | 'own';
+  source: 'google' | 'stored' | 'own' | 'learned';
   fromLabel: string;
   toLabel: string;
   steps: CityStep[];
