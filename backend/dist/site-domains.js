@@ -47,6 +47,18 @@ exports.SITES = {
         // Транспорт Житомира готуємо до підключення домену (Docs/zhytomyr-transport-2026-11.md)
         transport: true,
     },
+    lviv: {
+        key: 'lviv',
+        // Домену ще нема — назва для майбутнього (Docs/lviv-transport-2026-12.md); поки active: false, ніде не обслуговується
+        domain: 'lviv.kiev.ua',
+        cityCode: 'Lviv',
+        cityNameUk: 'Львів',
+        platformLabel: 'Транспорт Львова',
+        isPrimary: false,
+        active: false,
+        // Міський транспорт з GTFS «Львівавтодору», оновлюється сам (lviv-gtfs-sync.ts)
+        transport: true,
+    },
 };
 exports.PRIMARY_SITE = exports.SITES.malyn;
 /** Активні сайти, крім головного (перевіряються першими) */

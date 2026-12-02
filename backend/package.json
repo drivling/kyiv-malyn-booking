@@ -18,6 +18,7 @@
     "korosten:dataset": "node dist/scripts/korosten-dataset.js",
     "zhytomyr:snapshot": "node dist/scripts/zhytomyr-snapshot.js",
     "zhytomyr:dataset": "node dist/scripts/zhytomyr-dataset.js",
+    "lviv:gtfs": "node dist/scripts/lviv-gtfs.js",
     "kyiv:kpt": "node dist/scripts/kyiv-kpt.js",
     "calculate:segments": "ts-node src/scripts/calculate-segment-durations.ts",
     "test": "vitest run",

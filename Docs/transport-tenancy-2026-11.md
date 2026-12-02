@@ -21,7 +21,7 @@
   `(cityCode, id)` — тільки після цього в базі можуть лежати два маршрути «№1».
 - **`?city=<код>`** на наявних шляхах (у тілі — поле `city` для трьох публічних POST). Без параметра — Малин.
   Відомі міста — сайти з `transport: true` у `backend/src/site-domains.ts` (з 2026-11-24 не залежить від того, чи
-  підключено домен; Житомир — `Docs/zhytomyr-transport-2026-11.md`); невідоме → 404.
+  підключено домен; Житомир — `Docs/zhytomyr-transport-2026-11.md`; Львів — `Docs/lviv-transport-2026-12.md`); невідоме → 404.
 - **Гейт на сервері** (`resolveTransportCity`, `backend/src/transport-city.ts`): місто, де
   `TripPoint.hasLocalTransport = false`, публічно відповідає 404; адмін (той самий токен) бачить його з
   `Cache-Control: private, no-store`. Чернетку Коростеня не можна підглянути, знаючи параметр.

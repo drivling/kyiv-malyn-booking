@@ -29,6 +29,7 @@ import { WATCHED_SOURCES, fetchSourceText, runSourceWatch } from './transport-so
 import { fetchGpsFeedText, recordGpsPositions } from './transport-gps';
 import { createKyivGpsRecorder } from './dovede/kyiv-kpt-gps';
 import { createEltrainSyncTick } from './eltrain-sync';
+import { createLvivGtfsSync, defaultLvivGtfsSyncDeps } from './lviv-gtfs-sync';
 
 export { CODE_VERSION, createApp, getRegisteredRoutes, getSupportPhoneForRoute } from './create-app';
 
@@ -46,6 +47,7 @@ function main(): void {
   let cityLearnJob: IntervalJob | null = null;
   let cityCampaignJob: IntervalJob | null = null;
   let eltrainJob: IntervalJob | null = null;
+  let lvivGtfsJob: IntervalJob | null = null;
   // «Доведе»: одна «дорога містом» на весь процес — для людей (роутер) і для фонового навчання нижче
   // …і одні налаштування з адмінки (розділ «Налаштування») — спільні для роутера й фонового навчання
   const dovedeSettings = createDovedeSettings({ prisma });
@@ -68,7 +70,10 @@ function main(): void {
   const kyivGps = kyivGtfsRtUrl
     ? createKyivGpsRecorder({ prisma, url: kyivGtfsRtUrl, retentionDays: Number(process.env.KYIV_GPS_RETENTION_DAYS ?? 30) })
     : null;
-  const app = createApp({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, ...(kyivGps ? { kyivGps } : {}) });
+  // Міський транспорт Львова з GTFS власника (Docs/lviv-transport-2026-12.md): одна синхронізація на процес — для таймера
+  // нижче й для ручного запуску з адмінки (POST /admin/transport/gtfs-sync)
+  const lvivGtfsSync = createLvivGtfsSync(prisma, defaultLvivGtfsSyncDeps(sendAdminAlertHtml));
+  const app = createApp({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, lvivGtfsSync, ...(kyivGps ? { kyivGps } : {}) });
   // Журнал ревізій транспорту: порожній журнал при наявному датасеті → перший рядок із поточного стану (без diff)
   void ensureInitialTransportRevision(prisma).then((row) => {
     if (row) console.log(`[transport-revisions] initial row ${row.revision}`);
@@ -212,6 +217,18 @@ function main(): void {
         },
         { intervalMin: Number(process.env.ELTRAIN_SYNC_INTERVAL_MIN ?? 360), firstDelayMs: 10 * 60_000 },
       );
+      // Львів: розклад з GTFS «Львівавтодору» (track.ua-gis.com) — умовний GET, у базу лише змінений розклад, зміна →
+      // адмін-чат; LVIV_GTFS_INTERVAL_MIN (за замовч. 360, 0 = вимкнено), адреса — LVIV_GTFS_URL
+      lvivGtfsJob = startIntervalJob(
+        'lviv-gtfs',
+        async () => {
+          const r = await lvivGtfsSync();
+          if (r.status !== 'not-modified' && r.status !== 'unchanged') {
+            console.log(`🚌 Львів GTFS: ${r.status}${r.feedVersion ? ` (версія ${r.feedVersion})` : ''}${r.error ? ` — ${r.error}` : ''}`);
+          }
+        },
+        { intervalMin: Number(process.env.LVIV_GTFS_INTERVAL_MIN ?? 360), firstDelayMs: 3 * 60_000 },
+      );
       // «Доведе»: поступове навчання дороги містом (Київ, Житомир) — найзапитуваніші пари без свіжої відповіді,
       // у межах половини денного ліміту Google; DOVEDE_CITY_LEARN_INTERVAL_MIN (за замовч. 60, 0 = вимкнено)
       cityLearnJob = startIntervalJob(
@@ -251,6 +268,7 @@ function main(): void {
     cityCampaignJob?.stop();
     stopZubastykPhonesSync();
     eltrainJob?.stop();
+    lvivGtfsJob?.stop();
     // Спершу Telethon має зникнути, лише потім звільняємо оренду для нового контейнера
     await stopLunchListenerAndWait(3000);
     await lease?.stop();

@@ -242,6 +242,16 @@ Telethon-spawn немає. Курсор — той самий `TelegramFetchStat
 робимо — `Docs/korosten-gps-tracks-2026-11.md`.
 
 
+## Міський транспорт Львова з GTFS
+
+`backend/src/lviv-gtfs-sync.ts`, таймер кожні `LVIV_GTFS_INTERVAL_MIN` хв (за замовч. **360**, `0` — вимкнено; перший
+запуск через 3 хв після старту). Адреса — `LVIV_GTFS_URL` (за замовч. `https://track.ua-gis.com/gtfs/lviv/static.zip`).
+Умовний GET (304 — нічого); новий розклад (інший відбиток датасету) → заміна датасету міста `Lviv`, рядок журналу ревізій
+`gtfs` і повідомлення в адмін-чат; зламаний архів нічого не змінює (адмін-чат — один раз). Вручну:
+`POST /admin/transport/gtfs-sync` з токеном адміна, `{ "city": "Lviv" }` (+ `"dryRun": true` або `"force": true`).
+Подробиці — `Docs/lviv-transport-2026-12.md`.
+
+
 ## Розклад електричок з ПЗЗ
 
 `backend/src/eltrain-sync.ts`, таймер кожні `ELTRAIN_SYNC_INTERVAL_MIN` хв (за замовч. **360**, `0` — вимкнено; перший

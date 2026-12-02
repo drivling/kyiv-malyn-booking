@@ -13,7 +13,8 @@ import { loadTransportDataset, type TransportDataset } from './local-transport';
 import { DEFAULT_TRANSPORT_CITY } from './transport-city-code';
 import { stopRedirectsOf } from './stop-redirects';
 
-export type TransportRevisionSource = 'initial' | 'seed' | 'dataset' | 'recalculate' | 'stop-redirects';
+/** 'gtfs' — автооновлення з GTFS власника (Львів, lviv-gtfs-sync.ts) */
+export type TransportRevisionSource = 'initial' | 'seed' | 'dataset' | 'recalculate' | 'stop-redirects' | 'gtfs';
 
 export interface RevisionStopRef {
   id: string;
@@ -223,6 +224,7 @@ export function describeTransportDiff(diff: TransportRevisionDiff): string {
 /** Підсумок рядка журналу: diff, а коли його нема або він порожній — що це за запис за source */
 export function describeTransportRevision(row: Pick<TransportRevisionRecord, 'source' | 'diff'>): string {
   if (!row.diff) {
+    if (row.source === 'gtfs') return 'Дані завантажено з GTFS';
     return row.source === 'seed' ? 'Дані завантажено з початкового набору' : 'Перша збережена версія даних — попереднього стану для порівняння немає';
   }
   const text = describeTransportDiff(row.diff);

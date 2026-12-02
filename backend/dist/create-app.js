@@ -135,6 +135,7 @@ function createApp(deps) {
         prisma,
         adminPassword: ADMIN_PASSWORD,
         sourceWatch: { notify: telegram_1.sendAdminAlertHtml, ...deps.sourceWatch },
+        ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
         ...(deps.now ? { now: deps.now } : {}),
     }));
     // Глобальний обробник помилок — завжди повертаємо JSON

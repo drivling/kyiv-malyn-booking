@@ -5,7 +5,7 @@
  * (scripts/serve-dist.mjs), і фронтенд (src/site/siteConfig.ts).
  */
 
-/** @typedef {'malyn' | 'korosten' | 'zhytomyr'} SiteKey */
+/** @typedef {'malyn' | 'korosten' | 'zhytomyr' | 'lviv'} SiteKey */
 
 /**
  * Щоб додати місту власний домен: купити домен, додати його в Railway (сервіс frontend)
@@ -76,6 +76,21 @@ export const SITES = {
     // Домен ще не куплено/не підключено: Житомир поки живе на головному сайті.
     active: false,
     // Транспорт Житомира готуємо до підключення домену (Docs/zhytomyr-transport-2026-11.md)
+    transport: true,
+  },
+  lviv: {
+    key: 'lviv',
+    // Домену ще нема — назва для майбутнього (Docs/lviv-transport-2026-12.md); поки active: false, ніде не обслуговується
+    domain: 'lviv.kiev.ua',
+    cityCode: 'Lviv',
+    cityNameUk: 'Львів',
+    cityNameUkGenitive: 'Львова',
+    cityNameUkLocative: 'Львові',
+    /** Джерело даних міського транспорту (підвал сторінок /transport*): GTFS «Львівавтодору», оновлюється сам */
+    transportSources: [{ href: 'https://track.ua-gis.com', label: 'Розклад: Львівавтодор (track.ua-gis.com)' }],
+    isPrimary: false,
+    active: false,
+    // Міський транспорт з GTFS власника, оновлюється сервером (backend/src/lviv-gtfs-sync.ts)
     transport: true,
   },
 };

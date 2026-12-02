@@ -20,6 +20,8 @@ const transport_gps_1 = require("../transport-gps");
 const transport_gps_times_1 = require("../transport-gps-times");
 const transport_time_check_1 = require("../transport-time-check");
 const city_campaign_1 = require("../dovede/city-campaign");
+const lviv_gtfs_sync_1 = require("../lviv-gtfs-sync");
+const lviv_gtfs_1 = require("../lviv-gtfs");
 const transport_city_1 = require("../transport-city");
 const transport_source_watch_1 = require("../transport-source-watch");
 function createTransportRouter(deps) {
@@ -43,6 +45,7 @@ function createTransportRouter(deps) {
     // Той самий звіт про рейс із того самого клієнта за 10 хв — подвійне натискання, не новий факт
     const isRepeatArrival = (0, sticker_scans_1.createScanDeduper)(10 * 60 * 1000);
     const gtfs = (0, gtfs_feed_1.createGtfsFeedProvider)(prisma);
+    const lvivGtfsSync = deps.lvivGtfsSync ?? (0, lviv_gtfs_sync_1.createLvivGtfsSync)(prisma, (0, lviv_gtfs_sync_1.defaultLvivGtfsSyncDeps)(async () => false));
     /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
     const openDataHeaders = (revision) => ({
         'Cache-Control': 'public, max-age=300',
@@ -555,6 +558,19 @@ function createTransportRouter(deps) {
             console.error('[POST /admin/transport/sources/check]', e);
             res.status(500).json({ error: 'Failed to check watched sources' });
         }
+    });
+    /**
+     * Адмін: оновити транспорт міста з його GTFS зараз, не чекаючи таймера (поки лише Львів — Docs/lviv-transport-2026-12.md).
+     * Body: { city: 'Lviv', dryRun?: boolean — лише перевірити, force?: boolean — записати, навіть коли розклад той самий }
+     */
+    r.post('/admin/transport/gtfs-sync', require_admin_1.requireAdmin, async (req, res) => {
+        const body = (req.body ?? {});
+        if ((0, transport_city_1.parseTransportCity)(body.city) !== lviv_gtfs_1.LVIV_CITY) {
+            res.status(400).json({ error: 'GTFS sync is available for city=Lviv only' });
+            return;
+        }
+        const result = await lvivGtfsSync({ dryRun: body.dryRun === true, force: body.force === true });
+        res.status(result.status === 'error' ? 502 : result.status === 'invalid' ? 422 : 200).json(result);
     });
     /** Адмін: «Переглянуто» — зміну джерела враховано */
     r.post('/admin/transport/sources/:key/ack', require_admin_1.requireAdmin, async (req, res) => {
