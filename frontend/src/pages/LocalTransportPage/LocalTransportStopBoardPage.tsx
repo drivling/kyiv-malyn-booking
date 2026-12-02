@@ -10,6 +10,8 @@ import { buildRoutesFromData, buildStopDepartures, formatMinsClock } from './sto
 import { buildSortedStopIds, displayNameForStopKey, getStopsCatalog, resolveStopIdInList } from './stopCatalog';
 import { routeChainSources } from './routeVariants';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
+import { BoardPromoSlot } from './promo/BoardPromoSlot';
+import { PROMO_AFTER_CARDS } from './promo/boardPromo';
 import { isVerifiedRoute, verifiedRouteIds } from './routeTiming';
 import { buildRouteLines } from './routeGeometry';
 import { schemeFor } from './scheme/registry';
@@ -707,6 +709,8 @@ const StopBoard: React.FC = () => {
                 }}>
                 Показати весь день
               </button>
+              {/* рейсів на сьогодні вже нема, а людина на табло є — слот акцій і тут */}
+              <BoardPromoSlot as="div" stopId={selectedStop} city={profile.cityCode} />
             </section>
           ) : (
             <section className="lt-stop-board" aria-label="Відправлення">
@@ -716,6 +720,7 @@ const StopBoard: React.FC = () => {
               ) : null}
               <ul className="lt-board-cards">
                 {visibleDepartures.map((row, i) => {
+                  const promoAfterIndex = Math.min(PROMO_AFTER_CARDS, visibleDepartures.length) - 1;
                   const isNext = highlightIndex >= 0 && i === highlightIndex;
                   const depMins = roundedDepartureMins(row.departureMins);
                   const depClock = formatMinsClock(depMins);
@@ -746,7 +751,8 @@ const StopBoard: React.FC = () => {
                   }
                   const aria = `Маршрут ${routeNo(row.routeId)}, відправлення ${depClock}, ${row.destination}`;
                   return (
-                    <li key={`${row.tripId}-${depMins}-${i}`}>
+                    <React.Fragment key={`${row.tripId}-${depMins}-${i}`}>
+                    <li>
                       <Link
                         className={`lt-board-card lt-long-press ${isNext ? 'lt-board-card--next' : ''}`}
                         to={toRoute}
@@ -786,6 +792,9 @@ const StopBoard: React.FC = () => {
                         </div>
                       </Link>
                     </li>
+                    {/* Слот акцій: під найближчими відправленнями, не над ними (promo/BoardPromoSlot.tsx) */}
+                    {i === promoAfterIndex ? <BoardPromoSlot stopId={selectedStop} city={profile.cityCode} /> : null}
+                    </React.Fragment>
                   );
                 })}
               </ul>

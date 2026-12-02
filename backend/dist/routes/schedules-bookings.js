@@ -20,6 +20,7 @@ const schedule_timetable_sync_1 = require("../schedule-timetable-sync");
 const eltrain_sync_1 = require("../eltrain-sync");
 const swrailway_eltrain_1 = require("../swrailway-eltrain");
 const phone_booking_1 = require("../phone-booking");
+const site_phone_1 = require("../people/site-phone");
 async function buildAvailabilityPayload(prisma, schedule, date) {
     if (schedule.vehicleType === 'elektrichka') {
         return {
@@ -772,6 +773,11 @@ function createSchedulesBookingsRouter(deps) {
             catch (error) {
                 console.error('Помилка відправки Telegram повідомлення:', error);
             }
+        }
+        // База людей (Docs/people.md): номер із форми — номер людини цього браузера. Бронювання від цього не залежить
+        const clientId = (0, site_phone_1.siteClientId)(req.body?.clientId);
+        if (clientId) {
+            await (0, site_phone_1.linkBookingVisitor)(prisma, { clientId, phone: booking.phone, name: booking.name, booking }).catch((e) => console.error('[POST /bookings] people', e));
         }
         // «Зубастик» поки лише за телефоном: заявку зберігаємо, але клієнт API має показати попередження
         const phoneOnly = (0, phone_booking_1.isPhoneOnlyBooking)(resolvedSchedule);

@@ -3,6 +3,10 @@
  * - POST /people/events — події від інших сервісів, підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
+ * - POST /people/phone — відвідувач сайту лишив номер у слоті акцій на табло зупинки (people/site-phone.ts):
+ *   `{ clientId, phone, consent: true, stopId?, city? }`. Номер стає номером людини цього браузера, в історії — подія
+ *   `phone_left` зі згодою. 400 — без згоди, id браузера чи з не тим номером; 429 — забагато спроб; заблокований
+ *   номер відповідає як звичайний, але ніде не зберігається.
  * - вкладка «Люди» (лише адмін, people/admin.ts): GET /admin/people (список), /admin/people/overview (плитки й розподіли
  *   першого візиту), /admin/people/places (усі місця бази з назвами — список фільтра «Місце»), /admin/people/:id
  *   (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані номери відфільтрованих людей).
@@ -14,8 +18,20 @@ import { parsePeopleBatch, verifyPeopleSignature } from '../people/ingest';
 import { linkIdentities, linkPhone, recordPeopleEvents } from '../people/store';
 import { audienceCsv, audiencePhones, listPeople, parsePeopleFilter, parsePeopleSort, peopleOverview, peoplePlaces, personHistory } from '../people/admin';
 import { requireAdmin } from '../middleware/require-admin';
+import { createAttemptLimiter, leaveSitePhone, parsePhoneLeft } from '../people/site-phone';
+import { clientKey } from '../sticker-scans';
+import { parseTransportCity } from '../transport-city';
 
-export type PeopleRouterDeps = { prisma: PrismaClient; ingestSecret?: () => string | undefined };
+export type PeopleRouterDeps = {
+  prisma: PrismaClient;
+  ingestSecret?: () => string | undefined;
+  /** Годинник обмежувача спроб форми номера; тести підставляють свій */
+  now?: () => number;
+};
+
+/** Форма номера: з однієї адреси й з одного браузера — не більше стількох спроб за вікно */
+const PHONE_PER_ADDRESS = { limit: 10, windowMs: 3600_000 };
+const PHONE_PER_BROWSER = { limit: 3, windowMs: 24 * 3600_000 };
 
 export const rawBodyOf = (req: Request): Buffer | undefined => (req as Request & { rawBody?: Buffer }).rawBody;
 
@@ -52,6 +68,29 @@ export function createPeopleRouter(deps: PeopleRouterDeps): Router {
         if (item.phone && (await linkPhone(deps.prisma, item.event.identity, item.phone, item.name)) !== null) phones++;
       }
       res.json({ ok: true, received: items.length, inserted, linked, phones, ...(rejected.length ? { rejected } : {}), ...(stale ? { stale } : {}) });
+    } catch (e) {
+      next(e);
+    }
+  });
+
+  const perAddress = createAttemptLimiter(PHONE_PER_ADDRESS.limit, PHONE_PER_ADDRESS.windowMs, deps.now);
+  const perBrowser = createAttemptLimiter(PHONE_PER_BROWSER.limit, PHONE_PER_BROWSER.windowMs, deps.now);
+
+  r.post('/people/phone', async (req, res, next) => {
+    try {
+      const left = parsePhoneLeft(req.body);
+      const cityCode = parseTransportCity(req.body?.city);
+      if (!left || !cityCode) {
+        res.status(400).json({ error: 'Перевірте номер: потрібен український мобільний, наприклад 067 123 45 67' });
+        return;
+      }
+      if (!perAddress.take(clientKey(req.headers, req.ip)) || !perBrowser.take(left.clientId)) {
+        res.status(429).json({ error: 'Забагато спроб. Спробуйте пізніше.' });
+        return;
+      }
+      // заблокований номер: відповідь та сама, щоб форма не підказувала, чий номер заблоковано
+      await leaveSitePhone(deps.prisma, { ...left, cityCode });
+      res.status(201).json({ ok: true });
     } catch (e) {
       next(e);
     }

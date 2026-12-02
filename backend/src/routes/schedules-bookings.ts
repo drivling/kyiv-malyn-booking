@@ -35,6 +35,7 @@ import { applyTimetablePreview, buildTimetablePreview, parseTimetablePages } fro
 import { runEltrainSync } from '../eltrain-sync';
 import { fetchEltrainPage } from '../swrailway-eltrain';
 import { isPhoneOnlyBooking, phoneOnlyNoticeText } from '../phone-booking';
+import { linkBookingVisitor, siteClientId } from '../people/site-phone';
 
 async function buildAvailabilityPayload(
   prisma: PrismaClient,
@@ -881,6 +882,14 @@ export function createSchedulesBookingsRouter(deps: {
       } catch (error) {
         console.error('Помилка відправки Telegram повідомлення:', error);
       }
+    }
+
+    // База людей (Docs/people.md): номер із форми — номер людини цього браузера. Бронювання від цього не залежить
+    const clientId = siteClientId(req.body?.clientId);
+    if (clientId) {
+      await linkBookingVisitor(prisma, { clientId, phone: booking.phone, name: booking.name, booking }).catch((e: unknown) =>
+        console.error('[POST /bookings] people', e),
+      );
     }
 
     // «Зубастик» поки лише за телефоном: заявку зберігаємо, але клієнт API має показати попередження

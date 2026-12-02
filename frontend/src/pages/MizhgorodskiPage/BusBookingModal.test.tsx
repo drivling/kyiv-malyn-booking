@@ -70,6 +70,10 @@ describe('BusBookingModal', () => {
     await submit();
     expect(posted).toHaveLength(1);
     expect(posted[0]).toMatchObject({ scheduleId: 101, route: 'Kyiv-Malyn-Irpin', seats: 1 });
+    // номер із форми привʼязується до цього браузера (база людей), і слот акцій на табло його вже не питає
+    expect((posted[0] as { clientId?: string }).clientId).toBe(localStorage.getItem('arrival-report-client'));
+    expect((posted[0] as { clientId?: string }).clientId).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(localStorage.getItem('board-promo:v1')).toBe('{"phone":"left"}');
     const after = screen.getByRole('note');
     expect(after).toHaveTextContent('Місце ще не заброньоване');
     expect(after).toHaveTextContent('Зателефонуйте, щоб забронювати місце');
