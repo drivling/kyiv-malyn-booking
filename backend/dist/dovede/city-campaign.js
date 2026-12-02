@@ -34,6 +34,7 @@ const kyiv_check_1 = require("./kyiv-check");
 const city_check_1 = require("./city-check");
 const local_transport_1 = require("../local-transport");
 const korostenPlaces_1 = require("./korostenPlaces");
+const lvivPlaces_1 = require("./lvivPlaces");
 const city_route_1 = require("./city-route");
 const zhytomyr_own_data_1 = require("./zhytomyr-own-data");
 const site_domains_1 = require("../site-domains");
@@ -252,7 +253,8 @@ async function buildPlan(prisma, input, ctx = {}) {
     // (звірка розкладу питає саме пари зупинок, а свій список — те, що написав власник)
     if (isOwnDataset(city) && !preset.check && !preset.custom) {
         const stops = (await dataset(city)).stops;
-        seeds = seeds.filter((s) => (0, korostenPlaces_1.korostenStopForName)(stops, s.place, 'contains') == null);
+        const aliases = city === 'Lviv' ? lvivPlaces_1.LVIV_ALIASES : undefined;
+        seeds = seeds.filter((s) => (0, korostenPlaces_1.korostenStopForName)(stops, s.place, 'contains', aliases) == null);
     }
     if (!seeds.length)
         throw new CampaignInputError(preset.custom ? 'Напишіть хоч одне місце' : 'Для цієї заготовки зараз немає місць');

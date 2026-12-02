@@ -47,7 +47,7 @@ describe('«Доведе» — злиття місцевого розбору й
   });
 
   it('розбір з місцем поза словником не приймаємо', () => {
-    expect(usableAiIntent(ai({ to: { id: 'city.Lviv', text: 'Львів' } }))).toBe(false);
+    expect(usableAiIntent(ai({ to: { id: 'city.Odesa', text: 'Одеса' } }))).toBe(false);
     expect(usableAiIntent(ai({}))).toBe(true);
     expect(usableAiIntent(null)).toBe(false);
   });

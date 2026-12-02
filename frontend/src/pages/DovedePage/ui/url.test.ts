@@ -54,7 +54,7 @@ describe('«Доведе» — адреса відповіді', () => {
   });
 
   it('сміття в адресі не стає наміром', () => {
-    expect(paramsToIntent(new URLSearchParams('f=city.Lviv&t=<script>'), NOW)).toBeNull();
+    expect(paramsToIntent(new URLSearchParams('f=city.Odesa&t=<script>'), NOW)).toBeNull();
     expect(paramsToIntent(new URLSearchParams(''), NOW)).toBeNull();
     const i = paramsToIntent(new URLSearchParams('t=city.Malyn&h=99:99&m=teleport,marshrutka,marshrutka&p=night'), NOW);
     expect(i).toMatchObject({ when: { day: 'today', kind: 'depart' }, modes: ['marshrutka'] });

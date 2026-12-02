@@ -1127,14 +1127,20 @@ function cityEndOf(far: CityAsk['city'], ref: CityEndRef): CityEnd {
   const place = resolvePlace(ref.id);
   const label = point?.label ?? (place ? placeLabel(place) : ref.id);
   const maps = point?.mapsQuery ?? `${label}, ${cityName}`;
-  // Коростень: зупинку датасету сервер знає за її id (з координатами)
-  const serverKnows = Boolean(point?.metro) || ref.id === 'kyiv.borshch' || (far === 'Korosten' && /^st_\d+$/.test(ref.id));
+  // місто зі своїм датасетом (Коростень, Львів): зупинку датасету сервер знає за її id (з координатами)
+  const serverKnows = Boolean(point?.metro) || ref.id === 'kyiv.borshch' || (OWN_DATASET_CITIES.has(far) && /^st_\d+$/.test(ref.id));
   return { ask: serverKnows ? ref.id : maps.replace(new RegExp(`,\\s*${cityName}$`), ''), label, maps };
 }
 
-/** Питання містом Коростенем (сторінка в режимі Коростеня): зупинку кінця знаємо за id, місце словами — від Google */
+/**
+ * Міста зі своїм датасетом міського транспорту: дорогу містом веде наш планувальник, а від Google — лише «яка наша
+ * зупинка біля місця словами і скільки йти» (`ownCityLegs`)
+ */
+export const OWN_DATASET_CITIES: ReadonlySet<CityAsk['city']> = new Set(['Korosten', 'Lviv']);
+
+/** Питання містом зі своїм датасетом (сторінка в режимі Коростеня чи Львова): зупинку кінця знаємо за id, місце словами — від Google */
 function ownCityOf(input: ComposeInput, shape: Extract<TripShape, { kind: 'city' }>): OwnCity | null {
-  if (shape.far !== 'Korosten' || !input.planner || !input.googleStop) return null;
+  if (!OWN_DATASET_CITIES.has(shape.far) || !input.planner || !input.googleStop) return null;
   const end = (ref: CityEndRef): string | null | undefined => ('words' in ref ? null : /^st_\d+$/.test(ref.id) ? ref.id : undefined);
   const fromStop = end(shape.from);
   const toStop = end(shape.to);

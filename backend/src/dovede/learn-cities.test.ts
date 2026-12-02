@@ -12,30 +12,31 @@ import { LEARN_PLACES } from './learn-places';
 
 describe('реєстр міст навчання', () => {
   it('Київ і Житомир — ті самі значення, що були в коді до реєстру; Коростень — третім (крок 3)', () => {
-    expect(LEARN_CITY_CODES).toEqual(['Kyiv', 'Zhytomyr', 'Korosten']);
-    // свій датасет міського транспорту (звірка розкладу з Google) — лише в Коростеня
-    expect(OWN_DATASET_CITY_CODES).toEqual(['Korosten']);
-    expect(LEARN_CITY_LIST).toBe('Kyiv | Zhytomyr | Korosten');
-    expect(CITY_NAME).toEqual({ Kyiv: 'Київ', Zhytomyr: 'Житомир', Korosten: 'Коростень' });
+    expect(LEARN_CITY_CODES).toEqual(['Kyiv', 'Zhytomyr', 'Korosten', 'Lviv']);
+    // свій датасет міського транспорту (звірка розкладу з Google) — Коростень і Львів
+    expect(OWN_DATASET_CITY_CODES).toEqual(['Korosten', 'Lviv']);
+    expect(LEARN_CITY_LIST).toBe('Kyiv | Zhytomyr | Korosten | Lviv');
+    expect(CITY_NAME).toEqual({ Kyiv: 'Київ', Zhytomyr: 'Житомир', Korosten: 'Коростень', Lviv: 'Львів' });
     expect(ARRIVAL_POINTS).toEqual({
       Kyiv: ['kyiv.akadem', 'kyiv.sviatoshyn', 'kyiv.zhytomyrska', 'kyiv.pas', 'kyiv.borshch'],
       Zhytomyr: ['zhytomyr.avtovokzal'],
       Korosten: ['korosten.vokzal'],
+      Lviv: ['lviv.vokzal'],
     });
-    expect(byLearnCity((c) => [...c.defaultOrigins])).toEqual({ Kyiv: ['kyiv.akadem', 'kyiv.pas'], Zhytomyr: ['zhytomyr.avtovokzal'], Korosten: ['korosten.vokzal'] });
-    expect(byLearnCity((c) => c.maxDepth)).toEqual({ Kyiv: 1, Zhytomyr: 2, Korosten: 0 });
-    expect(byLearnCity((c) => c.genitive)).toEqual({ Kyiv: 'Києва', Zhytomyr: 'Житомира', Korosten: 'Коростеня' });
+    expect(byLearnCity((c) => [...c.defaultOrigins])).toEqual({ Kyiv: ['kyiv.akadem', 'kyiv.pas'], Zhytomyr: ['zhytomyr.avtovokzal'], Korosten: ['korosten.vokzal'], Lviv: ['lviv.vokzal'] });
+    expect(byLearnCity((c) => c.maxDepth)).toEqual({ Kyiv: 1, Zhytomyr: 2, Korosten: 0, Lviv: 0 });
+    expect(byLearnCity((c) => c.genitive)).toEqual({ Kyiv: 'Києва', Zhytomyr: 'Житомира', Korosten: 'Коростеня', Lviv: 'Львова' });
   });
 
   it('пресети кампаній беруть типові точки й глибину з реєстру', () => {
     const learn = CAMPAIGN_PRESETS.find((p) => p.id === 'learn')!;
-    expect(learn.cities).toEqual(['Kyiv', 'Zhytomyr', 'Korosten']);
+    expect(learn.cities).toEqual(['Kyiv', 'Zhytomyr', 'Korosten', 'Lviv']);
     expect(learn.defaults('Korosten')).toEqual({ origins: ['korosten.vokzal'], dirs: ['to', 'from'], main: 'weekday@09', extra: 'weekday@17', maxDepth: 0 });
     expect(learn.defaults('Kyiv')).toEqual({ origins: ['kyiv.akadem', 'kyiv.pas'], dirs: ['to', 'from'], main: 'weekday@09', extra: 'weekday@17', maxDepth: 1 });
     expect(learn.defaults('Zhytomyr')).toEqual({ origins: ['zhytomyr.avtovokzal'], dirs: ['to', 'from'], main: 'weekday@09', extra: 'weekday@17', maxDepth: 2 });
     expect(CAMPAIGN_PRESETS.find((p) => p.id === 'modes')!.cities).toEqual(['Kyiv']);
     for (const id of ['refresh', 'unanswered', 'custom']) {
-      expect(CAMPAIGN_PRESETS.find((p) => p.id === id)!.cities, id).toEqual(['Kyiv', 'Zhytomyr', 'Korosten']);
+      expect(CAMPAIGN_PRESETS.find((p) => p.id === id)!.cities, id).toEqual(['Kyiv', 'Zhytomyr', 'Korosten', 'Lviv']);
     }
     // місто зі своїм датасетом бере з Google лише зупинку й хвилини пішки — інші години там нічого не вчать
     for (const id of ['refill-evening', 'refill-weekend', 'refill-morning']) {

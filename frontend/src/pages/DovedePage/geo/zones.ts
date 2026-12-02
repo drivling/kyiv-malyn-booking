@@ -4,7 +4,7 @@
  * Чисто: координати нікуди не йдуть.
  */
 
-export type GeoCity = 'Malyn' | 'Korosten' | 'Kyiv' | 'Zhytomyr';
+export type GeoCity = 'Malyn' | 'Korosten' | 'Kyiv' | 'Zhytomyr' | 'Lviv';
 
 /** Центри Малина й Коростеня — ті самі, що в `site/transportCity.ts` (тест звіряє); Київ і Житомир — лише тут */
 export const GEO_ZONES: ReadonlyArray<{ city: GeoCity; center: [number, number]; radiusKm: number }> = [
@@ -12,6 +12,8 @@ export const GEO_ZONES: ReadonlyArray<{ city: GeoCity; center: [number, number];
   { city: 'Korosten', center: [50.9506, 28.6384], radiusKm: 8 },
   { city: 'Zhytomyr', center: [50.2547, 28.6587], radiusKm: 12 },
   { city: 'Kyiv', center: [50.4501, 30.5234], radiusKm: 35 },
+  // Львів — той самий центр, що в `site/transportCity.ts`; радіус — з Винниками й Брюховичами (маршрути туди їздять)
+  { city: 'Lviv', center: [49.8419, 24.0315], radiusKm: 14 },
 ];
 
 /** Гірше за це — «приблизно»: місто ще можна вгадати, вулицю — ні */

@@ -68,9 +68,9 @@ const clock = (sec) => {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 };
 // ---------- назви й id ----------
-/** «Галицьке перехрестя (593)» → «Галицьке перехрестя»: код зупинки в дужках у кінці — службовий */
+/** «Галицьке перехрестя (593)», «Погулянка (197-01)» → без коду: код зупинки в дужках у кінці — службовий */
 function cleanLvivName(name) {
-    return name.replace(/\s*\(\d+\)\s*$/, '').replace(/\s+/g, ' ').trim();
+    return name.replace(/\s*\(\d+(?:-\d+)?\)\s*$/, '').replace(/\s+/g, ' ').trim();
 }
 const TRANSLIT = {
     а: 'a', б: 'b', в: 'v', г: 'h', ґ: 'g', д: 'd', е: 'e', є: 'ye', ж: 'zh', з: 'z', и: 'y', і: 'i', ї: 'yi', й: 'y', к: 'k',

@@ -24,8 +24,7 @@ import { DOVEDE_SETTINGS, SETTING_GROUP_LABEL, confirmNeeded, createDovedeSettin
 import { DOVEDE_LOG_ROWS, DOVEDE_LOG_SCAN, parseLogDays, summarizeQueries, toLogItem, type DovedeLogFlag } from '../dovede/log';
 import { IntentShapeError, isKnownPlaceId, validateIntent, type TripIntent } from '../dovede/intent';
 import { SYNONYM_LIMIT, normalizePhrase, phraseProblem, type DovedeSynonymEntry } from '../dovede/synonyms';
-import { understandFromEnv, type UnderstandCity, type UnderstandFn } from '../dovede/understand';
-import { korostenPlaceIds } from '../dovede/korosten-prompt';
+import { cityPlaceIds, understandCity, understandFromEnv, type UnderstandCity, type UnderstandFn } from '../dovede/understand';
 import type { RouteLike } from '../dovede/prompt';
 import { buildStopPlaces, type StopLike } from '../dovede/stopPlaces';
 import { DEFAULT_TRANSPORT_CITY } from '../transport-city';
@@ -158,7 +157,7 @@ export function createAdminDovedeRouter(deps: {
   const cityData = async (at: Date, city: UnderstandCity = 'Malyn'): Promise<{ stops: StopLike[]; ids: Set<string>; routes: RouteLike[]; routeIds: Set<string> }> => {
     const cityCache = cityCaches.get(city) ?? null;
     if (cityCache && at.getTime() - cityCache.at < STOPS_TTL_MS) return cityCache;
-    const cityCode = city === 'Korosten' ? 'Korosten' : DEFAULT_TRANSPORT_CITY;
+    const cityCode = city === 'Malyn' ? DEFAULT_TRANSPORT_CITY : city;
     try {
       const [stopRows, routeRows] = await Promise.all([
         prisma.transportStop.findMany({ where: { cityCode }, select: { id: true, name: true }, orderBy: { id: 'asc' } }),
@@ -175,7 +174,7 @@ export function createAdminDovedeRouter(deps: {
         cityCache.at = at.getTime();
         return cityCache;
       }
-      const ids = city === 'Korosten' ? korostenPlaceIds(stopRows) : new Set(buildStopPlaces(stopRows).map((e) => e.place.id));
+      const ids = cityPlaceIds(city, stopRows);
       const next: CityData = { at: at.getTime(), key, stops: stopRows, ids, routes, routeIds: new Set(routes.map((r) => r.id)) };
       cityCaches.set(city, next);
       return next;
@@ -754,8 +753,8 @@ export function createAdminDovedeRouter(deps: {
 
   r.post('/dovede/understand', requireDovedeAccess(access), async (req, res) => {
     const body = (req.body ?? {}) as { text?: unknown; local?: unknown; city?: unknown };
-    // Коростень (етап 2): свій промпт і свої зупинки; будь-що інше — Малин, як і раніше
-    const askCity: UnderstandCity = body.city === 'Korosten' ? 'Korosten' : 'Malyn';
+    // Коростень і Львів: свій промпт і свої зупинки; будь-що інше — Малин, як і раніше
+    const askCity: UnderstandCity = understandCity(body.city);
     const text = typeof body.text === 'string' ? body.text.trim() : '';
     if (!text) {
       res.status(400).json({ error: 'Порожнє питання' });
@@ -794,8 +793,8 @@ export function createAdminDovedeRouter(deps: {
         return;
       }
 
-      // синоніми з адмінки ведуть до місць Малина — Коростеню вони не потрібні
-      const result = await understand(text, kyivClock(at), city.stops, city.routes, askCity === 'Korosten' ? [] : await synonyms(at), askCity);
+      // синоніми з адмінки ведуть до місць Малина — іншим містам вони не потрібні
+      const result = await understand(text, kyivClock(at), city.stops, city.routes, askCity === 'Malyn' ? await synonyms(at) : [], askCity);
       const agree = result.ok && local ? intentsAgree(local, result.intent) : null;
       await log({
         text,

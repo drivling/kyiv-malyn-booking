@@ -576,6 +576,15 @@ of `dist` in a commit.
   (`backend/src/dovede/korosten-prompt.ts`, `KOROSTEN_PROMPT_VERSION`; the Malyn prompt is unchanged) built from the
   Korosten stops / routes in the DB; Korosten places and folk names are one file `korosten/korostenPlaces.ts`, byte-identical
   in `backend/src/dovede/` (a frontend test diffs them); golden `eval/korosten-golden.json` (`DOVEDE_EVAL_CITY=Korosten`).
+  Lviv is a third page city the same way (`c=Lviv`, `DovedePage/lviv/lvivCity.ts`; `Docs/lviv-transport-2026-12.md`,
+  phase 2): the Korosten mode helpers are shared (`buildOwnCityPlaces`, `withCityWords`, `ownCityShape` in
+  `korosten/korostenCity.ts`; `korostenStopForName` takes the alias list), folk names in `lviv/lvivPlaces.ts`
+  (byte-identical in `backend/src/dovede/`), its own prompt `backend/src/dovede/lviv-prompt.ts` (`LVIV_PROMPT_VERSION`,
+  registry `CITY_PROMPTS` in `understand.ts`), learn city `Lviv` with `ownDataset` + `noCorridor` (no Malyn corridor:
+  `siteForm` sends names as they are; arrival point `lviv.vokzal`). Lviv route numbers carry the mode («Т01» tram,
+  «Тр22» trolleybus, «А08а» bus): `routeByNumber` in `nlu/routes.ts` matches «трамвай 1» / «тролейбус 22», and every
+  card or sentence names the vehicle through `compose/vehicle.ts` (`vehicleText`, `vehiclesText` — Malyn numbers stay
+  «автобус»). No streets / landmarks of Lviv yet (the server is asked), examples not editable in the admin.
   Korosten ↔ Malyn door to door (stage 3): anchor = Korosten railway station for elektrichka and marshrutka (owner,
   2026-11-18; `KOROSTEN_STATION` st_1001, `FarCity 'Korosten'`); only elektrichkas are in the timetable. The Malyn page
   loads the Korosten dataset as a second, passive planner (`usePlannerModel(city | null, { passive })` — keeps the page's
@@ -1075,7 +1084,8 @@ host `scripts/serve-dist.mjs` and the SPA via `frontend/src/site/siteConfig.ts`)
   ids `st_` + 5 000 000 + GTFS id, route ids = number in Latin (`Тр22` → `tr22`). GTFS is the source of truth: manual
   admin edits of Lviv are overwritten by the next changed feed. `npm run lviv:gtfs` (backend) writes
   `data/lviv-transport/REPORT.md` without the DB. Site maps: `lviv` with `transport: true`, `active: false` (placeholder
-  domain). «Доведе» for Lviv is phase 2 of that file.
+  domain; the domain comes later). `TripPoint` `Lviv` comes from migration `20261202130000_trip_point_lviv`
+  (`hasLocalTransport` on, from/to city); no source link in the footer (owner: «дані мої»). «Доведе» for Lviv: see above.
 - **Transport tenancy** (`Docs/transport-tenancy-2026-11.md`): the 11 city-transport tables carry `cityCode`
   (`TripPoint.code`, default `'Malyn'`). Every Prisma call on them is scoped by it — the DB functions take
   `cityCode = DEFAULT_TRANSPORT_CITY` / `opts.cityCode`, and `transport-tenancy.test.ts` fails on an unscoped call (add

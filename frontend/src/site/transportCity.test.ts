@@ -23,13 +23,13 @@ describe('transportCity', () => {
     expect(p.sourceLinks.map((s) => s.label)).toContain('Розклад автобусів: zt.rozklad.in.ua');
   });
 
-  it('профіль Львова (Docs/lviv-transport-2026-12.md): центр, назви, джерело — GTFS «Львівавтодору», домен — головний', () => {
+  it('профіль Львова (Docs/lviv-transport-2026-12.md): центр, назви, джерел у підвалі нема («дані мої»), домен — головний', () => {
     expect(canonicalTransportCity('lviv')).toBe('Lviv');
     const p = transportProfile('Lviv');
     expect(p.center).toEqual([49.8419, 24.0315]);
     expect([p.name, p.nameGenitive, p.nameLocative]).toEqual(['Львів', 'Львова', 'Львові']);
     expect(p.domain).toBe('malin.kiev.ua');
-    expect(p.sourceLinks.map((s) => s.href)).toEqual(['https://track.ua-gis.com']);
+    expect(p.sourceLinks).toEqual([]);
     expect(p.hasScheme).toBe(false);
   });
 });

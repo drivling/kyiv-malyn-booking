@@ -866,7 +866,7 @@ test('HTTP адмінки «Місто»: дороги місця й попит 
   const AUTH = adminAuthToken('city-http');
   const server = await listenLocal(app);
   assert.equal((await request(server).get('/admin/dovede/city/place/routes?city=Zhytomyr&key=x')).status, 401);
-  assert.equal((await request(server).get('/admin/dovede/city/place/routes?city=Lviv&key=x').set('Authorization', AUTH)).status, 400);
+  assert.equal((await request(server).get('/admin/dovede/city/place/routes?city=Odesa&key=x').set('Authorization', AUTH)).status, 400);
   const r = await request(server).get(`/admin/dovede/city/place/routes?city=Zhytomyr&key=${encodeURIComponent('польова 12')}`).set('Authorization', AUTH);
   assert.equal(r.status, 200);
   assert.equal(r.body.routes[0].to, 'Польова 12');

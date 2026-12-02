@@ -9,7 +9,7 @@ import { KOROSTEN_ALIASES, korostenStopGroups, type KorostenStopLike } from './k
 import type { RouteLike } from './prompt';
 
 /** Міняти разом зі змістом промпту: видно в журналі DovedeQuery (і відрізняє питання Коростеня від малинських) */
-export const KOROSTEN_PROMPT_VERSION = 'dovede-understand-korosten-v1';
+export const KOROSTEN_PROMPT_VERSION = 'dovede-understand-korosten-v2';
 
 /** id місць Коростеня, які Claude може поставити у from / to (браузер шукає місце за тим самим id) */
 export function korostenPlaceIds(stops: KorostenStopLike[]): Set<string> {

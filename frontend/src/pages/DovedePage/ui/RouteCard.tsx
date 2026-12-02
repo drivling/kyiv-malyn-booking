@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { isoToDateUrl } from '@/pages/LocalTransportPage/dateUrl';
 import { routeColorStyle } from '@/pages/LocalTransportPage/routeColors';
 import { clock } from '../compose/narrate';
+import { vehicleOf, vehicleText } from '../compose/vehicle';
 import type { ComposeOutcome, RouteInfoItem } from '../compose/types';
 
 type RouteInfo = Extract<ComposeOutcome, { kind: 'route_info' }>;
@@ -24,10 +25,10 @@ export function RouteCard({ info, date, today, stopName }: { info: RouteInfo; da
           <span className="dv-badge" style={routeColorStyle(item.routeId)}>
             №{item.no}
           </span>
-          <span className="dv-card__title">{many ? ends || `Міський автобус №${item.no}` : `Міський автобус №${item.no}`}</span>
+          <span className="dv-card__title">{many ? ends || `Міський ${vehicleText(item.no)}` : `Міський ${vehicleText(item.no)}`}</span>
         </div>
         {ends && !many ? <p className="dv-card__place">{ends}</p> : null}
-        {info.atStopLabel && none ? <p className="dv-meta">Через «{info.atStopLabel}» цей автобус не ходить або звідси вже не везе.</p> : null}
+        {info.atStopLabel && none ? <p className="dv-meta">Через «{info.atStopLabel}» цей {vehicleOf(item.no).word} не ходить або звідси вже не везе.</p> : null}
         {!info.atStopLabel && none ? <p className="dv-meta">На цей день рейсів у розкладі немає.</p> : null}
         {boards.map((b) => (
           <div className="dv-route__dir" key={`${b.fromStopId}>${b.towardStopId}`}>

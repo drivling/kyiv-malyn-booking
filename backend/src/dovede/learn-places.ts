@@ -130,5 +130,30 @@ export const ZHYTOMYR_LEARN_PLACES: readonly string[] = [
   'Замкова гора',
 ];
 
+/**
+ * Львів (Docs/lviv-transport-2026-12.md, фаза 2): місця, яких немає серед назв зупинок датасету, — так, як їх пише
+ * людина після «до …» на сторінці Львова (`c=Lviv`). Зупинки «Доведе» знає сам, Google вчить лише «яка наша зупинка
+ * поруч і скільки йти».
+ */
+export const LVIV_LEARN_PLACES: readonly string[] = [
+  // Лікарні
+  'Обласна клінічна лікарня',
+  'Обласна дитяча лікарня',
+  'Охматдит',
+
+  // Торгівля
+  'Форум Львів',
+  'Спартак',
+  'Ашан',
+
+  // Місця
+  'Оперний театр',
+  'Високий замок',
+  'Арена Львів',
+  'Аеропорт',
+  'Парк Знесіння',
+  'Філармонія',
+];
+
 /** Коростень — згенерований список (`korosten-learn-places.ts`): місця з OpenStreetMap і вулиці з переліку зупинок ради */
-export const LEARN_PLACES: Record<CrawlCity, readonly string[]> = { Kyiv: KYIV_LEARN_PLACES, Zhytomyr: ZHYTOMYR_LEARN_PLACES, Korosten: KOROSTEN_LEARN_PLACES };
+export const LEARN_PLACES: Record<CrawlCity, readonly string[]> = { Kyiv: KYIV_LEARN_PLACES, Zhytomyr: ZHYTOMYR_LEARN_PLACES, Korosten: KOROSTEN_LEARN_PLACES, Lviv: LVIV_LEARN_PLACES };
