@@ -170,6 +170,8 @@ function main() {
                     if (r.error)
                         console.log(`🛰️ GPS ${r.cityCode}: ${r.error}`);
             }, { intervalMin: Number(process.env.TRANSPORT_GPS_INTERVAL_MIN ?? 1), firstDelayMs: 90000 });
+            // «Доведе», крок 8д: хвилини за GPS з візитів КПТ за тиждень — порахувати одразу, далі сервер оновлює раз на 6 год
+            setTimeout(() => cityRoutes.warmKyivGps(), 60000).unref();
             // «Доведе», крок 8г: онлайн-рух Києва — KYIV_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), лише з KYIV_GTFS_RT_URL
             if (kyivGps) {
                 kyivGpsJob = (0, interval_job_1.startIntervalJob)('kyiv-kpt-gps', async () => {

@@ -119,6 +119,15 @@ export const DOVEDE_SETTINGS: readonly SettingDef[] = [
     masterOff: offWhen('DOVEDE_CITY_OWN', ['0']),
   },
   {
+    key: 'city.gpsMinutes',
+    group: 'google',
+    kind: 'bool',
+    label: 'Київ: хвилини в дорозі за GPS',
+    help: 'Хвилини між зупинками на лініях «Київпастрансу» — за онлайн-рухом машин останнього тижня (по годинах), де його досить; решта — за розкладом.',
+    defaultFrom: onByDefault,
+    masterOff: offWhen('DOVEDE_KYIV_GPS_MINUTES', ['0']),
+  },
+  {
     key: 'drive.dailyCap',
     group: 'google',
     kind: 'int',

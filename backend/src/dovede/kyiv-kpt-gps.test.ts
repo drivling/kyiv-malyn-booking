@@ -10,8 +10,8 @@ import type { PrismaClient } from '@prisma/client';
 import { encodeVehiclePositions, parseVehiclePositions, readMessage, type RtVehicle } from '../gtfs-rt';
 import type { KptData } from './kyiv-kpt';
 import { createVisitTracker, nearestPoint, routePoints, type KptVisit } from './kyiv-kpt-passes';
-import { buildKptGpsReport, kyivHour } from './kyiv-kpt-gps-times';
-import { createKyivGpsRecorder, parseKyivGpsDays } from './kyiv-kpt-gps';
+import { buildKptGpsReport, buildKptGpsRuns, kyivHour, withGpsRuns } from './kyiv-kpt-gps-times';
+import { createKyivGpsMinutes, createKyivGpsRecorder, parseKyivGpsDays } from './kyiv-kpt-gps';
 import { createAdminDovedeRouter } from '../routes/admin-dovede';
 import { createDovedeSettings } from './settings';
 import type { CityRoutes } from './city-route';
@@ -143,7 +143,7 @@ test('HTTP: звіт і стан запису лише для адміна; дн
       prisma: db.prisma,
       understand: null,
       settings: createDovedeSettings({ prisma: db.prisma, env: {} }),
-      cityRoutes: {} as CityRoutes,
+      cityRoutes: { kyivGpsStatus: () => ({ at: at(30).toISOString(), days: 7, passes: 0, hops: 3, dirs: 1, error: null }) } as unknown as CityRoutes,
       access: { isPublic: () => false, password: () => 'guest' },
       driveTime: async () => ({ minutes: 95, source: 'fixed' }),
       now: () => at(60),
@@ -156,4 +156,48 @@ test('HTTP: звіт і стан запису лише для адміна; дн
   const ok = await request(server).get('/admin/dovede/kyiv/gps').set('Authorization', adminAuthToken(PASSWORD));
   assert.equal(ok.status, 200);
   assert.deepEqual([ok.body.recording, ok.body.last.vehicles, ok.body.days, ok.body.passes, ok.body.truncated], [true, 400, 2, 0, false]);
+  assert.deepEqual([ok.body.minutes.hops, ok.body.minutes.dirs], [3, 1]);
+});
+
+test('хвилини за GPS (крок 8д): медіана відрізка за годиною, ≥ 5 поїздок; у даних — замість розкладу, решта як було', () => {
+  const passes: KptVisit[] = [];
+  // о 8-й 5 машин: Оболонь → Центр за 15 хв, Центр → Деміївка за 10; о 9-й лише 3 поїздки — замало
+  for (let k = 0; k < 5; k++) passes.push(pass(`v${k}`, 'Оболонь', 0, 2), pass(`v${k}`, 'Центр', 17, 18), pass(`v${k}`, 'Деміївка', 28));
+  for (let k = 0; k < 3; k++) passes.push(pass(`w${k}`, 'Оболонь', 60, 62), pass(`w${k}`, 'Центр', 70, 70));
+  const runs = buildKptGpsRuns(passes, KPT);
+  assert.deepEqual([runs.hops, runs.dirs], [2, 1]);
+  assert.deepEqual(runs.byDir['2_7/0/0'], { '8': [15, 10] });
+  const data: KptData = { ...KPT, dirs: KPT.dirs.map((d) => (d.id === '2_7/0/0' ? { ...d, run: { '8': [0, 10, 20], '9': [0, 12, 24], '12': [0, 11, 22] } } : d)) };
+  const out = withGpsRuns(data, runs);
+  const dir = out.dirs.find((d) => d.id === '2_7/0/0')!;
+  // 8-ма — GPS; 9-та — сусідня година 8-ма; 12-та — далеко, розклад
+  assert.deepEqual(dir.run, { '8': [0, 15, 25], '9': [0, 15, 25], '12': [0, 11, 22] });
+  // зворотний напрямок і відправлення — як були
+  assert.equal(out.dirs.find((d) => d.id === '2_7/1/0'), data.dirs.find((d) => d.id === '2_7/1/0'));
+  assert.deepEqual(dir.wd, data.dirs[0].wd);
+  // немає виміряного — ті самі дані
+  assert.equal(withGpsRuns(data, { hops: 0, dirs: 0, byDir: {} }), data);
+});
+
+test('хвилини за GPS: до першого перерахунку — розклад; далі — з візитів за тиждень, раз на 6 год; помилка — лишаються попередні', async () => {
+  const db = fakePrisma();
+  for (let k = 0; k < 5; k++) db.rows.push(pass(`v${k}`, 'Оболонь', 0, 2), pass(`v${k}`, 'Центр', 17, 18), pass(`v${k}`, 'Деміївка', 28));
+  let t = at(60);
+  const gps = createKyivGpsMinutes({ prisma: db.prisma, base: KPT, now: () => t });
+  assert.equal(gps.data(), KPT);
+  await gps.refresh();
+  assert.deepEqual(gps.data().dirs[0].run['8'], [0, 15, 25]);
+  assert.deepEqual([gps.status().hops, gps.status().passes, gps.status().error], [2, 15, null]);
+  // база впала — помилка в стані, дані попередні
+  const broken = { kyivKptPass: { findMany: async () => { throw new Error('db down'); } } } as unknown as PrismaClient;
+  const g2 = createKyivGpsMinutes({ prisma: broken, base: KPT, now: () => t });
+  await g2.refresh();
+  assert.equal(g2.data(), KPT);
+  assert.equal(g2.status().error, 'db down');
+  // через 6 год data() сама запускає перерахунок у фоні
+  t = new Date(t.getTime() + 6 * 3_600_000);
+  db.rows.length = 0;
+  gps.data();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(gps.status().hops, 0);
 });
