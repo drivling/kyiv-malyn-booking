@@ -3,8 +3,10 @@ import { isPrerendering } from '@/utils/prerender';
 
 /**
  * Піксель Meta (Facebook / Instagram): щоб рекламний кабінет Meta сам збирав аудиторію відвідувачів сайту — без
- * номерів телефонів і без нашого id браузера. Вмикається лише тоді, коли збірка має `VITE_META_PIXEL_ID` (числовий id
- * пікселя з Events Manager); без нього скрипт Meta не вантажиться взагалі.
+ * номерів телефонів і без нашого id браузера. Id пікселя власника (`META_PIXEL_ID`) лежить у репозиторії, як і id
+ * Google Analytics: у продакшен-збірці піксель працює сам. У розробці, тестах і e2e (не продакшен-збірка) скрипт Meta
+ * не вантажиться. `VITE_META_PIXEL_ID` у збірці перекриває це: число — свій піксель (і в розробці теж), будь-що
+ * інше (`off`) — вимкнути.
  *
  * Що йде в Meta: перегляд сторінки (`PageView`; SPA-переходи рахуємо самі, як і в GA), скан наклейки зупинки
  * (`StickerScan`, лише id зупинки) і «лишив номер» (`Lead`, без самого номера). Адмінка й «Доведе» не відстежуються —
@@ -21,10 +23,17 @@ declare global {
 
 const PIXEL_SRC = 'https://connect.facebook.net/en_US/fbevents.js';
 
-/** Id пікселя зі збірки; не число — пікселя нема */
+/** Піксель власника в Meta Events Manager (публічний id — його видно в коді будь-якої сторінки з пікселем) */
+export const META_PIXEL_ID = '1526194683906022';
+
+/**
+ * Id пікселя для цієї збірки. `VITE_META_PIXEL_ID` задано: число — цей піксель, інше — пікселя нема. Не задано:
+ * піксель власника в продакшен-збірці, нічого — в розробці й тестах.
+ */
 export function metaPixelId(): string | undefined {
-  const id = String(import.meta.env.VITE_META_PIXEL_ID ?? '').trim();
-  return /^\d{5,20}$/.test(id) ? id : undefined;
+  const override = String(import.meta.env.VITE_META_PIXEL_ID ?? '').trim();
+  if (override) return /^\d{5,20}$/.test(override) ? override : undefined;
+  return import.meta.env.PROD ? META_PIXEL_ID : undefined;
 }
 
 /** Підключити піксель один раз (черга викликів до завантаження скрипта — як у стандартному сніпеті Meta) */

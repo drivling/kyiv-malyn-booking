@@ -51,8 +51,8 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 
 Перегляди сторінок — `page_view` з `GoogleAnalyticsTracker` (SPA-навігація), окремо від цієї таблиці.
 
-Піксель Meta (`src/analytics/metaPixel.ts`, вмикається змінною збірки `VITE_META_PIXEL_ID`; без неї скрипт Meta не
-вантажиться) отримує лише три події: `PageView` — один на сторінку (зміна шляху; зміна рядка запиту не рахується),
+Піксель Meta (`src/analytics/metaPixel.ts`; id пікселя власника `META_PIXEL_ID` лежить у коді й працює лише в
+продакшен-збірці, змінна збірки `VITE_META_PIXEL_ID` його підміняє або вимикає значенням `off`) отримує лише три події: `PageView` — один на сторінку (зміна шляху; зміна рядка запиту не рахується),
 `StickerScan` (власна подія, параметр `stop`) — разом із `transport_sticker_open`, і `Lead` (`content_name:
 board_phone`) — коли людина лишила номер у слоті акцій. Автоподії пікселя (натиски кнопок, метадані сторінок) вимкнено;
 адмінка й «Доведе» не відстежуються — ті самі винятки, що в GA (`gaShouldTrackPath`). Номер, імʼя й наш id браузера в

@@ -855,8 +855,10 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`BusBookingModal` sends `visitorId()`) and `linkBookingVisitor` links the form's phone and writes event `booking` —
   in a catch, never breaking the booking. The phone is not verified by a code. The privacy policy on `/about` says all
   this (`#privacy-visitor-phone`, `#privacy-ads`, `#privacy-promo-optout`) — keep it true when this changes.
-- **Meta pixel** (`src/analytics/metaPixel.ts`, `MetaPixelTracker`; `Docs/transport-analytics.md`): off unless the build
-  has `VITE_META_PIXEL_ID` (numeric id; a build-time variable of the Railway frontend service). Sends only `PageView`
+- **Meta pixel** (`src/analytics/metaPixel.ts`, `MetaPixelTracker`; `Docs/transport-analytics.md`): the owner's pixel id
+  (`META_PIXEL_ID`) is in the repository like the GA id and works in production builds only — never in dev, unit tests
+  or e2e. The build variable `VITE_META_PIXEL_ID` overrides it (a number = that pixel, also in dev; `off` = no pixel).
+  It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends only `PageView`
   (one per path), `StickerScan` and `Lead` (phone left in the promo slot); auto-events are disabled (`autoConfig`
   false) and `/admin`, `/dovede` are excluded like in GA. A new Meta event goes through `metaTrackEvent` and into the doc.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes

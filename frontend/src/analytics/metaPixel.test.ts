@@ -1,6 +1,9 @@
-/** Піксель Meta: без id у збірці не вантажиться; з id — init без автоподій, PageView і події лише на відстежуваних шляхах */
+/**
+ * Піксель Meta: у продакшен-збірці — піксель власника, поза нею (розробка, тести) не вантажиться; змінна збірки
+ * перекриває або вимикає; init без автоподій, PageView і події лише на відстежуваних шляхах
+ */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { metaPixelId, metaTrackEvent, metaTrackPageView } from './metaPixel';
+import { META_PIXEL_ID, metaPixelId, metaTrackEvent, metaTrackPageView } from './metaPixel';
 
 const scripts = () => Array.from(document.head.querySelectorAll('script[src*="connect.facebook.net"]'));
 const queued = () => (window.fbq?.queue ?? []).map((args) => Array.from(args as ArrayLike<unknown>));
@@ -14,7 +17,23 @@ describe('metaPixel', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('без VITE_META_PIXEL_ID (чи з не числом) скрипт Meta не вантажиться', () => {
+  it('продакшен-збірка без змінної — піксель власника; змінна «off» його вимикає, число — підміняє', () => {
+    vi.stubEnv('PROD', true);
+    expect(metaPixelId()).toBe(META_PIXEL_ID);
+    expect(META_PIXEL_ID).toBe('1526194683906022');
+    vi.stubEnv('VITE_META_PIXEL_ID', 'off');
+    expect(metaPixelId()).toBeUndefined();
+    vi.stubEnv('VITE_META_PIXEL_ID', '999999999999');
+    expect(metaPixelId()).toBe('999999999999');
+    vi.stubEnv('VITE_META_PIXEL_ID', '');
+    metaTrackPageView('/transport');
+    expect(queued().slice(0, 2)).toEqual([
+      ['set', 'autoConfig', false, META_PIXEL_ID],
+      ['init', META_PIXEL_ID],
+    ]);
+  });
+
+  it('поза продакшен-збіркою без VITE_META_PIXEL_ID (чи з не числом) скрипт Meta не вантажиться', () => {
     expect(metaPixelId()).toBeUndefined();
     metaTrackPageView('/transport');
     metaTrackEvent('Lead');
