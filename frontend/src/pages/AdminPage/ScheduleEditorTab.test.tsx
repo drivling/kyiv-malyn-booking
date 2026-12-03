@@ -178,6 +178,12 @@ describe('ScheduleEditorTab: shared admin kit', () => {
   });
 
   it('sections keep the city in the address', async () => {
+    // Розділ GPS одразу вантажить звіт; дочікуємося відповіді, щоб запит не завершився вже після тесту
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/gps/run-times`, () =>
+        HttpResponse.json({ points: 0, from: null, to: null, unknownRouteNos: [], routes: [], timeCheck: null })
+      )
+    );
     render(
       <MemoryRouter initialEntries={['/admin/route-schedule/gps?city=Korosten']}>
         <ScheduleEditorTab city="Korosten" section="gps" />
@@ -187,5 +193,6 @@ describe('ScheduleEditorTab: shared admin kit', () => {
     expect(within(nav).getByRole('link', { name: 'Джерела розкладу' })).toHaveAttribute('href', '/admin/route-schedule/sources?city=Korosten');
     expect(within(nav).getByRole('link', { name: 'Розклад' })).toHaveAttribute('href', '/admin/route-schedule?city=Korosten');
     expect(within(nav).getByRole('link', { name: 'Час у дорозі за GPS' })).toHaveClass('is-active');
+    await screen.findByText(/Даних ще немає/);
   });
 });
