@@ -78,6 +78,26 @@ describe('hop.html', () => {
     expect(hop(hopHref('https://shop.the-live.shop/m/x?_hop=1.x'))).toMatch(/^https:\/\/shop\.the-live\.shop\/m\/x\?/);
   });
 
+  it('несе якір меню назад: QR «Оцініть нас» з чека відкриває форму відгуку й на переході', () => {
+    const hop = load({}).hopTarget!;
+    // Браузер доносить `#feedback` сюди сам (302 меню якоря не має), назад дописуємо ми.
+    const back = new URL(hop(`${hopHref(MENU)}#feedback`)!);
+    expect(back.hash).toBe('#feedback');
+    expect(back.origin + back.pathname).toBe('https://the-live.shop/m/shablya');
+    expect(back.searchParams.get('_hop')).toBe('1764670000.abcdefghijklmnopqrstuv');
+    expect(back.searchParams.get('_w')).toBe(visitorId());
+    expect(new URL(hop(`${hopHref(MENU)}#d-1234`)!).hash).toBe('#d-1234');
+    expect(new URL(hop(`${hopHref(MENU)}#fav`)!).hash).toBe('#fav');
+    // Без якоря адреса як була; якір не з короткого слова не несемо зовсім
+    expect(hop(hopHref(MENU))).not.toContain('#');
+    for (const hash of ['#', '#a b', '#<script>', '#https://evil.test/', `#${'a'.repeat(41)}`, '#a=1&b=2', '#%23x']) {
+      expect(hop(`${hopHref(MENU)}${hash}`), hash).not.toContain('#');
+    }
+    // Якір, зашитий у сам `ret`, теж не проходить: несемо лише той, з яким прийшов браузер
+    expect(hop(hopHref(`${MENU}#smuggled`))).not.toContain('#');
+    expect(new URL(hop(`${hopHref(`${MENU}#smuggled`)}#feedback`)!).hash).toBe('#feedback');
+  });
+
   it('сама переходить без запису в історії, а з чужим ret — на головну', () => {
     const replace = vi.fn();
     load({ HOP_TEST: false, location: { href: hopHref(MENU), replace } });

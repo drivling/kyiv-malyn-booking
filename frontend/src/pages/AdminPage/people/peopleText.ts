@@ -158,6 +158,7 @@ const KIND_LABEL: Record<string, string> = {
   menu_open: 'Відкрив меню закладу',
   dish_open: 'Відкрив страву в меню',
   guest_order: 'Замовлення в закладі',
+  guest_phone: 'Залишив номер у меню закладу',
   review: 'Відгук закладу',
   customer_added: 'Клієнт у касі закладу',
   pos_sale: 'Покупка в закладі',
