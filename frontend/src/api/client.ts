@@ -1472,7 +1472,7 @@ class ApiClient {
    * Слот акцій на табло зупинки: людина лишає номер і погоджується на повідомлення про акції й нові функції.
    * Номер стає номером людини цього браузера в базі людей (Docs/people.md, «Номер із сайту»).
    */
-  async leavePhone(body: { clientId: string; phone: string; stopId?: string; city?: string }): Promise<{ ok: boolean }> {
+  async leavePhone(body: { clientId: string; phone: string; stopId?: string; city?: string; fbp?: string; fbc?: string }): Promise<{ ok: boolean }> {
     return this.request('/people/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
   }
 

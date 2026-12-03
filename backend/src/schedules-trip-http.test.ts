@@ -3,10 +3,12 @@
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import request from 'supertest';
 import { listenLocal, type LocalServer } from './http-test-server';
 import type { PrismaClient } from '@prisma/client';
 import { createApp } from './create-app';
+import type { MetaEvent, MetaSender } from './people/meta-capi';
 import { resetTelegramPrismaForTests, setTelegramPrismaForTests } from './telegram';
 
 const TEST_ADMIN_PASSWORD = 'trip-test-admin';
@@ -484,18 +486,26 @@ function busSchedule(id: number, route: string): Sched {
   };
 }
 
-async function postBooking(store: { points: Point[]; schedules: Sched[]; bookings: any[] }, scheduleId: number) {
+async function postBooking(
+  store: { points: Point[]; schedules: Sched[]; bookings: any[] },
+  scheduleId: number,
+  opts: { metaSend?: MetaSender | null; extra?: Record<string, unknown>; userAgent?: string } = {},
+) {
   const prisma = createTripPrismaStub(store) as any;
   prisma.person.upsert = async ({ create }: any) => ({ id: 1, fullName: null, ...create });
   // персону шукає/створює telegram.ts через власний клієнт
   setTelegramPrismaForTests(prisma);
   try {
-    return await request(await listenLocal(createApp({ prisma, adminPassword: TEST_ADMIN_PASSWORD }))).post('/bookings').send({
+    const app = createApp({ prisma, adminPassword: TEST_ADMIN_PASSWORD, ...(opts.metaSend !== undefined ? { metaSend: opts.metaSend } : {}) });
+    const req = request(await listenLocal(app)).post('/bookings');
+    if (opts.userAgent) req.set('User-Agent', opts.userAgent).set('Origin', 'https://malin.kiev.ua');
+    return await req.send({
       scheduleId,
       date: '2026-08-12',
       seats: 1,
       name: 'Іван Петренко',
       phone: '+380501112233',
+      ...opts.extra,
     });
   } finally {
     resetTelegramPrismaForTests();
@@ -520,4 +530,53 @@ test('POST /bookings: інші маршрутки бронюються як ра
   assert.equal(store.bookings.length, 1);
   assert.equal(res.body.phoneOnly, false);
   assert.equal(res.body.notice, undefined);
+});
+
+test('POST /bookings: бронювання з сайту йде в Meta подією Schedule з хешем номера з форми — без імені й самого номера', async () => {
+  const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36';
+  const FBC = 'fb.1.1764750000000.IwAR2abc_DEF-123';
+  const sha = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+  const sent: MetaEvent[][] = [];
+  let resolve!: () => void;
+  const got = new Promise<void>((r) => (resolve = r));
+  const metaSend: MetaSender = async (events) => {
+    sent.push(events);
+    resolve();
+    return { sent: events.length };
+  };
+  const store = { points: seedPoints(), schedules: [busSchedule(1, 'Korosten-Malyn')], bookings: [] as any[] };
+  // без id браузера (приватний режим): у Meta йде лише хеш номера
+  const res = await postBooking(store, 1, { metaSend, userAgent: UA, extra: { fbc: FBC, fbp: 'сміття' } });
+  assert.equal(res.status, 201);
+  await got;
+  assert.equal(sent.length, 1);
+  const [ev] = sent[0]!;
+  assert.deepEqual(ev, {
+    event_name: 'Schedule',
+    event_time: Math.floor(new Date(store.bookings[0].createdAt).getTime() / 1000),
+    event_id: `booking:${res.body.id}`,
+    action_source: 'website',
+    event_source_url: 'https://malin.kiev.ua/',
+    user_data: { ph: [sha('380501112233')], client_user_agent: UA, fbc: FBC },
+    custom_data: { content_name: 'bus_booking', route: 'Korosten-Malyn', seats: 1 },
+  });
+  assert.ok(!JSON.stringify(ev).includes('501112233'));
+  assert.ok(!JSON.stringify(ev).includes('Петренко'));
+
+  // збій Meta бронювання не стосується
+  let failed!: () => void;
+  const tried = new Promise<void>((r) => (failed = r));
+  const down = await postBooking(store, 1, {
+    userAgent: UA,
+    metaSend: async () => {
+      failed();
+      throw new Error('Meta Conversions API 500: down');
+    },
+  });
+  assert.equal(down.status, 201);
+  await tried;
+  // канал вимкнено — бронювання як раніше, у Meta нічого
+  assert.equal((await postBooking(store, 1, { metaSend: null, userAgent: UA })).status, 201);
+  assert.equal(store.bookings.length, 3);
+  assert.equal(sent.length, 1);
 });

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
+import { metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { sendOrQueue } from '@/pwa/outbox';
 import { isPrerendering } from '@/utils/prerender';
@@ -73,6 +74,7 @@ function sendReturn(origin: Origin, via: StickerReturnBody['via'], pathname: str
   const clientId = visitorId();
   if (!clientId) return;
   gaTrackEvent('transport_sticker_return', { stop: origin.stopId, side: origin.side, via });
+  metaTrackEvent('StickerReturn', { stop: origin.stopId, via }, true);
   const body: StickerReturnBody = { stopId: origin.stopId, side: origin.side, clientId, via, page: returnPage(pathname) };
   void sendOrQueue('sticker-return', body, `return:${origin.stopId}-${origin.side}:${getKyivDateString()}`).catch(() => undefined);
 }

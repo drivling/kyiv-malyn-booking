@@ -36,6 +36,8 @@ import { runEltrainSync } from '../eltrain-sync';
 import { fetchEltrainPage } from '../swrailway-eltrain';
 import { isPhoneOnlyBooking, phoneOnlyNoticeText } from '../phone-booking';
 import { linkBookingVisitor, siteClientId } from '../people/site-phone';
+import { peoplePhone } from '../people/store';
+import { metaSenderFromEnv, sendSiteEvent, siteBrowserOf, siteMetaEvent, type MetaSender } from '../people/meta-capi';
 import { describeBotError } from '../telegram-log';
 
 async function buildAvailabilityPayload(
@@ -275,8 +277,11 @@ export function createSchedulesBookingsRouter(deps: {
   prisma: PrismaClient;
   /** Ключ перевірки підпису Telegram Login для `DELETE /bookings/:id/by-user` (telegram-login-auth.ts) */
   telegramBotToken?: string | null;
+  /** Відправник подій у Meta (people/meta-capi.ts): бронювання з сайту; не задано — з оточення (`META_CAPI_TOKEN`), null — вимкнено */
+  metaSend?: MetaSender | null;
 }): Router {
   const { prisma, telegramBotToken = null } = deps;
+  const metaSend = deps.metaSend !== undefined ? deps.metaSend : metaSenderFromEnv();
   const r = express.Router();
 
   r.get('/schedules', async (req, res) => {
@@ -896,6 +901,20 @@ export function createSchedulesBookingsRouter(deps: {
     // «Зубастик» поки лише за телефоном: заявку зберігаємо, але клієнт API має показати попередження
     const phoneOnly = isPhoneOnlyBooking(resolvedSchedule);
     res.status(201).json({ ...booking, phoneOnly, ...(phoneOnly ? { notice: phoneOnlyNoticeText() } : {}) });
+
+    // Бронювання — в Meta з хешем номера з форми, щоб рекламний кабінет сам збирав аудиторію «бронювали»
+    // (people/meta-capi.ts). Після відповіді й без очікування; піксель у браузері цієї події не шле
+    sendSiteEvent(metaSend, () =>
+      siteMetaEvent({
+        name: 'Schedule',
+        eventId: `booking:${booking.id}`,
+        at: booking.createdAt,
+        phone: peoplePhone(booking.phone),
+        clientId,
+        browser: siteBrowserOf(req.headers, req.body),
+        custom: { content_name: 'bus_booking', route: booking.route, seats: booking.seats },
+      }),
+    );
   });
 
   r.get('/bookings', requireAdmin, async (_req, res) => {

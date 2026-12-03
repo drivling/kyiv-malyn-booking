@@ -21,6 +21,8 @@ const eltrain_sync_1 = require("../eltrain-sync");
 const swrailway_eltrain_1 = require("../swrailway-eltrain");
 const phone_booking_1 = require("../phone-booking");
 const site_phone_1 = require("../people/site-phone");
+const store_1 = require("../people/store");
+const meta_capi_1 = require("../people/meta-capi");
 const telegram_log_1 = require("../telegram-log");
 async function buildAvailabilityPayload(prisma, schedule, date) {
     if (schedule.vehicleType === 'elektrichka') {
@@ -222,6 +224,7 @@ async function resolveScheduleTripFields(prisma, body, existing) {
 }
 function createSchedulesBookingsRouter(deps) {
     const { prisma, telegramBotToken = null } = deps;
+    const metaSend = deps.metaSend !== undefined ? deps.metaSend : (0, meta_capi_1.metaSenderFromEnv)();
     const r = express_1.default.Router();
     r.get('/schedules', async (req, res) => {
         const { route, vehicleType, date, fromCode, toCode } = req.query;
@@ -783,6 +786,17 @@ function createSchedulesBookingsRouter(deps) {
         // «Зубастик» поки лише за телефоном: заявку зберігаємо, але клієнт API має показати попередження
         const phoneOnly = (0, phone_booking_1.isPhoneOnlyBooking)(resolvedSchedule);
         res.status(201).json({ ...booking, phoneOnly, ...(phoneOnly ? { notice: (0, phone_booking_1.phoneOnlyNoticeText)() } : {}) });
+        // Бронювання — в Meta з хешем номера з форми, щоб рекламний кабінет сам збирав аудиторію «бронювали»
+        // (people/meta-capi.ts). Після відповіді й без очікування; піксель у браузері цієї події не шле
+        (0, meta_capi_1.sendSiteEvent)(metaSend, () => (0, meta_capi_1.siteMetaEvent)({
+            name: 'Schedule',
+            eventId: `booking:${booking.id}`,
+            at: booking.createdAt,
+            phone: (0, store_1.peoplePhone)(booking.phone),
+            clientId,
+            browser: (0, meta_capi_1.siteBrowserOf)(req.headers, req.body),
+            custom: { content_name: 'bus_booking', route: booking.route, seats: booking.seats },
+        }));
     });
     r.get('/bookings', require_admin_1.requireAdmin, async (_req, res) => {
         res.json(await prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }));

@@ -13,6 +13,7 @@ import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { flushOutbox, readOutbox } from '@/pwa/outbox';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import { invalidateTransportDatasetCache } from './dataset/useTransportDataset';
 import { LocalTransportPage } from './LocalTransportPage';
 import { LocalTransportStopBoardPage } from './LocalTransportStopBoardPage';
@@ -109,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   Reflect.deleteProperty(window, 'gtag');
+  resetMetaPixel();
   Reflect.deleteProperty(navigator, 'onLine');
 });
 
@@ -187,6 +189,7 @@ describe('route page: long press on a departure chip', () => {
     const user = userEvent.setup();
     const gtag = vi.fn();
     window.gtag = gtag;
+    enableMetaPixel();
     renderAt(`/transport/route/2?stop=st_a&dir=there&time=09%3A40&d=${TODAY}&h=08%3A00`);
     const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
     expect(screen.getByText(/Утримайте його час/)).toBeInTheDocument();
@@ -220,6 +223,8 @@ describe('route page: long press on a departure chip', () => {
     expect(gtag).toHaveBeenCalledWith('event', 'transport_arrival_open', { route_id: '2', source: 'route' });
     expect(gtag).toHaveBeenCalledWith('event', 'transport_arrival_report', { route_id: '2', kind: 'arrived', source: 'route' });
     for (const call of gtag.mock.calls) expect(JSON.stringify(call[2] ?? {})).not.toMatch(/Базар|Вокзал|Лікарня/);
+    // те саме — в піксель Meta: вид звіту, id маршруту й зупинки, без назв
+    expect(metaEvents()).toEqual([['trackCustom', 'ArrivalReport', { kind: 'arrived', route: '2', stop: 'st_a' }]]);
 
     await user.click(within(dialog).getByRole('button', { name: 'Готово' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

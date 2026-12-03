@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import type { Schedule } from '@/types';
 import { BusBookingModal } from './BusBookingModal';
 
@@ -80,11 +81,37 @@ describe('BusBookingModal', () => {
     expect(screen.queryByText(/Для підтвердження зручно зателефонувати/)).not.toBeInTheDocument();
   });
 
+  it('бронювання в рекламних кабінетах: Google Analytics — `booking_submit` (рейс і місця); подію Meta шле сервер, браузер лише передає йому мітки пікселя з кук', async () => {
+    const gtag = vi.fn();
+    window.gtag = gtag;
+    enableMetaPixel();
+    document.cookie = '_fbp=fb.1.1764750000000.1234567890';
+    document.cookie = '_fbc=fb.1.1764750000000.IwAR2abc_DEF-123';
+    try {
+      const posted = renderModal('Malyn-Zhytomyr-Potiivka');
+      expect(gtag).not.toHaveBeenCalled();
+      await submit();
+      expect(gtag).toHaveBeenCalledWith('event', 'booking_submit', { route: 'Malyn-Zhytomyr-Potiivka', seats: 1 });
+      // з браузера в Meta бронювання не йде: сервер шле його з хешем номера, і двічі воно не рахується
+      expect(metaEvents()).toEqual([]);
+      expect(posted[0]).toMatchObject({ fbp: 'fb.1.1764750000000.1234567890', fbc: 'fb.1.1764750000000.IwAR2abc_DEF-123' });
+      expect(JSON.stringify(gtag.mock.calls)).not.toMatch(/0501234567|Петренко/);
+    } finally {
+      document.cookie = '_fbp=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      document.cookie = '_fbc=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      resetMetaPixel();
+      Reflect.deleteProperty(window, 'gtag');
+    }
+  });
+
   it('інші напрямки — без попередження, як раніше', async () => {
     const posted = renderModal('Malyn-Zhytomyr-Potiivka');
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
     await submit();
     expect(posted).toHaveLength(1);
+    // кук пікселя нема — міток у запиті теж
+    expect(posted[0]).not.toHaveProperty('fbp');
+    expect(posted[0]).not.toHaveProperty('fbc');
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
     expect(screen.getByText(/Для підтвердження зручно зателефонувати/)).toBeInTheDocument();
   });

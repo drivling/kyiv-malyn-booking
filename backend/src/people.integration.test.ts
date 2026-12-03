@@ -13,7 +13,7 @@ import { syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
 import { peopleSignature } from './people/ingest';
 import { audiencePhones, listPeople, peopleForPhone, peopleOverview, peoplePlaces, personHistory } from './people/admin';
 import { linkBookingVisitor } from './people/site-phone';
-import { forwardToMeta, phonesOfGuests, type MetaEvent } from './people/meta-capi';
+import { browserIdHash, forwardToMeta, keysOfGuests, type MetaEvent } from './people/meta-capi';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 
@@ -105,8 +105,11 @@ test.skipIf(!enabled)('Postgres: події, повтори, підсумки, �
     assert.equal((await prisma.person.findUniqueOrThrow({ where: { id: person.id } })).fullName, 'Олена');
     assert.equal(await linkPhone(prisma, cafe.identity, '12345'), null);
 
-    // Meta (Conversions API): номер гостя закладу береться з Person його людини; події гостя з номером ідуть, чужі — ні
-    assert.deepEqual([...(await phonesOfGuests(prisma, [cafe.identity.externalId, `${P}-nobody`]))], [[cafe.identity.externalId, PHONE]]);
+    // Meta (Conversions API): номер гостя закладу береться з Person його людини, браузери — зі склейок (найновіший
+    // перший); події гостя з номером або зі склеєним браузером ідуть, чужі — ні
+    assert.deepEqual([...(await keysOfGuests(prisma, [cafe.identity.externalId, `${P}-nobody`]))], [
+      [cafe.identity.externalId, { phone: PHONE, webIds: [`${P}-c`, `${P}-a`] }],
+    ]);
     const toMeta: MetaEvent[][] = [];
     const now = new Date();
     const sentCount = await forwardToMeta(
@@ -123,9 +126,10 @@ test.skipIf(!enabled)('Postgres: події, повтори, підсумки, �
     );
     assert.equal(sentCount, 1);
     assert.deepEqual(toMeta[0]!.map((e) => `${e.event_name}:${e.event_id}:${e.custom_data.value}`), [`Purchase:${P}:order:meta:250`]);
-    // заблокований номер у Meta не йде
+    assert.deepEqual(toMeta[0]![0]!.user_data.external_id, [`${P}-c`, `${P}-a`].map(browserIdHash));
+    // людина із заблокованим номером у Meta не йде зовсім — ні номером, ні браузером
     await prisma.person.update({ where: { phoneNormalized: PHONE }, data: { phoneBlockedAt: new Date() } });
-    assert.equal((await phonesOfGuests(prisma, [cafe.identity.externalId])).size, 0);
+    assert.equal((await keysOfGuests(prisma, [cafe.identity.externalId])).size, 0);
     await prisma.person.update({ where: { phoneNormalized: PHONE }, data: { phoneBlockedAt: null } });
   } finally {
     await cleanup(prisma);
