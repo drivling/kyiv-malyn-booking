@@ -32,7 +32,8 @@
   var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
   var META_PIXEL = '1526194683906022';
   var STORE_RE = /^\/m\/([A-Za-z0-9_-]{1,80})/;
-  var HASH_RE = /^[0-9a-f]{64}$/;
+  /** Хеш id браузера (SHA-256, hex) — лише такий іде в маячок */
+  var ID_HASH_RE = /^[0-9a-f]{64}$/;
   /** Скільки щонайбільше чекаємо хеш id (обчислення в браузері, мілісекунди); далі — маячок без нього */
   var HASH_WAIT_MS = 150;
 
@@ -106,7 +107,7 @@
     return (
       'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=MenuHop&noscript=1' +
       (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store[1]) : '') +
-      (idHash && HASH_RE.test(idHash) ? '&ud%5Bexternal_id%5D=' + idHash : '')
+      (idHash && ID_HASH_RE.test(idHash) ? '&ud%5Bexternal_id%5D=' + idHash : '')
     );
   }
 
