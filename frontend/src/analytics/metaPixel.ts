@@ -8,9 +8,16 @@ import { isPrerendering } from '@/utils/prerender';
  * не вантажиться. `VITE_META_PIXEL_ID` у збірці перекриває це: число — свій піксель (і в розробці теж), будь-що
  * інше (`off`) — вимкнути.
  *
- * Що йде в Meta: перегляд сторінки (`PageView`; SPA-переходи рахуємо самі, як і в GA), скан наклейки зупинки
- * (`StickerScan`, лише id зупинки) і «лишив номер» (`Lead`, без самого номера). Адмінка й «Доведе» не відстежуються —
- * ті самі винятки, що в Google Analytics (`gaShouldTrackPath`).
+ * Що йде в Meta: перегляд сторінки (`PageView`; SPA-переходи рахуємо самі, як і в GA) і ті самі дії, з яких
+ * складається історія людини в адмінці «Люди» (Docs/people.md, «Події сайту в рекламних кабінетах»). Власна подія
+ * зветься так само, як вид події в базі, лише ВеликимиЛітерами: `sticker_scan` → `StickerScan`, `sticker_return` →
+ * `StickerReturn`, `ad_shown` → `AdShown`, `arrival_report` → `ArrivalReport`… Два винятки — стандартні події Meta:
+ * «лишив номер» = `Lead`, «забронював маршрутку» = `Schedule`. Параметри — лише службові id (зупинка, маршрут,
+ * назва ролика), без номера й імені.
+ *
+ * Адмінка не відстежується зовсім. «Доведе» — без скрипта Meta й без адреси сторінки (у ній текст питання): названі
+ * події звідти (`AdPage`, `AdPunched`, перегляд вступного ролика, бронювання) йдуть одним запитом-маячком, у якому є
+ * лише назва події та її параметри (`metaBeaconUrl`). Переглядів сторінок «Доведе» в Meta нема.
  */
 type Fbq = ((...args: unknown[]) => void) & { callMethod?: (...args: unknown[]) => void; queue: unknown[][]; loaded: boolean; version: string; push: unknown; disablePushState?: boolean };
 
@@ -70,8 +77,43 @@ export function metaTrackPageView(pathname: string): void {
   ensurePixel()?.('track', 'PageView');
 }
 
-/** Подія Meta: стандартна (`Lead`) чи власна (`StickerScan`). Параметри — лише службові id, без номера й імені */
+const isDovedePath = (pathname: string) => pathname === '/dovede' || pathname.startsWith('/dovede/');
+
+/**
+ * Адреса маячка події: той самий запит, яким піксель працює без скрипта (`<img>` зі сніпета Meta). У ньому лише id
+ * пікселя, назва події та її параметри — адреси сторінки нема.
+ */
+export function metaBeaconUrl(id: string, name: string, params: Record<string, string | number> = {}): string {
+  const cd = Object.entries(params)
+    .map(([k, v]) => `&cd%5B${encodeURIComponent(k)}%5D=${encodeURIComponent(String(v))}`)
+    .join('');
+  return `https://www.facebook.com/tr?id=${id}&ev=${encodeURIComponent(name)}&noscript=1${cd}`;
+}
+
+/** Маячок не чекаємо й не перевіряємо: будь-яка помилка тут людини не стосується */
+function sendBeacon(name: string, params: Record<string, string | number>): void {
+  const id = metaPixelId();
+  if (!id || isPrerendering()) return;
+  try {
+    void fetch(metaBeaconUrl(id, name, params), { method: 'GET', mode: 'no-cors', credentials: 'include', keepalive: true, referrerPolicy: 'no-referrer' }).catch(
+      () => undefined,
+    );
+  } catch {
+    /* без fetch — без події */
+  }
+}
+
+/**
+ * Подія Meta: стандартна (`Lead`, `Schedule`) чи власна (`StickerScan`). Параметри — лише службові id, без номера й
+ * імені. На звичайних сторінках — через піксель; на «Доведе» — маячком без адреси сторінки; в адмінці — нічого.
+ */
 export function metaTrackEvent(name: string, params: Record<string, string | number> = {}, custom = false): void {
-  if (typeof window === 'undefined' || !gaShouldTrackPath(window.location.pathname)) return;
+  if (typeof window === 'undefined') return;
+  const { pathname } = window.location;
+  if (isDovedePath(pathname)) {
+    sendBeacon(name, params);
+    return;
+  }
+  if (!gaShouldTrackPath(pathname)) return;
   ensurePixel()?.(custom ? 'trackCustom' : 'track', name, params);
 }

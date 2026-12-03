@@ -9,6 +9,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { flushOutbox, readOutbox } from '@/pwa/outbox';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import { getKyivDateString } from './kyivTime';
 import { RETURN_GAP_MS, noteStickerVisit, rememberStickerOrigin, returnPage, useStickerReturn } from './stickerReturn';
 
@@ -75,6 +76,15 @@ describe('useStickerReturn', () => {
     expect(posted[0]).toMatchObject({ stopId: 'st_0015', side: 'a', via: 'reload', page: 'transport' });
     expect(String(posted[0].clientId)).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     expect(gtag).toHaveBeenCalledWith('event', 'transport_sticker_return', { stop: 'st_0015', side: 'a', via: 'reload' });
+  });
+
+  it('те саме повернення йде й у піксель Meta — `StickerReturn` з id зупинки', async () => {
+    enableMetaPixel();
+    rememberStickerOrigin({ stopId: 'st_0015', side: 'a' }, T0 - 2 * 60 * 60 * 1000);
+    renderAt('/transport/stop/st_0015?utm_source=reload&utm_medium=qr&utm_campaign=st_0015-a');
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(metaEvents()).toContainEqual(['trackCustom', 'StickerReturn', { stop: 'st_0015', via: 'reload' }]);
+    resetMetaPixel();
   });
 
   it('opening the site another way — «direct»; nothing for people without a sticker or within the same visit', async () => {

@@ -1,3 +1,5 @@
+import { gaTrackEvent } from '@/analytics/googleAnalytics';
+import { metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { markPhoneLeft } from '@/pages/LocalTransportPage/promo/boardPromo';
 import React, { useEffect, useState } from 'react';
@@ -142,6 +144,9 @@ export const BusBookingModal: React.FC<Props> = ({
       });
       // номер уже є — слот акцій на табло його більше не питає
       markPhoneLeft();
+      // бронювання — в рекламні кабінети: лише рейс і кількість місць, без номера й імені
+      gaTrackEvent('booking_submit', { route: schedule.route, seats });
+      metaTrackEvent('Schedule', { content_name: 'bus_booking', route: schedule.route, seats });
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка при створенні бронювання');

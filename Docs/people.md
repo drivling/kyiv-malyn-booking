@@ -50,6 +50,26 @@
 | `AdEvent` | `ad_shown` / `ad_started` / `ad_completed` / `ad_page` / `ad_punched` (`placement`, ролик, пристрій) | `ad:<id>` |
 | `TransportArrivalReport` | `arrival_report` (маршрут, напрямок, час за розкладом, запізнення) | `arrival:<id>` |
 
+### Події сайту в рекламних кабінетах
+
+Кожна подія сайту, що потрапляє в історію людини, у ту саму мить іде з браузера в рекламні кабінети — щоб аудиторію
+(«сканував наклейку», «додивився ролик», «забронював») можна було зібрати просто в Meta чи Google Ads, без номерів:
+
+| Вид у базі | Піксель Meta | Google Analytics |
+|---|---|---|
+| `sticker_scan` | `StickerScan` | `transport_sticker_open` |
+| `sticker_return` | `StickerReturn` | `transport_sticker_return` |
+| `ad_shown` / `ad_started` / `ad_completed` (ролик на табло) | `AdShown` / `AdStarted` / `AdCompleted` | `transport_ad_view` |
+| `ad_shown` … `ad_punched`, `ad_page` («Доведе») | ті самі назви, маячком без адреси сторінки | — (сторінка не відстежується) |
+| `arrival_report` | `ArrivalReport` | `transport_arrival_report` |
+| `phone_left` | `Lead` | `transport_promo_slot` (`action: sent`) |
+| `booking` (модалка на сайті) | `Schedule` | `booking_submit` |
+
+Параметри й правила — `Docs/transport-analytics.md`. Бронювання через бота в кабінети не йде (браузера нема). Події
+закладів LiveShop приходять сервер-сервер, тож у Meta йдуть лише серверним каналом і лише для гостей з номером (нижче,
+«Meta: скани меню й дії гостей закладів»); у Google Analytics їх нема. Щоб дії анонімних гостей меню бачила Meta,
+піксель має стояти на самих сторінках меню (LiveShop).
+
 ## POST /people/events (LiveShop → сюди)
 
 Підпис спільним секретом `PEOPLE_INGEST_SECRET` (однаковий у двох проєктах Railway):

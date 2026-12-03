@@ -865,9 +865,16 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
 - **Meta pixel** (`src/analytics/metaPixel.ts`, `MetaPixelTracker`; `Docs/transport-analytics.md`): the owner's pixel id
   (`META_PIXEL_ID`) is in the repository like the GA id and works in production builds only — never in dev, unit tests
   or e2e. The build variable `VITE_META_PIXEL_ID` overrides it (a number = that pixel, also in dev; `off` = no pixel).
-  It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends only `PageView`
-  (one per path), `StickerScan` and `Lead` (phone left in the promo slot); auto-events are disabled (`autoConfig`
-  false) and `/admin`, `/dovede` are excluded like in GA. A new Meta event goes through `metaTrackEvent` and into the doc.
+  It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends `PageView` (one per path) and
+  every site action that lands in a person's history in «Люди», named like the people-base kind in PascalCase:
+  `StickerScan`, `StickerReturn`, `AdShown` / `AdStarted` / `AdCompleted` / `AdPage` / `AdPunched` (`ads/adEvents.ts`
+  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`; two standard events —
+  `Lead` (phone left in the promo slot) and `Schedule` (bus booking, with GA4 `booking_submit`). Auto-events are disabled
+  (`autoConfig` false); `/admin` is never tracked. `/dovede` gets no Meta script, no `PageView` and nothing in GA (its
+  URL holds the question text): `metaTrackEvent` called there sends one beacon with the event name and params only
+  (`metaBeaconUrl`, no page address). A new people-base kind = a `metaTrackEvent` call where it happens and a row in the
+  tables of `Docs/transport-analytics.md` and `Docs/people.md` («Події сайту в рекламних кабінетах»); tests read the
+  queued calls through `src/test/metaPixelProbe.ts`.
   The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuOpen` beacon from
   `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script, the
   redirect never waits; a test keeps the id equal in the page, the SPA and the backend), and venue guests' actions from

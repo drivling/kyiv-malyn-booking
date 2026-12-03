@@ -47,17 +47,34 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `transport_data_download` | «Завантажити розклад (GTFS)» / «Дані у JSON» у блоці «Дані відкриті» на `/transport/scheme` (`Docs/transport-open-data-2026-10.md`) | `format: gtfs \| json` |
 | `transport_prefs` | «Налаштування на цьому пристрої» у тому самому блоці (`transportPrefs.ts`, фаза 4.3): файл збережено, відновлено з файлу, очищено дані на пристрої | `action: export \| import \| clear`, `count` (частих зупинок у файлі / прибраних ключів) |
 | `transport_promo_slot` | слот акцій на табло зупинки (`promo/BoardPromoSlot.tsx`, `Docs/people.md` «Номер із сайту»): показано, розгорнуто форму номера, номер збережено, пропозицію закрито. Сам номер у GA не йде | `action: shown \| open \| sent \| dismiss`, `stop` |
+| `transport_ad_view` | повноекранний ролик перед табло зупинки після скану наклейки (`src/ads/adEvents.ts`: тизер «Доведе», вітання міста, «Тисяча крапок»): показано, почали дивитись, додивились. З «Доведе» подія не йде (сторінка не відстежується) | `action: shown \| started \| completed`, `video` (назва ролика), `stop` |
+| `booking_submit` | заявку на маршрутку з модалки бронювання прийнято сервером (`MizhgorodskiPage/BusBookingModal.tsx`). Номер і імʼя в GA не йдуть; з «Доведе» подія не йде | `route` (код рейсу), `seats` |
 | `transport_outbox` | запис із табло пройшов через чергу без мережі (`src/pwa/outbox.ts`, `Docs/transport-offline-writes-2026-10.md`): став у чергу, надіслано з черги, сервер відкинув (4xx), викинуто після 10 спроб | `kind: sticker-scan \| sticker-return \| arrival-report`, `result: queued \| sent \| rejected \| dropped` |
 
 Перегляди сторінок — `page_view` з `GoogleAnalyticsTracker` (SPA-навігація), окремо від цієї таблиці.
 
 Піксель Meta (`src/analytics/metaPixel.ts`; id пікселя власника `META_PIXEL_ID` лежить у коді й працює лише в
-продакшен-збірці, змінна збірки `VITE_META_PIXEL_ID` його підміняє або вимикає значенням `off`) отримує лише три події: `PageView` — один на сторінку (зміна шляху; зміна рядка запиту не рахується),
-`StickerScan` (власна подія, параметр `stop`) — разом із `transport_sticker_open`, і `Lead` (`content_name:
-board_phone`) — коли людина лишила номер у слоті акцій. Автоподії пікселя (натиски кнопок, метадані сторінок) вимкнено;
-адмінка й «Доведе» не відстежуються — ті самі винятки, що в GA (`gaShouldTrackPath`). Номер, імʼя й наш id браузера в
-Meta не йдуть. Той самий піксель отримує ще скан меню закладу зі сторінки переходу `hop.html` і, з сервера, дії гостей
-закладів з відомим номером — `Docs/people.md`, «Meta: скани меню й дії гостей закладів».
+продакшен-збірці, змінна збірки `VITE_META_PIXEL_ID` його підміняє або вимикає значенням `off`) отримує `PageView` —
+один на сторінку (зміна шляху; зміна рядка запиту не рахується) — і ті самі дії, з яких складається історія людини в
+адмінці «Люди». Власна подія зветься як вид події в базі людей, лише ВеликимиЛітерами:
+
+| Подія Meta | Вид у базі людей | Коли | Параметри |
+|---|---|---|---|
+| `StickerScan` | `sticker_scan` | разом із `transport_sticker_open` | `stop` |
+| `StickerReturn` | `sticker_return` | разом із `transport_sticker_return` | `stop`, `via` |
+| `AdShown` / `AdStarted` / `AdCompleted` | `ad_shown` / `ad_started` / `ad_completed` | ролик перед табло (разом із `transport_ad_view`) і вступний ролик «Доведе» | `placement: sticker \| dovede`, `video`, `stop` |
+| `AdPage` / `AdPunched` | `ad_page` / `ad_punched` | відкрив «Доведе» з доступом / прокомпостував талон | `placement: dovede`, `video` |
+| `ArrivalReport` | `arrival_report` | разом із `transport_arrival_report` | `kind`, `route`, `stop` |
+| `Lead` (стандартна) | `phone_left` | людина лишила номер у слоті акцій | `content_name: board_phone` |
+| `Schedule` (стандартна) | `booking` | разом із `booking_submit` | `content_name: bus_booking`, `route`, `seats` |
+
+Автоподії пікселя (натиски кнопок, метадані сторінок) вимкнено. Адмінка не відстежується зовсім. «Доведе» — без
+скрипта Meta, без `PageView` і без адреси сторінки (у ній текст питання): названі події звідти йдуть одним
+запитом-маячком, у якому є лише назва події та параметри (`metaBeaconUrl`); Meta впізнає людину за власною cookie,
+тож у Safari такий маячок нічого не дає. У GA з «Доведе» не йде нічого (`gaShouldTrackPath`). Номер, імʼя, назви
+зупинок і наш id браузера в Meta не йдуть. Той самий піксель отримує ще скан меню закладу зі сторінки переходу
+`hop.html` і, з сервера, дії гостей закладів з відомим номером — `Docs/people.md`, «Meta: скани меню й дії гостей
+закладів». Нова подія в базі людей = рядок у цій таблиці й виклик `metaTrackEvent` там, де вона стається.
 `transport_sticker_open`, `transport_sticker_return` і `transport_arrival_report` фіксують дію людини в момент дії —
 і тоді, коли запис лише став у чергу без мережі; чи дійшов він до бази, видно з `transport_outbox`.
 

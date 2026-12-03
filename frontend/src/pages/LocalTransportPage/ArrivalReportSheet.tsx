@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
+import { metaTrackEvent } from '@/analytics/metaPixel';
 import { newOutboxId, sendOrQueue } from '@/pwa/outbox';
 import type { ArrivalReportBody, ArrivalReportKind } from '@/types';
 import {
@@ -90,6 +91,7 @@ export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose }
     try {
       const sent = await sendOrQueue('arrival-report', body, key);
       gaTrackEvent('transport_arrival_report', { route_id: target.routeId, kind, source: target.source });
+      metaTrackEvent('ArrivalReport', { kind, route: target.routeId, stop: target.stopId }, true);
       if (sent.queued) {
         setPhase({ step: 'queued', text: queuedArrivalText(kind, target.scheduledTime, getKyivMinutesNow(), extra.minutesAgo ?? 0) });
         return;

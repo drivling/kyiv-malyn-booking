@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import type { Schedule } from '@/types';
 import { BusBookingModal } from './BusBookingModal';
 
@@ -78,6 +79,23 @@ describe('BusBookingModal', () => {
     expect(after).toHaveTextContent('Місце ще не заброньоване');
     expect(after).toHaveTextContent('Зателефонуйте, щоб забронювати місце');
     expect(screen.queryByText(/Для підтвердження зручно зателефонувати/)).not.toBeInTheDocument();
+  });
+
+  it('бронювання йде в рекламні кабінети: Google Analytics `booking_submit` і подія Meta `Schedule` — рейс і місця, без номера й імені', async () => {
+    const gtag = vi.fn();
+    window.gtag = gtag;
+    enableMetaPixel();
+    try {
+      renderModal('Malyn-Zhytomyr-Potiivka');
+      expect(gtag).not.toHaveBeenCalled();
+      await submit();
+      expect(gtag).toHaveBeenCalledWith('event', 'booking_submit', { route: 'Malyn-Zhytomyr-Potiivka', seats: 1 });
+      expect(metaEvents()).toEqual([['track', 'Schedule', { content_name: 'bus_booking', route: 'Malyn-Zhytomyr-Potiivka', seats: 1 }]]);
+      expect(JSON.stringify([gtag.mock.calls, metaEvents()])).not.toMatch(/0501234567|Петренко/);
+    } finally {
+      resetMetaPixel();
+      Reflect.deleteProperty(window, 'gtag');
+    }
   });
 
   it('інші напрямки — без попередження, як раніше', async () => {
