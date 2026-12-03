@@ -77,6 +77,22 @@ describe('/about на різних доменах', () => {
     expect(retention?.textContent).toContain('до 30 днів');
   });
 
+  test('політика каже те, що сайт робить: піксель Meta, номер із сайту і хеш номера разом із бронюванням', () => {
+    // Сайт шле події в Meta (analytics/metaPixel.ts, backend people/meta-capi.ts) і привʼязує номер до браузера
+    // (people/site-phone.ts). Поки це так, ці абзаци мають бути на сторінці — файл уже раз замінили старою версією.
+    const { container } = renderOn('malin.kiev.ua');
+    const text = (id: string) => container.querySelector(`#${id}`)?.textContent ?? '';
+    expect(text('privacy-ads')).toContain('піксель Meta');
+    expect(text('privacy-ads')).toContain('SHA-256');
+    expect(text('privacy-ads-booking')).toContain('бронюєте маршрутку');
+    expect(text('privacy-ads-booking')).toContain('хешем (SHA-256) вашого номера');
+    expect(text('privacy-ads-venue')).toContain('меню закладу-партнера');
+    expect(text('privacy-visitor-phone')).toContain('коли ви самі лишаєте номер телефону');
+    expect(text('privacy-promo-optout')).toContain('/deleteme');
+    // і жодного твердження, що анонімний ідентифікатор ніколи не повʼязаний з номером
+    expect(container.textContent).not.toContain('Він не повʼязаний з вашим імʼям, телефоном чи акаунтом');
+  });
+
   test('абзац «працює без мережі»: дані — відносно, кейс і ліцензія — на own-net.com', () => {
     const { container } = renderOn('korosten.kiev.ua');
     const paragraph = screen.getByText(/працює без мережі/).closest('p');
