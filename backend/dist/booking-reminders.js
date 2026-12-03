@@ -9,6 +9,7 @@ exports.runDueBookingReminders = runDueBookingReminders;
 exports.sendManualReminders = sendManualReminders;
 const viber_listing_expiry_1 = require("./viber-listing-expiry");
 const telegram_1 = require("./telegram");
+const telegram_log_1 = require("./telegram-log");
 const MIN = 60000;
 exports.EVENING_HOUR = 20;
 exports.MORNING_HOUR = 8;
@@ -126,7 +127,7 @@ async function claimAndSend(prisma, deps, booking, kind, counters) {
         await prisma.bookingReminder.update({ where: { id: claimId }, data: { delivered: d.delivered } }).catch(() => undefined);
     }
     catch (error) {
-        console.error(`❌ Не вдалося надіслати нагадування ${kind} для booking #${booking.id}:`, error);
+        console.error(`❌ Не вдалося надіслати нагадування ${kind} для booking #${booking.id}:`, (0, telegram_log_1.describeBotError)(error));
         counters.failed++;
     }
 }

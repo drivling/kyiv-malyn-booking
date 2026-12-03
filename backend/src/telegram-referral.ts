@@ -22,6 +22,7 @@ import {
   REFERRAL_PERSON_TOTAL_WARN_UAH,
   REFERRAL_REWARD_UAH,
 } from './referral';
+import { describeBotError } from './telegram-log';
 
 export type ReferralFlowState = {
   state: 'referral_flow';
@@ -653,7 +654,7 @@ async function processRideProofPhoto(
           fbCaption
         ) as unknown as TelegramBot.InlineKeyboardMarkup,
       })
-      .catch((err) => console.error('FB share prompt:', err));
+      .catch((err) => console.error('FB share prompt:', describeBotError(err)));
 
     if (notifyAdmin && proof.photoStartFileId) {
       const parts = [

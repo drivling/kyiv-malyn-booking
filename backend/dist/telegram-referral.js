@@ -17,6 +17,7 @@ exports.handleRideProofPhoto = handleRideProofPhoto;
 exports.remindRideProofExpectsPhoto = remindRideProofExpectsPhoto;
 exports.buildReferralHelpSection = buildReferralHelpSection;
 const referral_1 = require("./referral");
+const telegram_log_1 = require("./telegram-log");
 exports.referralFlowStateMap = new Map();
 exports.rideProofFlowStateMap = new Map();
 const FLOW_TTL_MS = 30 * 60 * 1000;
@@ -444,7 +445,7 @@ async function processRideProofPhoto(bot, prisma, chatId, personId, photoFileId,
             parse_mode: 'HTML',
             reply_markup: (0, referral_1.buildFacebookShareInlineKeyboard)(referralLink, fbCaption),
         })
-            .catch((err) => console.error('FB share prompt:', err));
+            .catch((err) => console.error('FB share prompt:', (0, telegram_log_1.describeBotError)(err)));
         if (notifyAdmin && proof.photoStartFileId) {
             const parts = [
                 `📷 <b>Нове підтвердження поїздки #${flow.proofId}</b>`,

@@ -18,6 +18,7 @@ const viber_parser_1 = require("./viber-parser");
 const viber_listing_merge_1 = require("./viber-listing-merge");
 const telegram_1 = require("./telegram");
 const notification_queue_1 = require("./notification-queue");
+const telegram_log_1 = require("./telegram-log");
 /** Нормалізація перед хешем: пробіли/переноси не змінюють ідентичність повідомлення. */
 function normalizeRawForHash(raw) {
     return raw
@@ -89,7 +90,7 @@ async function ingestRawListing(prisma, input, deps = {}) {
             notes: listing.notes,
             priceUah: listing.priceUah ?? undefined,
             source: listing.source,
-        }).catch((err) => console.error('Telegram Viber notify:', err));
+        }).catch((err) => console.error('Telegram Viber notify:', (0, telegram_log_1.describeBotError)(err)));
         if (listing.phone && listing.phone.trim()) {
             (0, telegram_1.sendViberListingConfirmationToUser)(listing.phone, {
                 id: listing.id,
@@ -99,7 +100,7 @@ async function ingestRawListing(prisma, input, deps = {}) {
                 seats: listing.seats,
                 listingType: listing.listingType,
                 priceUah: listing.priceUah ?? undefined,
-            }).catch((err) => console.error('Telegram Viber user notify:', err));
+            }).catch((err) => console.error('Telegram Viber user notify:', (0, telegram_log_1.describeBotError)(err)));
         }
         // Порядок job-ів = порядок id: спершу ім'я (щоб у розсилці був не «Водій»), потім перетини
         if (!listing.senderName?.trim() && listing.phone?.trim()) {

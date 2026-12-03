@@ -14,6 +14,7 @@ import { isTelegramBotBlockedByUserError } from '../telegram-bot-blocked';
 import { getScenarioKeysForProfile, PROMO_NOT_FOUND_SENTINEL } from '../index-helpers';
 import { runPhoneCheckForPhone, type PhoneCheckResult } from '../phonecheck';
 import { requireAdmin } from '../middleware/require-admin';
+import { describeBotError } from '../telegram-log';
 
 type ViberClientBehavior = {
   phoneNormalized: string;
@@ -480,7 +481,7 @@ r.post('/admin/viber-analytics/send-person-promo', requireAdmin, async (req, res
           });
           console.log(`ℹ️ send-person-promo: chat not found для ${phone}, прив'язку Telegram скинуто, пробуємо особистий акаунт`);
         } else if (!isChatNotFound && !isBlocked) {
-          console.error('❌ send-person-promo (bot):', err);
+          console.error('❌ send-person-promo (bot):', describeBotError(err));
           return res.status(500).json({ success: false, sentVia: 'bot' as const, error: msg });
         } else if (isBlocked) {
           console.log(`ℹ️ send-person-promo: бот заблоковано для ${phone}, пробуємо особистий акаунт`);

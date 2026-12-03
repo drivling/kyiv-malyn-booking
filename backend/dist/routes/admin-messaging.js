@@ -11,6 +11,7 @@ const index_helpers_1 = require("../index-helpers");
 const require_admin_1 = require("../middleware/require-admin");
 const telegram_bot_blocked_1 = require("../telegram-bot-blocked");
 const revoke_telegram_bot_1 = require("../revoke-telegram-bot");
+const telegram_log_1 = require("../telegram-log");
 function buildChannelPromoMessage() {
     const links = (0, telegram_1.getTelegramScenarioLinks)();
     return `
@@ -136,7 +137,7 @@ function createAdminMessagingRouter(deps) {
                                 console.error(`❌ revokeTelegramBotForPerson person #${p.id}:`, clearErr);
                             }
                         }
-                        console.error(`❌ send-telegram-reminders person #${p.id}:`, err);
+                        console.error(`❌ send-telegram-reminders person #${p.id}:`, (0, telegram_log_1.describeBotError)(err));
                         failed++;
                     }
                 }
@@ -213,7 +214,7 @@ function createAdminMessagingRouter(deps) {
                                 console.error(`❌ revokeTelegramBotForPerson person #${p.id}:`, clearErr);
                             }
                         }
-                        console.error(`❌ send-referral-promo person #${p.id}:`, err);
+                        console.error(`❌ send-referral-promo person #${p.id}:`, (0, telegram_log_1.describeBotError)(err));
                         failed++;
                     }
                 }

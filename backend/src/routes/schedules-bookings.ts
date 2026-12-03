@@ -38,6 +38,7 @@ import { isPhoneOnlyBooking, phoneOnlyNoticeText } from '../phone-booking';
 import { linkBookingVisitor, siteClientId } from '../people/site-phone';
 import { peoplePhone } from '../people/store';
 import { metaSenderFromEnv, sendSiteEvent, siteBrowserOf, siteMetaEvent, type MetaSender } from '../people/meta-capi';
+import { describeBotError } from '../telegram-log';
 
 async function buildAvailabilityPayload(
   prisma: PrismaClient,
@@ -885,7 +886,7 @@ export function createSchedulesBookingsRouter(deps: {
           });
         }
       } catch (error) {
-        console.error('Помилка відправки Telegram повідомлення:', error);
+        console.error('Помилка відправки Telegram повідомлення:', describeBotError(error));
       }
     }
 

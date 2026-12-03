@@ -16,6 +16,7 @@ import { getTelegramReminderWhere, getChannelPromoWhere, PROMO_NOT_FOUND_SENTINE
 import { requireAdmin } from '../middleware/require-admin';
 import { isTelegramBotBlockedByUserError } from '../telegram-bot-blocked';
 import { revokeTelegramBotForPerson } from '../revoke-telegram-bot';
+import { describeBotError } from '../telegram-log';
 
 function buildChannelPromoMessage(): string {
   const links = getTelegramScenarioLinks();
@@ -151,7 +152,7 @@ r.post('/admin/send-telegram-reminders', requireAdmin, async (req, res) => {
               console.error(`❌ revokeTelegramBotForPerson person #${p.id}:`, clearErr);
             }
           }
-          console.error(`❌ send-telegram-reminders person #${p.id}:`, err);
+          console.error(`❌ send-telegram-reminders person #${p.id}:`, describeBotError(err));
           failed++;
         }
       }
@@ -225,7 +226,7 @@ r.post('/admin/send-referral-promo', requireAdmin, async (req, res) => {
               console.error(`❌ revokeTelegramBotForPerson person #${p.id}:`, clearErr);
             }
           }
-          console.error(`❌ send-referral-promo person #${p.id}:`, err);
+          console.error(`❌ send-referral-promo person #${p.id}:`, describeBotError(err));
           failed++;
         }
       }

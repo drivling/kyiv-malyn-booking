@@ -17,6 +17,7 @@ import {
   startOfLocalDay,
   type InlineListingRow,
 } from './inline-listings';
+import { describeBotError } from './telegram-log';
 
 export const INLINE_QUERY_PREFIX = {
   REF_SHARE: REFERRAL_INLINE_QUERY_PREFIX,
@@ -414,7 +415,7 @@ export async function handleInlineQuery(
     }
     logInlineQueryHandled(queryId, query.from.id, matched.kind, resultCount, Date.now() - started);
   } catch (e) {
-    console.error('❌ handleInlineQuery:', matched.kind, e);
+    console.error('❌ handleInlineQuery:', matched.kind, describeBotError(e));
     try {
       await bot.answerInlineQuery(queryId, [], { cache_time: 0 });
     } catch {

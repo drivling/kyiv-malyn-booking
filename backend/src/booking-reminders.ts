@@ -21,6 +21,7 @@ import {
   type TripReminderDelivery,
   type TripReminderWhen,
 } from './telegram';
+import { describeBotError } from './telegram-log';
 
 export type ReminderKind = 'evening' | 'morning' | 'soon_120' | 'soon_30';
 
@@ -188,7 +189,7 @@ async function claimAndSend(
     else counters.skipped++; // немає Telegram і платний SMS не пройшов/вимкнено
     await prisma.bookingReminder.update({ where: { id: claimId }, data: { delivered: d.delivered } }).catch(() => undefined);
   } catch (error) {
-    console.error(`❌ Не вдалося надіслати нагадування ${kind} для booking #${booking.id}:`, error);
+    console.error(`❌ Не вдалося надіслати нагадування ${kind} для booking #${booking.id}:`, describeBotError(error));
     counters.failed++;
   }
 }

@@ -687,6 +687,11 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
 ### External integrations invoked from the backend
 
 - Telegram Bot API via `node-telegram-bot-api` (`TELEGRAM_BOT_TOKEN`) for the booking/lunch bot.
+  **Never pass a bot error object to `console.*`.** The library's errors carry the whole HTTP request, and its URL
+  holds the bot token (`cause.options.url` on network errors, `response.req._header` on Telegram's own answers), so
+  `console.error('…', err)` writes the token to the Railway logs. An error that can come from a `bot.*` call is
+  logged only as `describeBotError(err)` (`backend/src/telegram-log.ts`: one line — message, code, HTTP status,
+  the token replaced by `bot<redacted>`).
 - A separate Telethon "userbot" session (`backend/telegram-user/`, Python) for one-off actions the bot
   API can't do (DMing users who haven't started the bot) — invoked from Node via `spawn`, queued
   through a single-flight exclusive-session lock in `telegram.ts` that also pauses the lunch listener

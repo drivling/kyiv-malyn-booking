@@ -23,6 +23,7 @@ const phone_booking_1 = require("../phone-booking");
 const site_phone_1 = require("../people/site-phone");
 const store_1 = require("../people/store");
 const meta_capi_1 = require("../people/meta-capi");
+const telegram_log_1 = require("../telegram-log");
 async function buildAvailabilityPayload(prisma, schedule, date) {
     if (schedule.vehicleType === 'elektrichka') {
         return {
@@ -774,7 +775,7 @@ function createSchedulesBookingsRouter(deps) {
                 }
             }
             catch (error) {
-                console.error('Помилка відправки Telegram повідомлення:', error);
+                console.error('Помилка відправки Telegram повідомлення:', (0, telegram_log_1.describeBotError)(error));
             }
         }
         // База людей (Docs/people.md): номер із форми — номер людини цього браузера. Бронювання від цього не залежить
