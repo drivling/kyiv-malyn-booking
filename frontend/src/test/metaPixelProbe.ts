@@ -19,7 +19,7 @@ export function resetMetaPixel(): void {
   document.head.querySelectorAll('script[src*="connect.facebook.net"]').forEach((s) => s.remove());
 }
 
-/** Події, що пішли б у Meta: `['trackCustom', 'StickerReturn', {…}]`, `['track', 'Schedule', {…}]` */
+/** Події, що пішли б у Meta з браузера: `['trackCustom', 'StickerReturn', {…}]`, `['track', 'PageView']` */
 export function metaEvents(): unknown[][] {
   return (window.fbq?.queue ?? []).map((args) => Array.from(args as ArrayLike<unknown>)).filter((a) => a[0] === 'track' || a[0] === 'trackCustom');
 }

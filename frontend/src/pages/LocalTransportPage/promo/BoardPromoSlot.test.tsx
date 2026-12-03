@@ -1,6 +1,7 @@
 /**
  * Слот акцій на табло: один рядок → форма з номером і згодою → номер іде на сервер з id браузера й зупинкою;
- * після цього слот більше не питає. Закрита пропозиція не показується, статичний HTML її не має.
+ * після цього слот більше не питає. Закрита пропозиція не показується, статичний HTML її не має. Подію `Lead` у Meta
+ * шле сервер (з хешем номера) — браузер її не шле, лише передає серверу мітки пікселя з кук.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -9,6 +10,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import { BoardPromoSlot } from './BoardPromoSlot';
 import { shouldOfferPhone } from './boardPromo';
 
@@ -70,6 +72,24 @@ describe('BoardPromoSlot', () => {
     unmount();
     renderSlot();
     await waitFor(() => expect(screen.queryByRole('complementary')).not.toBeInTheDocument());
+  });
+
+  it('подію Meta про залишений номер браузер не шле: вона йде з сервера, а в запит їдуть мітки пікселя з кук', async () => {
+    enableMetaPixel();
+    document.cookie = '_fbp=fb.1.1764750000000.1234567890';
+    try {
+      const bodies = mockPhone();
+      renderSlot();
+      await userEvent.click(await screen.findByRole('button', { name: 'Залишити номер' }));
+      await userEvent.type(screen.getByRole('textbox', { name: /Ваш номер/ }), '0679551952');
+      await userEvent.click(screen.getByRole('button', { name: 'Залишити номер' }));
+      expect(await screen.findByText('Дякуємо! Номер збережено.')).toBeInTheDocument();
+      expect(bodies).toEqual([{ clientId: CLIENT, phone: '380679551952', stopId: 'st_0019', fbp: 'fb.1.1764750000000.1234567890', consent: true }]);
+      expect(metaEvents()).toEqual([]);
+    } finally {
+      document.cookie = '_fbp=; expires=Thu, 01 Jan 1970 00:00:00 GMT';
+      resetMetaPixel();
+    }
   });
 
   it('не той номер — підказка без запиту; помилка сервера — її текст, форма лишається', async () => {

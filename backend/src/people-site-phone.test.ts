@@ -1,15 +1,18 @@
 /**
  * Номер із сайту без бази (Docs/people.md, «Номер із сайту»): розбір тіла POST /people/phone, обмежувач спроб,
  * відповіді маршруту (400 без згоди чи з не тим номером, 201, 429) і що саме пишеться — номер людини й подія
- * `phone_left` зі згодою; привʼязка номера з бронювання. Справжній Postgres — people.integration.test.ts.
+ * `phone_left` зі згодою; привʼязка номера з бронювання; збережений номер іде в Meta подією `Lead` з хешем номера
+ * (people/meta-capi.ts). Справжній Postgres — people.integration.test.ts.
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
-import { PHONE_CONSENT_VERSION, createAttemptLimiter, leaveSitePhone, linkBookingVisitor, parsePhoneLeft, siteClientId } from './people/site-phone';
+import { PHONE_CONSENT_VERSION, createAttemptLimiter, leaveSitePhone, linkBookingVisitor, parsePhoneLeft, phoneLeftEventId, siteClientId } from './people/site-phone';
+import { browserIdHash, type MetaEvent } from './people/meta-capi';
 
 const CLIENT = 'aa11bb22-cc33-dd44-ee55-ff6677889900';
 
@@ -117,4 +120,51 @@ test('POST /people/phone: 400 без згоди чи з не тим номеро
   assert.match(limited.body.error, /Забагато спроб/);
   // інший браузер з тієї самої адреси — ще в межах
   await post({ clientId: 'bb22cc33-dd44-ee55-ff66-778899001122', phone: '0679551952', consent: true }).expect(201);
+});
+
+const sha = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
+
+test('POST /people/phone: збережений номер іде в Meta подією Lead з хешем номера; заблокований і без відправника — ні', async () => {
+  const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  const FBP = 'fb.1.1764750000000.1234567890';
+  const sent: MetaEvent[][] = [];
+  let resolve!: () => void;
+  const got = new Promise<void>((r) => (resolve = r));
+  const metaSend = async (events: MetaEvent[]) => {
+    sent.push(events);
+    resolve();
+    return { sent: events.length };
+  };
+  const post = (server: Awaited<ReturnType<typeof listenLocal>>, body: object) =>
+    request(server).post('/people/phone').set('User-Agent', UA).set('Origin', 'https://korosten.kiev.ua').send(body);
+
+  const now = new Date('2026-12-03T10:00:00Z');
+  const server = await listenLocal(createApp({ prisma: fakeDb(null).db, adminPassword: 'people-phone-test', metaSend }));
+  await post(server, { clientId: CLIENT, phone: '067 955 19 52', consent: true, stopId: 'st_1001', city: 'Korosten', fbp: FBP, fbc: 'not-a-cookie' }).expect(201);
+  await got;
+  assert.equal(sent.length, 1);
+  const [ev] = sent[0]!;
+  assert.equal(ev!.event_name, 'Lead');
+  assert.equal(ev!.action_source, 'website');
+  assert.equal(ev!.event_source_url, 'https://korosten.kiev.ua/');
+  // id події — з хешем id браузера й київською добою: повтор за ту саму добу Meta не порахує двічі
+  assert.match(ev!.event_id, new RegExp(`^phone_left:${browserIdHash(CLIENT)}:\\d{4}-\\d{2}-\\d{2}$`));
+  assert.equal(phoneLeftEventId(CLIENT, now), `phone_left:${CLIENT}:2026-12-03`);
+  assert.deepEqual(ev!.user_data, { ph: [sha('380679551952')], external_id: [browserIdHash(CLIENT)], client_user_agent: UA, fbp: FBP });
+  assert.deepEqual(ev!.custom_data, { content_name: 'board_phone' });
+  // ні самого номера, ні самого id браузера, ні зупинки
+  assert.ok(!JSON.stringify(ev).includes('679551952'));
+  assert.ok(!JSON.stringify(ev).includes(CLIENT));
+  assert.ok(!JSON.stringify(ev).includes('st_1001'));
+
+  // заблокований номер: відповідь та сама, у Meta — нічого
+  const blocked = await listenLocal(createApp({ prisma: fakeDb({ id: 5, fullName: 'А', phoneBlockedAt: new Date() }).db, adminPassword: 'people-phone-test', metaSend }));
+  await post(blocked, { clientId: CLIENT, phone: '0679551952', consent: true }).expect(201);
+  // не та форма — теж нічого
+  await post(blocked, { clientId: CLIENT, phone: '0679551952' }).expect(400);
+  // канал вимкнено: форма працює як раніше
+  const off = await listenLocal(createApp({ prisma: fakeDb(null).db, adminPassword: 'people-phone-test', metaSend: null }));
+  await post(off, { clientId: CLIENT, phone: '0679551952', consent: true }).expect(201);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sent.length, 1);
 });

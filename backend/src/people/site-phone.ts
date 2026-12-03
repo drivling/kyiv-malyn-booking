@@ -65,6 +65,12 @@ const web = (clientId: string): Identity => ({ source: 'web', externalId: client
 const KYIV_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /**
+ * Id події «лишив номер»: одна на браузер за київську добу. `browser` — id браузера сайту (база людей) або його хеш
+ * (Meta, people/meta-capi.ts: сам id браузера туди не йде, і в id події теж).
+ */
+export const phoneLeftEventId = (browser: string, now = new Date()) => `phone_left:${browser}:${KYIV_DAY.format(now)}`;
+
+/**
  * Людина лишила номер у слоті акцій на табло: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
  * `phone_left` (одна на браузер за київську добу) зі згодою. Повертає id людини або null, коли номер заблоковано
  * (тоді не збережено нічого).
@@ -77,7 +83,7 @@ export async function leaveSitePhone(db: PrismaClient, input: PhoneLeft & { city
       identity: web(input.clientId),
       source: 'web',
       kind: 'phone_left',
-      externalEventId: `phone_left:${input.clientId}:${KYIV_DAY.format(now)}`,
+      externalEventId: phoneLeftEventId(input.clientId, now),
       occurredAt: now,
       cityCode: input.cityCode,
       ...(input.stopId ? { placeType: 'stop' as const, placeId: input.stopId } : {}),

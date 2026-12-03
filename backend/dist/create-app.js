@@ -107,7 +107,7 @@ function createApp(deps) {
     app.use((0, admin_maintenance_1.createAdminMaintenanceRouter)({ prisma }));
     // Один ключ підпису Telegram Login для всіх особистих маршрутів
     const telegramBotToken = deps.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN ?? null;
-    app.use((0, schedules_bookings_1.createSchedulesBookingsRouter)({ prisma, telegramBotToken }));
+    app.use((0, schedules_bookings_1.createSchedulesBookingsRouter)({ prisma, telegramBotToken, ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     app.use((0, trip_points_1.createTripPointsRouter)({ prisma }));
     app.use((0, trip_routes_1.createTripRoutesRouter)({ prisma }));
     app.use((0, user_profile_1.createUserProfileRouter)({

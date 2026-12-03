@@ -12,7 +12,8 @@ exports.createPeopleRouter = createPeopleRouter;
  * - POST /people/phone — відвідувач сайту лишив номер у слоті акцій на табло зупинки (people/site-phone.ts):
  *   `{ clientId, phone, consent: true, stopId?, city? }`. Номер стає номером людини цього браузера, в історії — подія
  *   `phone_left` зі згодою. 400 — без згоди, id браузера чи з не тим номером; 429 — забагато спроб; заблокований
- *   номер відповідає як звичайний, але ніде не зберігається.
+ *   номер відповідає як звичайний, але ніде не зберігається. Збережений номер іде в Meta подією `Lead` з хешем номера
+ *   (people/meta-capi.ts, `siteMetaEvent`), якщо на сервері є `META_CAPI_TOKEN`; тіло може нести мітки пікселя `fbp` / `fbc`.
  * - вкладка «Люди» (лише адмін, people/admin.ts): GET /admin/people (список), /admin/people/overview (плитки й розподіли
  *   першого візиту), /admin/people/places (усі місця бази з назвами — список фільтра «Місце»), /admin/people/:id
  *   (картка з історією), /admin/people/audience.csv?format=google|meta (хешовані номери відфільтрованих людей).
@@ -96,8 +97,22 @@ function createPeopleRouter(deps) {
                 return;
             }
             // заблокований номер: відповідь та сама, щоб форма не підказувала, чий номер заблоковано
-            await (0, site_phone_1.leaveSitePhone)(deps.prisma, { ...left, cityCode });
+            const at = new Date();
+            const saved = await (0, site_phone_1.leaveSitePhone)(deps.prisma, { ...left, cityCode }, at);
             res.status(201).json({ ok: true });
+            // людина сама лишила номер для акцій — у Meta подія `Lead` з хешем номера (заблокований номер не йде нікуди)
+            if (saved !== null) {
+                (0, meta_capi_1.sendSiteEvent)(metaSend, () => (0, meta_capi_1.siteMetaEvent)({
+                    name: 'Lead',
+                    // id події для Meta — з хешем id браузера (тим самим, що в `external_id`), не з самим id
+                    eventId: (0, site_phone_1.phoneLeftEventId)((0, meta_capi_1.browserIdHash)(left.clientId), at),
+                    at,
+                    phone: left.phone,
+                    clientId: left.clientId,
+                    browser: (0, meta_capi_1.siteBrowserOf)(req.headers, req.body),
+                    custom: { content_name: 'board_phone' },
+                }));
+            }
         }
         catch (e) {
             next(e);

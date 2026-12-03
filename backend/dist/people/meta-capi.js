@@ -8,6 +8,10 @@ exports.metaCapiConfig = metaCapiConfig;
 exports.metaEventFor = metaEventFor;
 exports.keysOfGuests = keysOfGuests;
 exports.metaEventsOf = metaEventsOf;
+exports.siteSourceUrl = siteSourceUrl;
+exports.siteBrowserOf = siteBrowserOf;
+exports.siteMetaEvent = siteMetaEvent;
+exports.sendSiteEvent = sendSiteEvent;
 exports.createMetaSender = createMetaSender;
 exports.metaSenderFromEnv = metaSenderFromEnv;
 exports.forwardToMeta = forwardToMeta;
@@ -28,8 +32,17 @@ exports.forwardToMeta = forwardToMeta;
  *   браузера, імʼя, стіл, текст відгуку, наш id людини.
  * - Заблокований номер і технічні номери-заглушки не надсилаються ніколи; людина із заблокованим номером — узагалі.
  * - Збій Meta не ламає приймання подій: помилка лише в журналі.
+ *
+ * Тим самим каналом ідуть дві події сайту, в яких людина сама назвала номер: бронювання маршрутки (`Schedule`,
+ * `POST /bookings`) і номер у слоті акцій на табло (`Lead`, `POST /people/phone`) — `siteMetaEvent`. Вони йдуть із
+ * сервера, а не з пікселя в браузері, бо лише так подія несе хеш номера: рекламний кабінет Meta сам збирає аудиторію
+ * «бронювали» / «лишили номер» і впізнає людину навіть там, де браузер пікселю нічого не каже. Разом із хешем номера —
+ * хеш id браузера сайту (той самий `external_id`, що в подіях закладів), назва браузера (`User-Agent`, без неї Meta
+ * подію сайту не бере) і власні мітки пікселя з кук `_fbp` / `_fbc`, якщо браузер їх має. Адреса сторінки — лише
+ * домен сайту; IP-адреси не шлемо. Піксель у браузері цих двох подій не шле, щоб не рахувати їх двічі.
  */
 const node_crypto_1 = __importDefault(require("node:crypto"));
+const site_domains_1 = require("../site-domains");
 const telegram_contact_1 = require("../telegram-contact");
 /** Піксель власника (той самий, що у фронтенда: frontend/src/analytics/metaPixel.ts) */
 exports.META_PIXEL_ID = '1526194683906022';
@@ -141,6 +154,79 @@ function metaEventsOf(items, keys, now = new Date()) {
         out.push(metaEventFor(item, guest));
     }
     return out;
+}
+const MAX_USER_AGENT = 512;
+/** `fb.1.1700000000000.1234567890` — так піксель Meta сам пише свої куки; інше в Meta не йде */
+const FBP_RE = /^fb\.\d\.\d{10,13}\.[A-Za-z0-9_-]{1,100}$/;
+const FBC_RE = /^fb\.\d\.\d{10,13}\.[A-Za-z0-9_-]{1,500}$/;
+const header = (v) => (Array.isArray(v) ? (v[0] ?? '') : (v ?? '')).trim();
+/**
+ * Домен нашого сайту з заголовка `Origin` / `Referer` — для `event_source_url`. Лише домен: у шляху сторінки може
+ * бути текст питання («Доведе»). Чужий чи порожній заголовок — головний сайт.
+ */
+function siteSourceUrl(origin) {
+    let host = '';
+    try {
+        host = origin ? new URL(origin).hostname.toLowerCase() : '';
+    }
+    catch {
+        /* не адреса */
+    }
+    const site = Object.values(site_domains_1.SITES).find((s) => s.active && (host === s.domain || host === `www.${s.domain}`));
+    return `https://${(site ?? site_domains_1.PRIMARY_SITE).domain}/`;
+}
+/** Браузер запиту сайту: заголовки й мітки пікселя з тіла запиту (`fbp`, `fbc` — їх читає фронтенд, metaPixel.ts) */
+function siteBrowserOf(headers, body) {
+    const b = (body ?? {});
+    const userAgent = header(headers['user-agent']).slice(0, MAX_USER_AGENT);
+    return {
+        sourceUrl: siteSourceUrl(header(headers.origin) || header(headers.referer)),
+        userAgent: userAgent || null,
+        fbp: typeof b.fbp === 'string' && FBP_RE.test(b.fbp) ? b.fbp : null,
+        fbc: typeof b.fbc === 'string' && FBC_RE.test(b.fbc) ? b.fbc : null,
+    };
+}
+/**
+ * Подія сайту для Meta з хешем номера. Без придатного номера — null: такі події сюди й не мають доходити (номер
+ * перевіряє форма), а без номера сервер знає про людину менше, ніж браузер.
+ */
+function siteMetaEvent(input) {
+    if (!usablePhone(input.phone))
+        return null;
+    const { browser } = input;
+    return {
+        event_name: input.name,
+        event_time: Math.floor(input.at.getTime() / 1000),
+        event_id: input.eventId,
+        // без назви браузера Meta подію сайту відкидає — запит не з браузера йде як «інше»
+        ...(browser.userAgent ? { action_source: 'website', event_source_url: browser.sourceUrl } : { action_source: 'other' }),
+        user_data: {
+            ph: [sha256(input.phone)],
+            ...(input.clientId ? { external_id: [(0, exports.browserIdHash)(input.clientId)] } : {}),
+            ...(browser.userAgent ? { client_user_agent: browser.userAgent } : {}),
+            ...(browser.fbp ? { fbp: browser.fbp } : {}),
+            ...(browser.fbc ? { fbc: browser.fbc } : {}),
+        },
+        custom_data: input.custom ?? {},
+    };
+}
+/**
+ * Подію сайту — в Meta, після відповіді людині й без очікування: збій Meta ні бронювання, ні форми номера не
+ * стосується, будь-яка помилка (і при складанні події теж) — лише рядок у журналі, без номера. Без відправника
+ * (нема токена) подію навіть не складаємо.
+ */
+function sendSiteEvent(send, build) {
+    if (!send)
+        return;
+    void Promise.resolve()
+        .then(async () => {
+        const event = build();
+        if (!event)
+            return;
+        await send([event]);
+        console.log(`[people] Meta: подія сайту ${event.event_name}`);
+    })
+        .catch((e) => console.error('[people] Meta Conversions API (подія сайту):', e instanceof Error ? e.message : e));
 }
 /**
  * Відправник подій у Meta. Токен іде в тілі запиту (не в адресі, щоб не лишався в журналах проксі); у журнал

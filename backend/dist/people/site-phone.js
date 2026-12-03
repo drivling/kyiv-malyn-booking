@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PHONE_CONSENT_VERSION = void 0;
+exports.phoneLeftEventId = exports.PHONE_CONSENT_VERSION = void 0;
 exports.siteClientId = siteClientId;
 exports.parsePhoneLeft = parsePhoneLeft;
 exports.createAttemptLimiter = createAttemptLimiter;
@@ -57,6 +57,12 @@ function createAttemptLimiter(limit, windowMs, now = Date.now) {
 const web = (clientId) => ({ source: 'web', externalId: clientId });
 const KYIV_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit' });
 /**
+ * Id події «лишив номер»: одна на браузер за київську добу. `browser` — id браузера сайту (база людей) або його хеш
+ * (Meta, people/meta-capi.ts: сам id браузера туди не йде, і в id події теж).
+ */
+const phoneLeftEventId = (browser, now = new Date()) => `phone_left:${browser}:${KYIV_DAY.format(now)}`;
+exports.phoneLeftEventId = phoneLeftEventId;
+/**
  * Людина лишила номер у слоті акцій на табло: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
  * `phone_left` (одна на браузер за київську добу) зі згодою. Повертає id людини або null, коли номер заблоковано
  * (тоді не збережено нічого).
@@ -70,7 +76,7 @@ async function leaveSitePhone(db, input, now = new Date()) {
             identity: web(input.clientId),
             source: 'web',
             kind: 'phone_left',
-            externalEventId: `phone_left:${input.clientId}:${KYIV_DAY.format(now)}`,
+            externalEventId: (0, exports.phoneLeftEventId)(input.clientId, now),
             occurredAt: now,
             cityCode: input.cityCode,
             ...(input.stopId ? { placeType: 'stop', placeId: input.stopId } : {}),

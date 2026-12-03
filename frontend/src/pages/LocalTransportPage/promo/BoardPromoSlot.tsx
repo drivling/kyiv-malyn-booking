@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
-import { metaTrackEvent } from '@/analytics/metaPixel';
+import { metaBrowserIds } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
@@ -72,10 +72,11 @@ export const BoardPromoSlot: React.FC<{ stopId: string; city: string; as?: 'li' 
     setError('');
     setStep('sending');
     try {
-      await apiClient.leavePhone({ clientId, phone: normalized, stopId, ...cityField(city) });
+      // подію `Lead` у Meta шле сервер — з хешем цього номера (backend people/meta-capi.ts); мітки пікселя з кук
+      // зводять її з цим браузером. З браузера подія не йде, щоб не рахуватись двічі
+      await apiClient.leavePhone({ clientId, phone: normalized, stopId, ...cityField(city), ...metaBrowserIds() });
       markPhoneLeft();
       gaTrackEvent('transport_promo_slot', { action: 'sent', stop: stopId });
-      metaTrackEvent('Lead', { content_name: 'board_phone' });
       setStep('done');
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Не вдалося зберегти номер. Спробуйте ще раз.');

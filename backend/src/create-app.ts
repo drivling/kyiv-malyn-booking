@@ -79,7 +79,7 @@ export type CreateAppDeps = {
   now?: () => Date;
   /** Секрет POST /people/events (routes/people.ts); не задано — PEOPLE_INGEST_SECRET. Тести підставляють свій */
   peopleIngestSecret?: () => string | undefined;
-  /** Відправник подій закладів у Meta (people/meta-capi.ts); не задано — з `META_CAPI_TOKEN`, null — вимкнено. Тести підставляють свій */
+  /** Відправник подій у Meta (people/meta-capi.ts): дії гостей закладів, бронювання з сайту, «лишив номер»; не задано — з `META_CAPI_TOKEN`, null — вимкнено. Тести підставляють свій */
   metaSend?: MetaSender | null;
 };
 
@@ -159,7 +159,7 @@ app.use(createAdminMaintenanceRouter({ prisma }));
 // Один ключ підпису Telegram Login для всіх особистих маршрутів
 const telegramBotToken = deps.telegramBotToken ?? process.env.TELEGRAM_BOT_TOKEN ?? null;
 
-app.use(createSchedulesBookingsRouter({ prisma, telegramBotToken }));
+app.use(createSchedulesBookingsRouter({ prisma, telegramBotToken, ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
 app.use(createTripPointsRouter({ prisma }));
 app.use(createTripRoutesRouter({ prisma }));
 

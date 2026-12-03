@@ -3,6 +3,9 @@
  * гостей, яких вона має за чим упізнати, — з відомим номером (хеш номера) або з браузером, що пройшов склейку (хеш id
  * браузера, той самий, що віддає hop.html); назва події, заклад і сума, без імені, самого номера й самого id; старі
  * події й заблоковані номери не йдуть; збій Meta не ламає приймання подій.
+ * Події сайту з номером (бронювання, «лишив номер») — тим самим каналом: хеш номера, хеш id браузера, назва
+ * браузера, мітки пікселя з кук і лише домен сайту; відповіді маршрутів — people-site-phone.test.ts і
+ * schedules-trip-http.test.ts.
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
@@ -12,7 +15,23 @@ import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 import { parseIngestEvent, peopleSignature, type IngestItem } from './people/ingest';
-import { META_PIXEL_ID, browserIdHash, createMetaSender, forwardToMeta, keysOfGuests, metaCapiConfig, metaEventFor, metaEventsOf, type GuestKeys, type MetaEvent } from './people/meta-capi';
+import {
+  META_PIXEL_ID,
+  browserIdHash,
+  createMetaSender,
+  forwardToMeta,
+  keysOfGuests,
+  metaCapiConfig,
+  metaEventFor,
+  metaEventsOf,
+  sendSiteEvent,
+  siteBrowserOf,
+  siteMetaEvent,
+  siteSourceUrl,
+  type GuestKeys,
+  type MetaEvent,
+  type SiteBrowser,
+} from './people/meta-capi';
 
 const NOW = new Date('2026-12-03T10:00:00Z');
 const PHONE = '380679551952';
@@ -293,4 +312,79 @@ test('POST /people/events: подія анонімного гостя зі ск�
   assert.equal(events.length, 1);
   assert.equal(events[0]!.event_name, 'Purchase');
   assert.deepEqual(events[0]!.user_data, { external_id: [WEB_ID_HASH] });
+});
+
+const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36';
+const FBP = 'fb.1.1764750000000.1234567890';
+const FBC = 'fb.1.1764750000000.IwAR2abc_DEF-123';
+const BROWSER: SiteBrowser = { sourceUrl: 'https://malin.kiev.ua/', userAgent: UA, fbp: FBP, fbc: FBC };
+
+test('подія сайту: бронювання — Schedule з хешем номера, хешем id браузера, назвою браузера й мітками пікселя', () => {
+  const at = new Date('2026-12-03T09:55:00Z');
+  const ev = siteMetaEvent({ name: 'Schedule', eventId: 'booking:77', at, phone: PHONE, clientId: WEB_ID, browser: BROWSER, custom: { content_name: 'bus_booking', route: 'Kyiv-Malyn', seats: 2 } });
+  assert.deepEqual(ev, {
+    event_name: 'Schedule',
+    event_time: Math.floor(at.getTime() / 1000),
+    event_id: 'booking:77',
+    action_source: 'website',
+    event_source_url: 'https://malin.kiev.ua/',
+    user_data: { ph: [sha(PHONE)], external_id: [WEB_ID_HASH], client_user_agent: UA, fbp: FBP, fbc: FBC },
+    custom_data: { content_name: 'bus_booking', route: 'Kyiv-Malyn', seats: 2 },
+  });
+  // ні самого номера, ні самого id браузера
+  assert.ok(!JSON.stringify(ev).includes(PHONE));
+  assert.ok(!JSON.stringify(ev).includes(WEB_ID));
+});
+
+test('подія сайту: без id браузера й кук — лише хеш номера; запит не з браузера — не «сайт»; без придатного номера події нема', () => {
+  const at = new Date('2026-12-03T09:55:00Z');
+  const bare: SiteBrowser = { sourceUrl: 'https://malin.kiev.ua/', userAgent: UA, fbp: null, fbc: null };
+  assert.deepEqual(siteMetaEvent({ name: 'Lead', eventId: 'phone_left:x:2026-12-03', at, phone: PHONE, browser: bare })?.user_data, { ph: [sha(PHONE)], client_user_agent: UA });
+  // Meta не бере подію сайту без назви браузера — така йде як «інше», без адреси
+  const noUa = siteMetaEvent({ name: 'Schedule', eventId: 'booking:78', at, phone: PHONE, browser: { ...bare, userAgent: null } })!;
+  assert.equal(noUa.action_source, 'other');
+  assert.equal(noUa.event_source_url, undefined);
+  assert.deepEqual(noUa.user_data, { ph: [sha(PHONE)] });
+  // номер не український мобільний, технічна заглушка чи порожній — у Meta нічого
+  for (const phone of [null, '', '12345', '+380679551952', '380010000001', '380000000042']) {
+    assert.equal(siteMetaEvent({ name: 'Schedule', eventId: 'booking:79', at, phone, browser: BROWSER }), null, String(phone));
+  }
+});
+
+test('браузер запиту сайту: лише домен нашого сайту, назва браузера й куки пікселя правильного вигляду', () => {
+  assert.equal(siteSourceUrl('https://malin.kiev.ua'), 'https://malin.kiev.ua/');
+  assert.equal(siteSourceUrl('https://korosten.kiev.ua/transport/stop/st_1001?x=1'), 'https://korosten.kiev.ua/');
+  assert.equal(siteSourceUrl('https://www.malin.kiev.ua/dovede?q=де+аптека'), 'https://malin.kiev.ua/');
+  // чужий сайт, неактивний домен, сміття й порожньо — головний сайт
+  for (const origin of ['https://evil.example', 'https://zhytomyr.kiev.ua', 'not a url', '']) assert.equal(siteSourceUrl(origin), 'https://malin.kiev.ua/', origin);
+
+  assert.deepEqual(siteBrowserOf({ 'user-agent': UA, origin: 'https://korosten.kiev.ua' }, { fbp: FBP, fbc: FBC }), { sourceUrl: 'https://korosten.kiev.ua/', userAgent: UA, fbp: FBP, fbc: FBC });
+  // сторінку з Referer не беремо — лише домен; без Origin читаємо його
+  assert.equal(siteBrowserOf({ referer: 'https://malin.kiev.ua/dovede?q=де+аптека' }, {}).sourceUrl, 'https://malin.kiev.ua/');
+  // куки не того вигляду й не рядки в Meta не йдуть; задовга назва браузера обрізається
+  const odd = siteBrowserOf({ 'user-agent': 'x'.repeat(2000) }, { fbp: 'fb.1.abc', fbc: { $ne: 1 } });
+  assert.deepEqual({ fbp: odd.fbp, fbc: odd.fbc, ua: odd.userAgent?.length }, { fbp: null, fbc: null, ua: 512 });
+  assert.deepEqual(siteBrowserOf({}, null), { sourceUrl: 'https://malin.kiev.ua/', userAgent: null, fbp: null, fbc: null });
+});
+
+test('відправка події сайту: без відправника подію не складають; збій складання чи Meta нікого не ламає', async () => {
+  const ev = siteMetaEvent({ name: 'Lead', eventId: 'phone_left:x:2026-12-03', at: NOW, phone: PHONE, browser: BROWSER })!;
+  let built = 0;
+  sendSiteEvent(null, () => (built++, ev));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(built, 0);
+
+  const sent: MetaEvent[][] = [];
+  sendSiteEvent(async (events) => (sent.push(events), { sent: events.length }), () => ev);
+  // без події (номер не придатний) відправника не кличуть
+  sendSiteEvent(async (events) => (sent.push(events), { sent: events.length }), () => null);
+  // помилки — лише в журнал
+  sendSiteEvent(async () => {
+    throw new Error('Meta Conversions API 500: down');
+  }, () => ev);
+  sendSiteEvent(async (events) => (sent.push(events), { sent: events.length }), () => {
+    throw new Error('booking without createdAt');
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent, [[ev]]);
 });

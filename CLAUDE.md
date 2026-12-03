@@ -860,16 +860,26 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `detail.consent = PHONE_CONSENT_VERSION` (new consent wording = new version); 3 tries per browser a day, 10 per
   address an hour; a blocked phone answers the same and stores nothing. (2) `POST /bookings` takes `clientId`
   (`BusBookingModal` sends `visitorId()`) and `linkBookingVisitor` links the form's phone and writes event `booking` —
-  in a catch, never breaking the booking. The phone is not verified by a code. The privacy policy on `/about` says all
-  this (`#privacy-visitor-phone`, `#privacy-ads`, `#privacy-promo-optout`) — keep it true when this changes.
+  in a catch, never breaking the booking. The phone is not verified by a code. Both routes then send Meta an event
+  with the phone hash (next item). The privacy policy on `/about` says all this (`#privacy-visitor-phone`,
+  `#privacy-ads`, `#privacy-ads-booking`, `#privacy-promo-optout`) — keep it true when this changes.
 - **Meta pixel** (`src/analytics/metaPixel.ts`, `MetaPixelTracker`; `Docs/transport-analytics.md`): the owner's pixel id
   (`META_PIXEL_ID`) is in the repository like the GA id and works in production builds only — never in dev, unit tests
   or e2e. The build variable `VITE_META_PIXEL_ID` overrides it (a number = that pixel, also in dev; `off` = no pixel).
   It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends `PageView` (one per path) and
   every site action that lands in a person's history in «Люди», named like the people-base kind in PascalCase:
   `StickerScan`, `StickerReturn`, `AdShown` / `AdStarted` / `AdCompleted` / `AdPage` / `AdPunched` (`ads/adEvents.ts`
-  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`; two standard events —
-  `Lead` (phone left in the promo slot) and `Schedule` (bus booking, with GA4 `booking_submit`). Auto-events are disabled
+  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`. **The two events
+  where the person gives a phone are sent by the server, never by the browser pixel** (owner, 2026-12-03: «пусть
+  передаёт — как мы бронировавшим акцию покажем»): `Schedule` (bus booking, `POST /bookings`; GA4 still gets
+  `booking_submit` from the browser) and `Lead` (phone left in the promo slot, `POST /people/phone`) go through the
+  Conversions API after the response (`siteMetaEvent` / `sendSiteEvent` in `backend/src/people/meta-capi.ts`) with
+  `user_data.ph` = SHA-256 of the phone, `external_id` = hash of the browser id, `client_user_agent`, the pixel's own
+  `_fbp` / `_fbc` cookies (the browser passes them in the request body, `metaBrowserIds`) and `event_source_url` = the
+  site origin only. Meta does not document merging user data of a deduplicated browser + server pair and keeps the
+  browser copy, so a browser copy would lose the phone — do not add one back. Never the raw phone or browser id (the
+  `Lead` event id uses the id's hash), the name, trip date / time or IP; nothing without `META_CAPI_TOKEN`. Bot
+  bookings are not sent. Auto-events are disabled
   (`autoConfig` false); `/admin` is never tracked. `/dovede` gets no Meta script, no `PageView` and nothing in GA (its
   URL holds the question text): `metaTrackEvent` called there sends one beacon with the event name and params only
   (`metaBeaconUrl`, no page address). A new people-base kind = a `metaTrackEvent` call where it happens and a row in the
@@ -886,7 +896,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   browser beacon is named `MenuHop`, not `MenuOpen`, so one menu opening is not counted twice. Off without
   `META_CAPI_TOKEN` (Railway backend only, never committed; `META_CAPI_TEST_CODE` for a check); never a blocked or
   technical phone, never the raw browser id, the name, table or review text; fire-and-forget after the response, so
-  Meta cannot break ingest. The policy paragraph `#privacy-ads-venue` on `/about` says this — keep it true.
+  Meta cannot break ingest. The policy paragraphs `#privacy-ads-venue` and `#privacy-ads-booking` on `/about` say this — keep them true.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →

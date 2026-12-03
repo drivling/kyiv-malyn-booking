@@ -1,5 +1,5 @@
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
-import { metaTrackEvent } from '@/analytics/metaPixel';
+import { metaBrowserIds } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { markPhoneLeft } from '@/pages/LocalTransportPage/promo/boardPromo';
 import React, { useEffect, useState } from 'react';
@@ -141,12 +141,15 @@ export const BusBookingModal: React.FC<Props> = ({
         telegramUserId,
         // номер із форми стає номером людини цього браузера в базі людей (Docs/people.md, «Номер із сайту»)
         clientId: visitorId() ?? undefined,
+        // мітки пікселя Meta з кук: подію бронювання в Meta шле сервер і зводить її з цим браузером
+        ...metaBrowserIds(),
       });
       // номер уже є — слот акцій на табло його більше не питає
       markPhoneLeft();
-      // бронювання — в рекламні кабінети: лише рейс і кількість місць, без номера й імені
+      // Бронювання — в рекламні кабінети. Google Analytics: лише рейс і кількість місць, без номера й імені.
+      // Meta: подію `Schedule` шле сервер (POST /bookings → backend people/meta-capi.ts) з хешем номера з форми,
+      // щоб кабінет сам збирав аудиторію «бронювали». Піксель у браузері її не шле — інакше бронювання рахувалось би двічі
       gaTrackEvent('booking_submit', { route: schedule.route, seats });
-      metaTrackEvent('Schedule', { content_name: 'bus_booking', route: schedule.route, seats });
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка при створенні бронювання');
