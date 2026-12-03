@@ -875,13 +875,18 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`metaBeaconUrl`, no page address). A new people-base kind = a `metaTrackEvent` call where it happens and a row in the
   tables of `Docs/transport-analytics.md` and `Docs/people.md` («Події сайту в рекламних кабінетах»); tests read the
   queued calls through `src/test/metaPixelProbe.ts`.
-  The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuOpen` beacon from
-  `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script, the
-  redirect never waits; a test keeps the id equal in the page, the SPA and the backend), and venue guests' actions from
-  the server — after `POST /people/events` is stored, `forwardToMeta` (`backend/src/people/meta-capi.ts`, Conversions
-  API) sends the events of guests whose phone is known, matched by the SHA-256 of the phone. Off without
+  The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuHop` beacon from
+  `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script;
+  it carries `ud[external_id]` = SHA-256 of the browser id, computed in the browser with a 150 ms cap, so the redirect
+  never waits for the network; a test keeps the pixel id equal in the page, the SPA and the backend), and venue guests'
+  actions from the server — after `POST /people/events` is stored, `forwardToMeta` (`backend/src/people/meta-capi.ts`,
+  Conversions API) sends the events of guests Meta can recognise: by the SHA-256 of the phone (`user_data.ph`) and / or
+  by the hash of the site browser ids glued to the guest (`user_data.external_id`, the same string `hop.html` sent —
+  `browserIdHash`; both test suites pin one example). That is how actions of guests without a phone reach Meta; the
+  browser beacon is named `MenuHop`, not `MenuOpen`, so one menu opening is not counted twice. Off without
   `META_CAPI_TOKEN` (Railway backend only, never committed; `META_CAPI_TEST_CODE` for a check); never a blocked or
-  technical phone, never the name, table or review text; fire-and-forget after the response, so Meta cannot break ingest.
+  technical phone, never the raw browser id, the name, table or review text; fire-and-forget after the response, so
+  Meta cannot break ingest. The policy paragraph `#privacy-ads-venue` on `/about` says this — keep it true.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →

@@ -16,10 +16,14 @@
   у меню з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
   Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop`; інше — на головну.
 
-  Піксель Meta: на справжньому переході з меню сторінка шле один запит-маячок події `MenuOpen` з кодом закладу
-  (той самий піксель, що в src/analytics/metaPixel.ts; тест звіряє id). Скрипт Meta тут не вантажиться й повернення
-  в меню запиту не чекає — гість не затримується ні на мить. Meta впізнає людину лише там, де браузер сам віддає їй
-  свою cookie (не в Safari); адреса переходу з підписом у Meta не йде (referrer вимкнено).
+  Піксель Meta: на справжньому переході з меню сторінка шле один запит-маячок події `MenuHop` (браузер уперше
+  відкрив меню закладу-партнера) з кодом закладу й хешем (SHA-256) id браузера — `ud[external_id]`. Це той самий
+  піксель, що в src/analytics/metaPixel.ts (тест звіряє id), у вигляді запиту-картинки: скрипт Meta тут не
+  вантажиться, і повернення в меню запиту не чекає. Якщо Meta впізнала людину (браузер сам віддає їй свою cookie; у
+  Safari — ні), вона запамʼятовує цей хеш, і далі сервер шле їй дії гостя в закладі з тим самим хешем
+  (backend/src/people/meta-capi.ts) — так у Meta потрапляють дії гостей, які номера не лишали. Сам id браузера й
+  адреса переходу з підписом у Meta не йдуть (referrer вимкнено). Хеш рахує браузер; сторінка чекає його щонайбільше
+  HASH_WAIT_MS — це обчислення на місці, не мережа.
 -->
 <script>
 (function (w) {
@@ -28,6 +32,9 @@
   var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
   var META_PIXEL = '1526194683906022';
   var STORE_RE = /^\/m\/([A-Za-z0-9_-]{1,80})/;
+  var HASH_RE = /^[0-9a-f]{64}$/;
+  /** Скільки щонайбільше чекаємо хеш id (обчислення в браузері, мілісекунди); далі — маячок без нього */
+  var HASH_WAIT_MS = 150;
 
   function newId() {
     try {
@@ -64,21 +71,49 @@
     return ret.toString();
   }
 
-  /** Адреса маячка пікселя Meta для переходу в меню `target`: подія MenuOpen і код закладу з `/m/<код>` */
-  function metaBeaconUrl(target) {
+  /** SHA-256 рядка шістнадцятковим записом — так само рахує сервер (meta-capi.ts); де браузер не вміє — null */
+  function sha256Hex(text) {
+    try {
+      var subtle = w.crypto && w.crypto.subtle;
+      if (!subtle || typeof TextEncoder !== 'function') return null;
+      return subtle.digest('SHA-256', new TextEncoder().encode(text)).then(
+        function (buf) {
+          var bytes = new Uint8Array(buf);
+          var hex = '';
+          for (var i = 0; i < bytes.length; i++) hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+          return hex;
+        },
+        function () {
+          return null;
+        }
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * Адреса маячка пікселя Meta для переходу в меню `target`: подія MenuHop, код закладу з `/m/<код>` і хеш id
+   * браузера (`ud[external_id]`), за яким сервер потім шле дії цього гостя
+   */
+  function metaBeaconUrl(target, idHash) {
     var store;
     try {
       store = STORE_RE.exec(new URL(target).pathname);
     } catch (e) {
       return null;
     }
-    return 'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=MenuOpen&noscript=1' + (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store[1]) : '');
+    return (
+      'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=MenuHop&noscript=1' +
+      (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store[1]) : '') +
+      (idHash && HASH_RE.test(idHash) ? '&ud%5Bexternal_id%5D=' + idHash : '')
+    );
   }
 
   /** Маячок не чекаємо й не перевіряємо: keepalive переживає перехід, будь-яка помилка тут гостя не стосується */
-  function metaBeacon(target) {
+  function metaBeacon(target, idHash) {
     try {
-      var url = metaBeaconUrl(target);
+      var url = metaBeaconUrl(target, idHash);
       if (!url) return;
       if (typeof w.fetch === 'function') {
         w.fetch(url, { method: 'GET', mode: 'no-cors', credentials: 'include', keepalive: true, referrerPolicy: 'no-referrer' }).catch(function () {});
@@ -88,12 +123,33 @@
     } catch (e) {}
   }
 
+  /** Маячок і повернення в меню — рівно один раз: щойно готовий хеш або сплив час на нього */
+  function hop(target) {
+    var timer = null;
+    var done = false;
+    function go(idHash) {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      metaBeacon(target, idHash);
+      w.location.replace(target);
+    }
+    function goBare() {
+      go(null);
+    }
+    var id = visitorId();
+    var hash = id ? sha256Hex(id) : null;
+    if (!hash) return goBare();
+    timer = setTimeout(goBare, HASH_WAIT_MS);
+    hash.then(go, goBare);
+  }
+
   w.hopTarget = hopTarget;
   w.metaBeaconUrl = metaBeaconUrl;
   if (!w.HOP_TEST) {
     var target = hopTarget(w.location.href);
-    if (target) metaBeacon(target);
-    w.location.replace(target || '/');
+    if (target) hop(target);
+    else w.location.replace('/');
   }
 })(window);
 </script>

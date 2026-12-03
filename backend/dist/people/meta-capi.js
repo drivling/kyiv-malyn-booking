@@ -3,10 +3,10 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.META_PIXEL_ID = void 0;
+exports.browserIdHash = exports.META_PIXEL_ID = void 0;
 exports.metaCapiConfig = metaCapiConfig;
 exports.metaEventFor = metaEventFor;
-exports.phonesOfGuests = phonesOfGuests;
+exports.keysOfGuests = keysOfGuests;
 exports.metaEventsOf = metaEventsOf;
 exports.createMetaSender = createMetaSender;
 exports.metaSenderFromEnv = metaSenderFromEnv;
@@ -14,15 +14,19 @@ exports.forwardToMeta = forwardToMeta;
 /**
  * Дії гостей закладів → Meta (Conversions API). Події закладів приходять до нас сервер-сервер (`POST /people/events`
  * від LiveShop), браузера гостя на нашому сайті в цю мить нема, тож піксель у браузері їх не побачить. Сюди йде
- * серверний канал того самого пікселя: подія з хешем номера, за яким Meta впізнає людину.
+ * серверний канал того самого пікселя: подія з ключем, за яким Meta впізнає людину.
  *
  * - Працює лише тоді, коли на сервері є `META_CAPI_TOKEN` (токен Conversions API з Events Manager; у репозиторій не
  *   кладемо). Без токена нічого нікуди не йде.
- * - Надсилаються лише події людей, чий номер відомий: Meta співставляє за SHA-256 номера (`user_data.ph`). Анонімний
- *   гість без номера Meta нічого не дасть — його подій не шлемо.
- * - У Meta йде: назва події, час, код і назва закладу, сума замовлення (якщо є) і хеш номера. Не йде: сам номер,
- *   імʼя, стіл, текст відгуку, наш id людини.
- * - Заблокований номер і технічні номери-заглушки не надсилаються ніколи.
+ * - Ключів два, і подія йде, коли є хоч один:
+ *   - номер людини — SHA-256 номера (`user_data.ph`);
+ *   - браузер, що пройшов склейку (`hop.html`), — SHA-256 id браузера сайту (`user_data.external_id`). Той самий хеш
+ *     сторінка склейки віддала Meta з браузера (`ud[external_id]` маячка `MenuHop`); якщо Meta тоді впізнала людину,
+ *     вона впізнає її й тут. Так у Meta потрапляють дії гостей, які номера не лишали.
+ *   Гість без номера, який склейку не проходив, Meta нічого не дасть — його подій не шлемо.
+ * - У Meta йде: назва події, час, код і назва закладу, сума замовлення (якщо є) і хеші. Не йде: сам номер, сам id
+ *   браузера, імʼя, стіл, текст відгуку, наш id людини.
+ * - Заблокований номер і технічні номери-заглушки не надсилаються ніколи; людина із заблокованим номером — узагалі.
  * - Збій Meta не ламає приймання подій: помилка лише в журналі.
  */
 const node_crypto_1 = __importDefault(require("node:crypto"));
@@ -33,6 +37,8 @@ const DEFAULT_GRAPH_VERSION = 'v23.0';
 /** Meta відкидає всю пачку, якщо в ній подія давніша за 7 діб, — такі не шлемо */
 const MAX_EVENT_AGE_MS = 6.5 * 24 * 3600000;
 const SEND_TIMEOUT_MS = 5000;
+/** Скільки браузерів однієї людини називаємо Meta в одній події (найновіші за склейкою) */
+const MAX_BROWSERS = 5;
 /** Налаштування з оточення; без `META_CAPI_TOKEN` — null (канал вимкнено) */
 function metaCapiConfig(env = process.env) {
     const token = env.META_CAPI_TOKEN?.trim();
@@ -58,11 +64,14 @@ const pascal = (kind) => kind
 const ORDER_KINDS = new Set(['guest_order', 'online_order', 'pos_sale']);
 /** Онлайн-магазин — не в закладі */
 const ONLINE_KINDS = new Set(['online_order', 'store_open']);
+/** Хеш id браузера для Meta — той самий рядок рахує `hop.html` (`sha256Hex`); тести обох боків тримають один приклад */
+const browserIdHash = (webId) => sha256(webId);
+exports.browserIdHash = browserIdHash;
 /**
  * Подія закладу для Meta. Замовлення з сумою — стандартна `Purchase` (сума в гривнях), перегляд страви —
- * `ViewContent`, решта — власні події з назви (`MenuOpen`, `Review`…). `phone` — 380XXXXXXXXX.
+ * `ViewContent`, решта — власні події з назви (`MenuOpen`, `Review`…). `keys` — номер і/або браузери гостя.
  */
-function metaEventFor(item, phone) {
+function metaEventFor(item, keys) {
     const e = item.event;
     const cents = typeof e.detail?.total_cents === 'number' && Number.isFinite(e.detail.total_cents) ? e.detail.total_cents : null;
     const isOrder = ORDER_KINDS.has(e.kind);
@@ -81,39 +90,55 @@ function metaEventFor(item, phone) {
         event_time: Math.floor(e.occurredAt.getTime() / 1000),
         event_id: e.externalEventId,
         action_source: ONLINE_KINDS.has(e.kind) ? 'other' : 'physical_store',
-        user_data: { ph: [sha256(phone)] },
+        user_data: {
+            ...(keys.phone ? { ph: [sha256(keys.phone)] } : {}),
+            ...(keys.webIds.length ? { external_id: keys.webIds.map(exports.browserIdHash) } : {}),
+        },
         custom_data,
     };
 }
 const usablePhone = (p) => !!p && /^380\d{9}$/.test(p) && !(0, telegram_contact_1.isTechnicalPlaceholderPhone)(p);
 /**
- * Номери гостей пачки: гість → номер його людини в базі (після запису подій і номерів цієї ж пачки). Заблоковані
- * (архів Person) і технічні номери не повертаються.
+ * Ключі гостей пачки: гість → номер його людини в базі й id браузерів сайту, склеєних із ним (після запису подій,
+ * склейок і номерів цієї ж пачки). Заблоковані (архів Person) і технічні номери не повертаються; людина із
+ * заблокованим номером не повертається зовсім, гість без жодного ключа — теж.
  */
-async function phonesOfGuests(db, guestIds) {
+async function keysOfGuests(db, guestIds) {
     const ids = [...new Set(guestIds)];
     const out = new Map();
     if (!ids.length)
         return out;
     const rows = await db.peopleIdentity.findMany({
         where: { source: 'liveshop', externalId: { in: ids } },
-        select: { externalId: true, visitor: { select: { person: { select: { phoneNormalized: true, phoneBlockedAt: true } } } } },
+        select: {
+            externalId: true,
+            visitor: {
+                select: {
+                    person: { select: { phoneNormalized: true, phoneBlockedAt: true } },
+                    identities: { where: { source: 'web' }, select: { externalId: true }, orderBy: { id: 'desc' }, take: MAX_BROWSERS },
+                },
+            },
+        },
     });
     for (const r of rows) {
         const person = r.visitor?.person;
-        if (person && !person.phoneBlockedAt && usablePhone(person.phoneNormalized))
-            out.set(r.externalId, person.phoneNormalized);
+        if (person?.phoneBlockedAt)
+            continue;
+        const phone = person && usablePhone(person.phoneNormalized) ? person.phoneNormalized : null;
+        const webIds = (r.visitor?.identities ?? []).map((i) => i.externalId);
+        if (phone || webIds.length)
+            out.set(r.externalId, { phone, webIds });
     }
     return out;
 }
-/** Події пачки для Meta: лише гостей з відомим номером і не давніші за 7 діб */
-function metaEventsOf(items, phones, now = new Date()) {
+/** Події пачки для Meta: лише гостей, яких Meta має за чим упізнати, і не давніші за 7 діб */
+function metaEventsOf(items, keys, now = new Date()) {
     const out = [];
     for (const item of items) {
-        const phone = phones.get(item.event.identity.externalId);
-        if (!phone || now.getTime() - item.event.occurredAt.getTime() > MAX_EVENT_AGE_MS)
+        const guest = keys.get(item.event.identity.externalId);
+        if (!guest || now.getTime() - item.event.occurredAt.getTime() > MAX_EVENT_AGE_MS)
             continue;
-        out.push(metaEventFor(item, phone));
+        out.push(metaEventFor(item, guest));
     }
     return out;
 }
@@ -150,12 +175,12 @@ function metaSenderFromEnv(env = process.env) {
     return config ? createMetaSender(config) : null;
 }
 /**
- * Після запису пачки подій закладів: події гостей з номером — у Meta. Викликається без очікування з маршруту
- * приймання; будь-яка помилка тут — лише рядок у журналі.
+ * Після запису пачки подій закладів: події гостей з номером або зі склеєним браузером — у Meta. Викликається без
+ * очікування з маршруту приймання; будь-яка помилка тут — лише рядок у журналі.
  */
 async function forwardToMeta(db, items, send, now = new Date()) {
-    const phones = await phonesOfGuests(db, items.map((i) => i.event.identity.externalId));
-    const events = metaEventsOf(items, phones, now);
+    const keys = await keysOfGuests(db, items.map((i) => i.event.identity.externalId));
+    const events = metaEventsOf(items, keys, now);
     if (!events.length)
         return 0;
     return (await send(events)).sent;
