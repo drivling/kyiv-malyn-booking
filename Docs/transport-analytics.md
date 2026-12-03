@@ -56,7 +56,8 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 `StickerScan` (власна подія, параметр `stop`) — разом із `transport_sticker_open`, і `Lead` (`content_name:
 board_phone`) — коли людина лишила номер у слоті акцій. Автоподії пікселя (натиски кнопок, метадані сторінок) вимкнено;
 адмінка й «Доведе» не відстежуються — ті самі винятки, що в GA (`gaShouldTrackPath`). Номер, імʼя й наш id браузера в
-Meta не йдуть.
+Meta не йдуть. Той самий піксель отримує ще скан меню закладу зі сторінки переходу `hop.html` і, з сервера, дії гостей
+закладів з відомим номером — `Docs/people.md`, «Meta: скани меню й дії гостей закладів».
 `transport_sticker_open`, `transport_sticker_return` і `transport_arrival_report` фіксують дію людини в момент дії —
 і тоді, коли запис лише став у чергу без мережі; чи дійшов він до бази, видно з `transport_outbox`.
 

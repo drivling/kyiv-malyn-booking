@@ -7,6 +7,7 @@ exports.createPeopleRouter = createPeopleRouter;
  * - POST /people/events — події від інших сервісів, підписані PEOPLE_INGEST_SECRET (people/ingest.ts).
  *   Без секрету на сервері — 503; підпис не той чи прострочений — 401; тіло не те (чи жодна подія не має правильного формату) — 400; окремі погані події пропускаються й повертаються в `rejected`. Повтор події (той самий id)
  *   не пишеться. Подія може нести `webId` (склейка з анонімним id сайту транспорту) і `phone`/`name` (номер людини).
+ *   Події гостей з відомим номером після запису йдуть у Meta (people/meta-capi.ts), якщо на сервері є `META_CAPI_TOKEN`.
  * - POST /people/phone — відвідувач сайту лишив номер у слоті акцій на табло зупинки (people/site-phone.ts):
  *   `{ clientId, phone, consent: true, stopId?, city? }`. Номер стає номером людини цього браузера, в історії — подія
  *   `phone_left` зі згодою. 400 — без згоди, id браузера чи з не тим номером; 429 — забагато спроб; заблокований
@@ -22,6 +23,7 @@ const store_1 = require("../people/store");
 const admin_1 = require("../people/admin");
 const require_admin_1 = require("../middleware/require-admin");
 const site_phone_1 = require("../people/site-phone");
+const meta_capi_1 = require("../people/meta-capi");
 const sticker_scans_1 = require("../sticker-scans");
 const transport_city_1 = require("../transport-city");
 /** Форма номера: з однієї адреси й з одного браузера — не більше стількох спроб за вікно */
@@ -32,6 +34,7 @@ exports.rawBodyOf = rawBodyOf;
 function createPeopleRouter(deps) {
     const r = (0, express_1.Router)();
     const secretOf = deps.ingestSecret ?? (() => process.env.PEOPLE_INGEST_SECRET?.trim());
+    const metaSend = deps.metaSend !== undefined ? deps.metaSend : (0, meta_capi_1.metaSenderFromEnv)();
     r.post('/people/events', async (req, res, next) => {
         try {
             const secret = secretOf();
@@ -62,6 +65,16 @@ function createPeopleRouter(deps) {
                     phones++;
             }
             res.json({ ok: true, received: items.length, inserted, linked, phones, ...(rejected.length ? { rejected } : {}), ...(stale ? { stale } : {}) });
+            // Дії гостей з відомим номером — у Meta (Conversions API). Після відповіді й без очікування: збій Meta
+            // приймання подій не стосується
+            if (metaSend) {
+                void (0, meta_capi_1.forwardToMeta)(deps.prisma, items, metaSend)
+                    .then((n) => {
+                    if (n)
+                        console.log(`[people] Meta: надіслано подій ${n}`);
+                })
+                    .catch((e) => console.error('[people] Meta Conversions API:', e instanceof Error ? e.message : e));
+            }
         }
         catch (e) {
             next(e);

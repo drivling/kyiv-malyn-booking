@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { META_PIXEL_ID } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 
 /**
@@ -15,7 +16,9 @@ type HopWindow = {
   localStorage: Pick<Storage, 'getItem' | 'setItem'>;
   crypto?: { randomUUID?: () => string };
   location: { href: string; replace: (url: string) => void };
+  fetch?: (url: string, init?: Record<string, unknown>) => Promise<unknown>;
   hopTarget?: (href: string) => string | null;
+  metaBeaconUrl?: (target: string) => string | null;
 };
 
 function load(win: Partial<HopWindow>): HopWindow {
@@ -82,6 +85,49 @@ describe('hop.html', () => {
     const home = vi.fn();
     load({ HOP_TEST: false, location: { href: hopHref('https://evil.test/m/x?_hop=1.x'), replace: home } });
     expect(home).toHaveBeenCalledWith('/');
+  });
+
+  it('піксель Meta: на переході з меню — один маячок MenuOpen з кодом закладу, який не затримує повернення', () => {
+    const beacon = `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=MenuOpen&noscript=1&cd%5Bstore%5D=shablya`;
+    expect(load({}).metaBeaconUrl!(MENU)).toBe(beacon);
+    expect(load({}).metaBeaconUrl!('not a url')).toBeNull();
+
+    const order: string[] = [];
+    const fetchSpy = vi.fn(async () => {
+      order.push('beacon');
+    });
+    const replace = vi.fn(() => {
+      order.push('replace');
+    });
+    load({ HOP_TEST: false, fetch: fetchSpy, location: { href: hopHref(MENU), replace } });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(beacon, { method: 'GET', mode: 'no-cors', credentials: 'include', keepalive: true, referrerPolicy: 'no-referrer' });
+    // підпис переходу й id браузера в Meta не йдуть
+    expect(String((fetchSpy.mock.calls[0] as unknown[])[0])).not.toMatch(/_hop|_w=|ret=/);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['beacon', 'replace']);
+  });
+
+  it('піксель Meta: чужий ret — без маячка; зламаний fetch повернення в меню не зупиняє', () => {
+    const fetchSpy = vi.fn(async () => undefined);
+    load({ HOP_TEST: false, fetch: fetchSpy, location: { href: hopHref('https://evil.test/m/x?_hop=1.x'), replace: () => {} } });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    const replace = vi.fn();
+    load({
+      HOP_TEST: false,
+      fetch: () => {
+        throw new Error('blocked');
+      },
+      location: { href: hopHref(MENU), replace },
+    });
+    expect(replace).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/the-live\.shop\/m\/shablya\?/));
+  });
+
+  it('піксель один на всіх: сторінка переходу, сайт і сервер тримають той самий id', () => {
+    expect(html).toContain(`var META_PIXEL = '${META_PIXEL_ID}';`);
+    const backend = fs.readFileSync(path.resolve(__dirname, '../../../backend/src/people/meta-capi.ts'), 'utf8');
+    expect(backend).toContain(`export const META_PIXEL_ID = '${META_PIXEL_ID}';`);
   });
 
   it('не індексується і не віддає адресу далі', () => {

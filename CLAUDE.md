@@ -868,6 +868,13 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends only `PageView`
   (one per path), `StickerScan` and `Lead` (phone left in the promo slot); auto-events are disabled (`autoConfig`
   false) and `/admin`, `/dovede` are excluded like in GA. A new Meta event goes through `metaTrackEvent` and into the doc.
+  The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuOpen` beacon from
+  `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script, the
+  redirect never waits; a test keeps the id equal in the page, the SPA and the backend), and venue guests' actions from
+  the server — after `POST /people/events` is stored, `forwardToMeta` (`backend/src/people/meta-capi.ts`, Conversions
+  API) sends the events of guests whose phone is known, matched by the SHA-256 of the phone. Off without
+  `META_CAPI_TOKEN` (Railway backend only, never committed; `META_CAPI_TEST_CODE` for a check); never a blocked or
+  technical phone, never the name, table or review text; fire-and-forget after the response, so Meta cannot break ingest.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →

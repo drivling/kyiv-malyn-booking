@@ -27,6 +27,7 @@ import { createAdminDovedeRouter } from './routes/admin-dovede';
 import type { KyivGpsRecorder } from './dovede/kyiv-kpt-gps';
 import { createAdsRouter } from './routes/ads';
 import { createPeopleRouter } from './routes/people';
+import type { MetaSender } from './people/meta-capi';
 import type { UnderstandFn } from './dovede/understand';
 import type { CityRoutes } from './dovede/city-route';
 import type { DovedeSettings } from './dovede/settings';
@@ -78,6 +79,8 @@ export type CreateAppDeps = {
   now?: () => Date;
   /** Секрет POST /people/events (routes/people.ts); не задано — PEOPLE_INGEST_SECRET. Тести підставляють свій */
   peopleIngestSecret?: () => string | undefined;
+  /** Відправник подій закладів у Meta (people/meta-capi.ts); не задано — з `META_CAPI_TOKEN`, null — вимкнено. Тести підставляють свій */
+  metaSend?: MetaSender | null;
 };
 
 // Маркер версії коду — змінити при оновленні, щоб у логах Railway було видно новий деплой
@@ -181,7 +184,7 @@ app.use(createAdminDzhuraRouter({ prisma }));
 app.use(createAdminDovedeRouter({ prisma, understand: deps.dovedeUnderstand, access: deps.dovedeAccess, ...(deps.cityRoutes ? { cityRoutes: deps.cityRoutes } : {}), ...(deps.dovedeSettings ? { settings: deps.dovedeSettings } : {}), ...(deps.cityCampaigns ? { campaigns: deps.cityCampaigns } : {}), ...(deps.kyivGps ? { kyivGps: deps.kyivGps } : {}) }));
 app.use(createSiteSettingsRouter({ prisma, ...(deps.zubastykPhones ? { zubastykPhones: deps.zubastykPhones } : {}) }));
 app.use(createAdsRouter({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
-app.use(createPeopleRouter({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now!().getTime() } : {}) }));
+app.use(createPeopleRouter({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now!().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
 app.use(createAdminNotificationSettingsRouter({ prisma }));
 app.use(
   createTransportRouter({
