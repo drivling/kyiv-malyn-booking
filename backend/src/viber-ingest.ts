@@ -20,6 +20,7 @@ import {
   sendViberListingNotificationToAdmin,
 } from './telegram';
 import { enqueueListingMatch, enqueueResolveSenderName } from './notification-queue';
+import { describeBotError } from './telegram-log';
 
 export type IngestSource = 'Viber1' | 'telegram1';
 
@@ -122,7 +123,7 @@ export async function ingestRawListing(
       notes: listing.notes,
       priceUah: listing.priceUah ?? undefined,
       source: listing.source,
-    }).catch((err) => console.error('Telegram Viber notify:', err));
+    }).catch((err) => console.error('Telegram Viber notify:', describeBotError(err)));
     if (listing.phone && listing.phone.trim()) {
       sendViberListingConfirmationToUser(listing.phone, {
         id: listing.id,
@@ -132,7 +133,7 @@ export async function ingestRawListing(
         seats: listing.seats,
         listingType: listing.listingType,
         priceUah: listing.priceUah ?? undefined,
-      }).catch((err) => console.error('Telegram Viber user notify:', err));
+      }).catch((err) => console.error('Telegram Viber user notify:', describeBotError(err)));
     }
     // Порядок job-ів = порядок id: спершу ім'я (щоб у розсилці був не «Водій»), потім перетини
     if (!listing.senderName?.trim() && listing.phone?.trim()) {

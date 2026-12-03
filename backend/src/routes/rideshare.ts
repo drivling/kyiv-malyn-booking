@@ -4,6 +4,7 @@ import { getPersonByTelegram, sendRideShareRequestToDriver } from '../telegram';
 import { createOrMergeViberListing } from '../viber-listing-merge';
 import { PHONE_BLOCKED_MESSAGE, isPhoneBlockedError } from '../phone-block';
 import { requireTelegramLogin, telegramLoginFromRes } from '../telegram-login-auth';
+import { describeBotError } from '../telegram-log';
 
 export function createRideshareRouter(deps: {
   prisma: PrismaClient;
@@ -90,7 +91,7 @@ export function createRideshareRouter(deps: {
           notes: passengerListing.notes,
         },
       ).catch((err) => {
-        console.error('Telegram ride-share notify driver error:', err);
+        console.error('Telegram ride-share notify driver error:', describeBotError(err));
         return false;
       });
 

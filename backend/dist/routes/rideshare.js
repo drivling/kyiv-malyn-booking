@@ -9,6 +9,7 @@ const telegram_1 = require("../telegram");
 const viber_listing_merge_1 = require("../viber-listing-merge");
 const phone_block_1 = require("../phone-block");
 const telegram_login_auth_1 = require("../telegram-login-auth");
+const telegram_log_1 = require("../telegram-log");
 function createRideshareRouter(deps) {
     const { prisma, telegramBotToken = null } = deps;
     const r = express_1.default.Router();
@@ -78,7 +79,7 @@ function createRideshareRouter(deps) {
                 senderName: passengerListing.senderName,
                 notes: passengerListing.notes,
             }).catch((err) => {
-                console.error('Telegram ride-share notify driver error:', err);
+                console.error('Telegram ride-share notify driver error:', (0, telegram_log_1.describeBotError)(err));
                 return false;
             });
             res.status(201).json({
