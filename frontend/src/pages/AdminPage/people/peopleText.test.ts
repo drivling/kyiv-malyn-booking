@@ -165,6 +165,9 @@ describe('peopleText', () => {
     expect(detailText({ seats: 2, time: '08:00', date: '2026-12-05', trip: 'Kyiv-Malyn' })).toBe('рейс Kyiv → Malyn · на 05.12.26 · о 08:00 · місць 2');
     expect(detailText({ somethingNew: 'x' })).toBe('somethingNew x');
     expect(detailText(null)).toBe('');
+    // номер, який гість набрав у меню стола, а офіціант привʼязав до картки (LiveShop, `guest_phone`)
+    expect(kindLabel('guest_phone')).toBe('Залишив номер у меню закладу');
+    expect(detailText({ table: 'Стіл 5' }, 'guest_phone')).toBe('стіл Стіл 5');
     expect(kindLabel('review')).toBe('Відгук закладу');
     expect(
       detailText(

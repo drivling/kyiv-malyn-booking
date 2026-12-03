@@ -886,9 +886,11 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   tables of `Docs/transport-analytics.md` and `Docs/people.md` («Події сайту в рекламних кабінетах»); tests read the
   queued calls through `src/test/metaPixelProbe.ts`.
   The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuHop` beacon from
-  `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script;
-  it carries `ud[external_id]` = SHA-256 of the browser id, computed in the browser with a 150 ms cap, so the redirect
-  never waits for the network; a test keeps the pixel id equal in the page, the SPA and the backend), and venue guests'
+  `public/hop.html` on a real hop from a venue menu — the first opening in a browser and then once every 30 days
+  (LiveShop's `HOP_REPEAT_DAYS`; the page carries the menu's short `#fragment` back) — one keepalive request to Meta's
+  image endpoint, no Meta script; it carries `ud[external_id]` = SHA-256 of the browser id, computed in the browser
+  with a 150 ms cap, so the redirect never waits for the network (a test keeps the pixel id equal in the page, the SPA
+  and the backend), and venue guests'
   actions from the server — after `POST /people/events` is stored, `forwardToMeta` (`backend/src/people/meta-capi.ts`,
   Conversions API) sends the events of guests Meta can recognise: by the SHA-256 of the phone (`user_data.ph`) and / or
   by the hash of the site browser ids glued to the guest (`user_data.external_id`, the same string `hop.html` sent —
