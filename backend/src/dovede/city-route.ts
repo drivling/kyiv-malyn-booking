@@ -66,6 +66,10 @@ import { KYIV_KPT } from './kyiv-kpt-data';
 import { isOwnOnlyKyiv } from './kyiv-lines-report';
 import { KPT_POINT_RE, kptPoint } from './kyiv-check';
 import { halvesOf, ownKyivTrip, type OwnTrip, type TripHalf } from './kyiv-own-trip';
+import { buildLearnedGraph, learnedTrip, type LearnedGraph, type LearnedTrip } from './learned-graph';
+
+/** Граф вивченого (крок 9) перебудовується не частіше */
+const LEARNED_TTL_MS = 30 * 60_000;
 import { OWN_DATASET_CITY_CODES, byLearnCity, isLearnCity, type LearnCityCode } from './learn-cities';
 
 /** Міста зі своїм датасетом: збережена дорога пари годиться на будь-яку годину (`findStored`) */
@@ -149,7 +153,7 @@ export interface CityPlaceRoute {
 export type CityPeek = 'own' | 'fresh' | 'archived' | 'invalid' | 'none';
 
 export type CityRouteAnswer =
-  | { ok: true; source: 'google' | 'stored' | 'own'; city: CityCode; fromLabel: string; toLabel: string; steps: CityStep[]; minutes: number; fetchedAt: string }
+  | { ok: true; source: 'google' | 'stored' | 'own' | 'learned'; city: CityCode; fromLabel: string; toLabel: string; steps: CityStep[]; minutes: number; fetchedAt: string }
   | { ok: false; fallback: 'maps'; reason: 'disabled' | 'no_key' | 'cap' | 'denied' | 'error' | 'no_route' | 'archived' };
 
 /** Місце в адмінці «Місто: що вже знаємо»: скільки доріг про нього збережено і чи воно в архіві */
@@ -455,6 +459,16 @@ export function createCityRoutes(deps: CityRoutesDeps) {
    * будь-куди) і на якій виходять біля `to` (дороги в нього звідки завгодно) — і своя поїздка однією лінією КПТ між ними
    */
   async function ownKyiv(q: CityRouteQuery, from: CityPoint, to: CityPoint): Promise<OwnTrip | null> {
+    const halves = await halvesFor(q, from, to, true);
+    return halves ? ownKyivTrip({ ...halves, date: q.date, time: q.time }, await kptData()) : null;
+  }
+
+  /**
+   * «Половинки» збережених відповідей: з якої зупинки сідають біля `from` і на якій виходять біля `to`, з пішим
+   * підходом. `coords` — лише зупинки з відомими координатами (своя лінія КПТ шукає їх на ламаній); граф вивченого
+   * (крок 9) зіставляє зупинки за назвою, координати йому не потрібні
+   */
+  async function halvesFor(q: CityRouteQuery, from: CityPoint, to: CityPoint, coords: boolean): Promise<{ starts: TripHalf[]; ends: TripHalf[] } | null> {
     const freshFrom = await freshSince();
     const base = { cityCode: q.city, archivedAt: null, source: 'google', fetchedAt: { gte: freshFrom } };
     const select = { steps: true, fetchedAt: true } as const;
@@ -463,19 +477,54 @@ export function createCityRoutes(deps: CityRoutesDeps) {
       prisma.dovedeCityRoute.findMany({ where: { ...base, toKey: to.key }, select, orderBy: { fetchedAt: 'desc' }, take: 60 }),
     ]);
     if (!outs.length || !ins.length) return null;
-    const stops = await knownStops(q.city);
+    const stops = coords ? await knownStops(q.city) : null;
     const collect = (rows: typeof outs, side: 'start' | 'end'): TripHalf[] => {
       const seen = new Map<string, TripHalf>();
       for (const r of rows) {
         const h = halvesOf((r.steps as unknown as CityStep[]) ?? [])[side];
-        const at = h ? stops.get(h.stop.trim()) : null;
-        if (!h || !at) continue;
+        if (!h) continue;
+        const at = stops ? stops.get(h.stop.trim()) : { lat: 0, lng: 0 };
+        if (!at) continue;
         const prev = seen.get(h.stop);
         if (!prev || h.walkMin < prev.walkMin) seen.set(h.stop, { stop: h.stop, lat: at.lat, lng: at.lng, walkMin: h.walkMin, walkM: h.walkM, fetchedAt: r.fetchedAt.toISOString() });
       }
       return [...seen.values()];
     };
-    return ownKyivTrip({ starts: collect(outs, 'start'), ends: collect(ins, 'end'), date: q.date, time: q.time }, await kptData());
+    return { starts: collect(outs, 'start'), ends: collect(ins, 'end') };
+  }
+
+  /** Граф вивченого (крок 9) на місто: з усіх свіжих відповідей Google, перебудова у фоні раз на 30 хв */
+  const learnedGraphs = new Map<string, { at: number; graph: LearnedGraph | null; running: Promise<void> | null }>();
+  function learnedGraphOf(city: CityCode): LearnedGraph | null {
+    const st = learnedGraphs.get(city) ?? { at: 0, graph: null, running: null };
+    learnedGraphs.set(city, st);
+    if (now().getTime() - st.at >= LEARNED_TTL_MS && !st.running) {
+      st.at = now().getTime();
+      st.running = (async () => {
+        try {
+          const freshFrom = await freshSince();
+          const rows = await prisma.dovedeCityRoute.findMany({
+            where: { cityCode: city, archivedAt: null, source: 'google', fetchedAt: { gte: freshFrom } },
+            select: { fromKey: true, toKey: true, steps: true, fetchedAt: true },
+          });
+          st.graph = buildLearnedGraph(rows);
+          console.log(`🧭 «Доведе» граф вивченого ${city}: ${st.graph.confirmed} підтверджених ділянок з ${st.graph.segments} (${rows.length} відповідей)`);
+        } catch (e) {
+          console.error(`❌ city-route: граф вивченого ${city}:`, e);
+        }
+      })().finally(() => {
+        st.running = null;
+      });
+    }
+    return st.graph;
+  }
+
+  /** Крок 9: нова пара — половинки збережених доріг і вивчена ділянка однієї лінії між ними (без Google) */
+  async function learnedRoute(q: CityRouteQuery, from: CityPoint, to: CityPoint): Promise<LearnedTrip | null> {
+    const graph = learnedGraphOf(q.city);
+    if (!graph?.confirmed) return null;
+    const halves = await halvesFor(q, from, to, false);
+    return halves ? learnedTrip(graph, halves) : null;
   }
 
   /** Точка питання: зупинка датасету міста за id (з координатами) або те, що знає `resolveCityPoint` */
@@ -816,6 +865,21 @@ export function createCityRoutes(deps: CityRoutesDeps) {
       }
     }
 
+    // Крок 9: вивчена ділянка однієї лінії між зупинками, які Google уже показав біля обох кінців — без Google.
+    // Міста зі своїм датасетом (Коростень, Львів) — ні: там автобус бере сторінка зі свого розкладу
+    if (!force && !raw && !OWN_DATASET.has(q.city) && (await settingsStore.bool('city.learned'))) {
+      const got = await learnedRoute(q, from, to).catch((e) => {
+        console.error('❌ city-route: вивчене:', e);
+        return null;
+      });
+      if (got) {
+        if (background) await markAnswered(q.city, from, to);
+        else await noteDemand(q.city, from, to, true);
+        const mine = await ownLines(q, got.steps, got.minutes);
+        return { ok: true, source: 'learned', city: q.city, fromLabel: from.label, toLabel: to.label, steps: mine.steps, minutes: mine.minutes, fetchedAt: got.fetchedAt };
+      }
+    }
+
     const got = await askGoogle(q, from, to, background ? 'learn' : 'people', trace);
     if (typeof got === 'string') {
       if (!background) await noteDemand(q.city, from, to, false);
@@ -1060,6 +1124,8 @@ export function createCityRoutes(deps: CityRoutesDeps) {
       demand: demand.map((d) => ({ city: d.cityCode, from: d.fromLabel, to: d.toLabel, asked: d.asked, answered: d.answered, lastAskedAt: d.lastAskedAt.toISOString() })),
       // питання людей, на які відповіді не знайшлось (ліміт, збій, Google не знає місця): з ключами — для повторної спроби обходом
       unanswered: unanswered.map((d) => ({ city: d.cityCode, fromKey: d.fromKey, toKey: d.toKey, from: d.fromLabel, to: d.toLabel, asked: d.asked })),
+      // граф вивченого (крок 9): скільки ділянок і скільки з них підтверджено двічі; null — ще не побудовано
+      learned: learnedStatus(),
     };
   }
 
@@ -1210,12 +1276,17 @@ export function createCityRoutes(deps: CityRoutesDeps) {
 
   /** Хвилини за GPS (крок 8д): стан для адмінки; null — не підключено */
   const kyivGpsStatus = () => deps.kyivGps?.status() ?? null;
-  /** Порахувати хвилини за GPS одразу (після старту), щоб перша людина не отримала розклад */
-  const warmKyivGps = (): void => {
+  /** Після старту: порахувати хвилини за GPS і побудувати графи вивченого, щоб перша людина їх уже мала */
+  const warm = async (): Promise<void> => {
     deps.kyivGps?.data();
+    for (const city of ['Kyiv', 'Zhytomyr'] as CityCode[]) learnedGraphOf(city);
+    await Promise.all([...learnedGraphs.values()].map((st) => st.running));
   };
+  /** Граф вивченого (крок 9): стан для адмінки */
+  const learnedStatus = () =>
+    Object.fromEntries([...learnedGraphs].map(([city, st]) => [city, st.graph ? { segments: st.graph.segments, confirmed: st.graph.confirmed, at: new Date(st.at).toISOString() } : null]));
 
-  return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, kyivGpsStatus, warmKyivGps, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
+  return { find, campaignAsk, peekMany, googleBudget, learnTick, stats, kyivGpsStatus, warm, learnedStatus, placeRouteList, demandList, archiveGoogle, restoreGoogle, archivePlace, restorePlace, places, resetDemand, setFreshDays, setDailyCap };
 }
 
 export type CityRoutes = ReturnType<typeof createCityRoutes>;

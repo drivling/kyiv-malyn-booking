@@ -1022,3 +1022,43 @@ test('Київ (крок 8д): своя поїздка бере хвилини �
   assert.equal(await rideMin(off), a);
   assert.equal(plain.svc.kyivGpsStatus(), null);
 });
+
+test('крок 9: нова пара Житомира — половинки збережених доріг і ділянка, яку Google показав двічі; без Google, у базу не пишемо', async () => {
+  const at = new Date('2026-11-16T08:00:00.000Z');
+  const ride = (from: string, to: string, minutes: number): CityStep => ({ kind: 'transit', minutes, mode: 'BUS', line: '58', headsign: 'Польова', fromStop: from, toStop: to, headwayMin: 10 });
+  const row = (id: number, fromKey: string, toKey: string, steps: CityStep[]) => ({ id, cityCode: 'Zhytomyr', fromKey, toKey, dayType: 'weekday', hour: 9, source: 'google', archivedAt: null, fetchedAt: at, minutes: 30, steps });
+  const setup = (t: ReturnType<typeof make>) =>
+    t.dovedeCityRoute.rows.push(
+      // з автовокзалу кудись: сідають на «Автовокзал»
+      row(1, 'zhytomyr.avtovokzal', 'деінде', [{ kind: 'walk', minutes: 2, meters: 150 }, ride('Автовокзал', 'Інша', 5)]),
+      // кудись — у «Польова 12»: виходять на «Польова»
+      row(2, 'ще десь', 'польова 12', [ride('Ринок', 'Польова', 9), { kind: 'walk', minutes: 4, meters: 300 }]),
+      // ділянка «Автовокзал → Польова» лінії 58 у двох інших відповідях
+      row(3, 'a', 'b', [ride('Автовокзал', 'Польова', 20)]),
+      row(4, 'c', 'd', [ride('Автовокзал', 'Польова', 22)]),
+    );
+  const t = make();
+  setup(t);
+  await t.svc.warm();
+  const got = await t.svc.find(Q);
+  assert.ok(got.ok);
+  assert.equal(got.source, 'learned');
+  assert.deepEqual(got.steps.map((s) => [s.kind, s.minutes, s.line, s.fromStop, s.toStop]), [
+    ['walk', 2, undefined, undefined, undefined],
+    ['transit', 21, '58', 'Автовокзал', 'Польова'],
+    ['walk', 4, undefined, undefined, undefined],
+  ]);
+  assert.equal(got.minutes, 2 + 5 + 21 + 4);
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.dovedeCityRoute.rows.length, 4);
+  assert.deepEqual(t.svc.learnedStatus().Zhytomyr && [t.svc.learnedStatus().Zhytomyr?.confirmed], [1]);
+
+  // перемикач вимкнено — питаємо Google
+  const off = make();
+  setup(off);
+  off.dovedeSetting.rows.push({ key: 'city.learned', value: false, updatedAt: NOW });
+  await off.svc.warm();
+  const plain = await off.svc.find(Q);
+  assert.equal(plain.ok && plain.source, 'google');
+  assert.equal(off.calls.length, 1);
+});

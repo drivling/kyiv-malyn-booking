@@ -100,6 +100,15 @@ exports.DOVEDE_SETTINGS = [
         masterOff: offWhen('DOVEDE_CITY_OWN', ['0']),
     },
     {
+        key: 'city.learned',
+        group: 'google',
+        kind: 'bool',
+        label: 'Відповідати вивченим без Google',
+        help: 'Нова пара Києва чи Житомира — з уже збережених доріг: зупинки біля обох кінців і ділянка однієї лінії між ними, яку Google показав щонайменше двічі. Без точного часу відправлення.',
+        defaultFrom: onByDefault,
+        masterOff: offWhen('DOVEDE_CITY_LEARNED', ['0']),
+    },
+    {
         key: 'city.gpsMinutes',
         group: 'google',
         kind: 'bool',

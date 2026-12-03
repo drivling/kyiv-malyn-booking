@@ -331,7 +331,7 @@ export function korostenShape(intent: TripIntent): TripShape {
 
 /**
  * Те саме для будь-якого міста зі своїм датасетом: `cityId` — місто місця словами, `far` — місто для сервера,
- * `spot` — адреса чи орієнтир з наших даних (у Львова їх ще нема — завжди null)
+ * `spot` — адреса чи орієнтир з наших даних (`korostenSpot`, `lvivSpot`)
  */
 export function ownCityShape(intent: TripIntent, city: { cityId: string; far: CityCode; spot: (words: string) => GazetteerPlace | null }): TripShape {
   // місце словами (`city.<місто>` + `detail`) — не зупинка; адресу з наших даних (вулиця, будинок) планувальник

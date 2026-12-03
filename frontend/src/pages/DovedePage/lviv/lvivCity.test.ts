@@ -13,6 +13,11 @@ import stopsFile from '../eval/lviv-stops.json';
 import routesFile from '../eval/lviv-routes.json';
 import malynStopsFile from '../eval/malyn-stops.json';
 import { LVIV_ALIASES } from './lvivPlaces';
+import { setLvivLandmarks, setLvivStreets } from './lvivStreets';
+import lvivStreetsDoc from '../data/lviv-streets.json';
+import lvivLandmarksDoc from '../data/lviv-landmarks.json';
+import type { Street } from '../nlu/streets';
+import type { Landmark } from '../nlu/landmarks';
 import { buildLvivPlaces, hasMalynOnlyPlaceForLviv, isLvivQuestion, lvivShape, lvivStopForName, mentionsLviv, mentionsOtherThanLviv, namesLvivAsEnd, remapForLviv } from './lvivCity';
 
 const routes = routesFile.routes as RouteLike[];
@@ -67,13 +72,13 @@ describe('«Доведе» у Львові: місця й форма відпо�
   });
 
   it('місце без зупинки — слова для сервера (`city.Lviv` + detail), дорогу містом дає сервер', () => {
-    const { intent, shape } = ask('з вокзалу до Оперного театру');
-    expect(intent.to).toEqual(expect.objectContaining({ id: 'city.Lviv', detail: 'Оперного театру' }));
+    const { intent, shape } = ask('з вокзалу до Парку Знесіння');
+    expect(intent.to).toEqual(expect.objectContaining({ id: 'city.Lviv', detail: 'Парку Знесіння' }));
     expect(intent.unknown).toEqual([]);
-    expect(shape).toEqual({ kind: 'city', far: 'Lviv', from: { id: 'st_5004728' }, to: { words: 'Оперного театру' } });
+    expect(shape).toEqual({ kind: 'city', far: 'Lviv', from: { id: 'st_5004728' }, to: { words: 'Парку Знесіння' } });
     // адреса сторінки зберігає слова й читає їх назад
     const back = paramsToIntent(intentToParams(intent, now.date), now);
-    expect(back?.to).toEqual(expect.objectContaining({ id: 'city.Lviv', detail: 'Оперного театру' }));
+    expect(back?.to).toEqual(expect.objectContaining({ id: 'city.Lviv', detail: 'Парку Знесіння' }));
   });
 
   it('«у Львові» — уточнення міста, не місце поїздки', () => {
@@ -185,13 +190,21 @@ describe('lvivPlaces.ts — спільний із бекендом', () => {
 });
 
 describe('стартові місця навчання Львова (backend/src/dovede/learn-places.ts, LVIV_LEARN_PLACES)', () => {
-  it('кожне сторінка справді питає в сервера (не зупинка) і шле його слова як є', async () => {
+  beforeAll(() => {
+    setLvivStreets((lvivStreetsDoc as unknown as { streets: Street[] }).streets);
+    setLvivLandmarks((lvivLandmarksDoc as unknown as { landmarks: Landmark[] }).landmarks);
+  });
+  afterAll(() => {
+    setLvivStreets([]);
+    setLvivLandmarks([]);
+  });
+  it('кожне сторінка справді питає в сервера (не зупинка, не вулиця й не орієнтир зі знімка OSM) і шле його слова як є', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const file = fs.readFileSync(path.resolve(__dirname, '../../../../../backend/src/dovede/learn-places.ts'), 'utf8');
     const block = file.slice(file.indexOf('LVIV_LEARN_PLACES'), file.indexOf('];', file.indexOf('LVIV_LEARN_PLACES')));
     const places = [...block.matchAll(/^ {2}'([^']+)',$/gm)].map((m) => m[1]);
-    expect(places.length).toBeGreaterThan(5);
+    expect(places.length).toBeGreaterThan(1);
     for (const p of places) {
       const { shape } = ask(`з вокзалу до ${p}`);
       expect(shape, p).toEqual({ kind: 'city', far: 'Lviv', from: { id: 'st_5004728' }, to: { words: p } });

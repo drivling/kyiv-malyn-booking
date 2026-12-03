@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
 import type { GpsRunTimesReport } from '@/types';
 import { ChipGroup, EmptyState } from './kit';
@@ -28,19 +28,25 @@ export const GpsRunTimesPanel: React.FC<{ city: string; defaultOpen?: boolean }>
   const [error, setError] = useState('');
   const [onlyNotable, setOnlyNotable] = useState(false);
 
-  const load = useCallback(async () => {
+  useEffect(() => {
+    if (!open) return;
+    // Відповідь, що прийшла після зміни міста/періоду чи після закриття панелі, ігноруємо:
+    // інакше старий запит перезаписує новий, а в тестах setState лунає вже після демонтажу (jsdom знесено).
+    let alive = true;
     setError('');
     setData(null);
-    try {
-      setData(await apiClient.getGpsRunTimes(city, days));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Не вдалося порахувати час за GPS');
-    }
-  }, [city, days]);
-
-  useEffect(() => {
-    if (open) void load();
-  }, [open, load]);
+    apiClient.getGpsRunTimes(city, days).then(
+      (report) => {
+        if (alive) setData(report);
+      },
+      (e) => {
+        if (alive) setError(e instanceof Error ? e.message : 'Не вдалося порахувати час за GPS');
+      }
+    );
+    return () => {
+      alive = false;
+    };
+  }, [open, city, days]);
 
   return (
     <details className="gps-times" open={open} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
