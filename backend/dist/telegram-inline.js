@@ -11,6 +11,7 @@ exports.handleChosenInlineResult = handleChosenInlineResult;
 const person_name_1 = require("./person-name");
 const referral_1 = require("./referral");
 const inline_listings_1 = require("./inline-listings");
+const telegram_log_1 = require("./telegram-log");
 exports.INLINE_QUERY_PREFIX = {
     REF_SHARE: referral_1.REFERRAL_INLINE_QUERY_PREFIX,
     RIDES_TODAY: 'rides_today',
@@ -263,7 +264,7 @@ async function handleInlineQuery(bot, query, ctx) {
         logInlineQueryHandled(queryId, query.from.id, matched.kind, resultCount, Date.now() - started);
     }
     catch (e) {
-        console.error('❌ handleInlineQuery:', matched.kind, e);
+        console.error('❌ handleInlineQuery:', matched.kind, (0, telegram_log_1.describeBotError)(e));
         try {
             await bot.answerInlineQuery(queryId, [], { cache_time: 0 });
         }

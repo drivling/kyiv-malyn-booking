@@ -137,6 +137,7 @@ import {
   zubastykPhones,
   isPhoneOnlyBooking,
 } from './phone-booking';
+import { describeBotError } from './telegram-log';
 
 const defaultTgPrisma = new PrismaClient();
 let tgPrisma: PrismaClient = defaultTgPrisma;
@@ -279,7 +280,7 @@ export async function sendAdminAlertHtml(html: string): Promise<boolean> {
     await bot.sendMessage(adminChatId, html, { parse_mode: 'HTML' });
     return true;
   } catch (e) {
-    console.error('[telegram] admin alert failed', e);
+    console.error('[telegram] admin alert failed', describeBotError(e));
     return false;
   }
 }
@@ -497,7 +498,7 @@ async function createDriverListingFromState(
     notes: listing.notes,
     priceUah: listing.priceUah ?? undefined,
     source: listing.source,
-  }).catch((err) => console.error('Telegram Viber notify:', err));
+  }).catch((err) => console.error('Telegram Viber notify:', describeBotError(err)));
   await bot?.sendMessage(
     chatId,
     '✅ <b>Поїздку додано!</b>\n\n' +
@@ -584,7 +585,7 @@ async function createPassengerListingFromState(
     senderName: listing.senderName,
     notes: listing.notes,
     source: listing.source,
-  }).catch((err) => console.error('Telegram Viber notify:', err));
+  }).catch((err) => console.error('Telegram Viber notify:', describeBotError(err)));
   await bot?.sendMessage(
     chatId,
     '✅ <b>Запит на поїздку додано!</b>\n\n' +
@@ -1910,7 +1911,7 @@ ${isViberRide ? '✅ <i>Попутка підтверджена</i>' : '✅ <i>�
     });
     console.log(`✅ Telegram повідомлення надіслано адміну (booking #${booking.id})`);
   } catch (error) {
-    console.error('❌ Помилка відправки Telegram повідомлення адміну:', error);
+    console.error('❌ Помилка відправки Telegram повідомлення адміну:', describeBotError(error));
   }
 };
 
@@ -2014,7 +2015,7 @@ async function sendClientMessage(b: BookingForClientMessage, text: string): Prom
             personId: b.personId,
             normalizedPhone: normalizePhone(b.phone),
           });
-          console.error(`❌ Повідомлення клієнту (booking #${b.fields.id}) у бот не дійшло:`, error);
+          console.error(`❌ Повідомлення клієнту (booking #${b.fields.id}) у бот не дійшло:`, describeBotError(error));
           return false;
         }
       },
@@ -2168,7 +2169,7 @@ function sendNewTelegramRegistrationNotificationToAdmin(
 
 <i>Раніше цей ID не був прив'язаний до жодного акаунту.</i>
   `.trim();
-  bot.sendMessage(adminChatId, message, { parse_mode: 'HTML' }).catch((err) => console.error('Notify admin new Telegram reg:', err));
+  bot.sendMessage(adminChatId, message, { parse_mode: 'HTML' }).catch((err) => console.error('Notify admin new Telegram reg:', describeBotError(err)));
 }
 
 /**
@@ -2227,7 +2228,7 @@ ${listing.senderName ? `👤 <b>Відправник:</b> ${listing.senderName}\
     await bot.sendMessage(adminChatId, message, { parse_mode: 'HTML' });
     console.log(`✅ Telegram: адміну надіслано сповіщення про ${sourceLabel} оголошення #${listing.id}`);
   } catch (error) {
-    console.error('❌ Помилка відправки Telegram сповіщення про оголошення:', error);
+    console.error('❌ Помилка відправки Telegram сповіщення про оголошення:', describeBotError(error));
   }
 };
 
@@ -2403,7 +2404,7 @@ export const sendViberListingConfirmationToUser = async (
       }
     }
   } catch (error) {
-    console.error('❌ Помилка відправки сповіщення автору Viber оголошення:', error);
+    console.error('❌ Помилка відправки сповіщення автору Viber оголошення:', describeBotError(error));
   }
 };
 
@@ -2838,7 +2839,7 @@ async function afterTelegramListingImported(listing: {
     sourceChat: listing.sourceChat,
     sourceTopicId: listing.sourceTopicId,
     sourceMessageId: listing.sourceMessageId,
-  }).catch((err) => console.error('Telegram notify:', err));
+  }).catch((err) => console.error('Telegram notify:', describeBotError(err)));
   if (listing.phone?.trim()) {
     sendViberListingConfirmationToUser(listing.phone, {
       id: listing.id,
@@ -2847,7 +2848,7 @@ async function afterTelegramListingImported(listing: {
       departureTime: listing.departureTime,
       seats: listing.seats,
       listingType: listing.listingType,
-    }).catch((err) => console.error('Telegram user notify:', err));
+    }).catch((err) => console.error('Telegram user notify:', describeBotError(err)));
   }
   // Спершу ім'я (job виконуються по id), потім перетини — щоб у розсилці був не «Водій»
   if (
@@ -3244,7 +3245,7 @@ export const sendRideShareRequestToDriver = async (
       chatId: driverChatId,
       normalizedPhone: normalizePhone(driver.phone),
     });
-    console.error('❌ sendRideShareRequestToDriver:', e);
+    console.error('❌ sendRideShareRequestToDriver:', describeBotError(e));
     return false;
   }
 
@@ -3311,7 +3312,7 @@ ${isPhoneOnlyBooking(booking) ? `\n${phoneOnlyNoticeHtml()}\n` : ''}${booking.su
       personId: booking.personId ?? null,
       normalizedPhone: booking.phone ? normalizePhone(booking.phone) : null,
     });
-    console.error('❌ Помилка відправки Telegram підтвердження клієнту:', error);
+    console.error('❌ Помилка відправки Telegram підтвердження клієнту:', describeBotError(error));
   }
 };
 
@@ -3441,7 +3442,7 @@ ${driverLine}${supportPhoneLine}
       personId: booking.personId ?? null,
       normalizedPhone: booking.phone ? normalizePhone(booking.phone) : null,
     });
-    console.error(`❌ Помилка відправки Telegram ${text.log}:`, error);
+    console.error(`❌ Помилка відправки Telegram ${text.log}:`, describeBotError(error));
     return sendTripReminderSmsOnly(booking, when);
   }
 };
@@ -3493,7 +3494,7 @@ export const sendInactivityReminder = async (chatId: string) => {
     await bot.sendMessage(chatId, message, { parse_mode: 'HTML' });
     console.log('✅ Telegram inactivity reminder sent');
   } catch (error) {
-    console.error('❌ Помилка відправки Telegram inactivity reminder:', error);
+    console.error('❌ Помилка відправки Telegram inactivity reminder:', describeBotError(error));
     throw error;
   }
 };
@@ -3527,7 +3528,7 @@ export async function sendTelegramHtmlToChat(
     await bot.sendMessage(chatId.trim(), html, { parse_mode: 'HTML' });
     return { ok: true, blocked: false };
   } catch (e) {
-    console.error('❌ sendTelegramHtmlToChat:', chatId, e);
+    console.error('❌ sendTelegramHtmlToChat:', chatId, describeBotError(e));
     await handleTelegramBotBlockedFromOutboundSend(tgPrisma, e, {
       chatId: chatId.trim(),
       personId: ctx?.personId,
@@ -3562,7 +3563,7 @@ export async function fetchTelegramFileById(
     else if (lower.endsWith('.gif')) contentType = 'image/gif';
     return { buffer: Buffer.from(arrayBuf), contentType, filePath: file.file_path };
   } catch (e) {
-    console.error('❌ fetchTelegramFileById:', e);
+    console.error('❌ fetchTelegramFileById:', describeBotError(e));
     return null;
   }
 };
@@ -3714,7 +3715,7 @@ async function registerUserPhone(chatId: string, userId: string, phoneInput: str
       await sendReferralTeaser(bot, chatId);
     }
   } catch (error) {
-    console.error('❌ Помилка реєстрації номера:', error);
+    console.error('❌ Помилка реєстрації номера:', describeBotError(error));
     await bot.sendMessage(chatId, '❌ Помилка при реєстрації. Спробуйте пізніше.');
   }
 }
@@ -3979,7 +3980,7 @@ async function runAdminReferralReport(chatId: string): Promise<void> {
       `\n\nДеталі — вкладка «Реферали» в адмінці`;
     await bot.sendMessage(chatId, text, { parse_mode: 'HTML' });
   } catch (e) {
-    console.error('/referralreport:', e);
+    console.error('/referralreport:', describeBotError(e));
     await bot.sendMessage(chatId, '❌ Не вдалося сформувати звіт');
   }
 }
@@ -4219,7 +4220,7 @@ export async function handleMyDataCommand(chatId: string, userId: string): Promi
       { filename: personDataExportFileName(now), contentType: 'application/json' },
     );
   } catch (error) {
-    console.error('❌ /mydata:', error);
+    console.error('❌ /mydata:', describeBotError(error));
     await bot?.sendMessage(chatId, '❌ Не вдалося зібрати дані. Спробуйте пізніше або напишіть нам: https://malin.kiev.ua/support/contact');
   }
 }
@@ -4270,7 +4271,7 @@ export async function handleDeleteMeCallback(chatId: string, userId: string, dat
     );
     await sendAdminAlertHtml(`🧹 <b>Людина видалила акаунт</b> (бот): Person #${result.personId ?? '—'}, tg ${userId}.\n${summary}`);
   } catch (error) {
-    console.error('❌ /deleteme:', error);
+    console.error('❌ /deleteme:', describeBotError(error));
     await bot?.sendMessage(chatId, '❌ Не вдалося видалити акаунт. Спробуйте пізніше або напишіть нам: https://malin.kiev.ua/support/contact');
   }
   return true;
@@ -4283,13 +4284,13 @@ function setupBotCommands() {
   if (!bot) return;
 
   // Меню команд: клієнтські — усім; адмінські — лише в чаті TELEGRAM_ADMIN_CHAT_ID
-  bot.setMyCommands(CLIENT_BOT_COMMANDS).catch((err) => console.error('❌ setMyCommands:', err));
+  bot.setMyCommands(CLIENT_BOT_COMMANDS).catch((err) => console.error('❌ setMyCommands:', describeBotError(err)));
   if (adminChatId) {
     const adminChatScopeId = Number(adminChatId);
     if (!Number.isNaN(adminChatScopeId)) {
       bot
         .setMyCommands(ADMIN_BOT_COMMANDS, { scope: { type: 'chat', chat_id: adminChatScopeId } })
-        .catch((err) => console.error('❌ setMyCommands (admin scope):', err));
+        .catch((err) => console.error('❌ setMyCommands (admin scope):', describeBotError(err)));
     }
   }
 
@@ -4996,7 +4997,7 @@ function setupBotCommands() {
         const linkHtml = `<a href="${bookViberLink(d.id)}">🎫 Забронювати у водія #${d.id}</a>`;
         await bot?.sendMessage(chatId, `${card}\n\n${linkHtml}`, {
           parse_mode: 'HTML',
-        }).catch((err) => console.error('allrides: send driver card', err));
+        }).catch((err) => console.error('allrides: send driver card', describeBotError(err)));
       }
 
       // Точні співпадіння — окремим повідомленням з кнопками.
@@ -5005,10 +5006,10 @@ function setupBotCommands() {
           chatId,
           '🎯 <b>Точні співпадіння для вас:</b>\nНатисніть кнопку — запит буде надісланий другій стороні на підтвердження (1 година).',
           { parse_mode: 'HTML', reply_markup: { inline_keyboard: inlineKeyboard } }
-        ).catch((err) => console.error('allrides: send exact matches', err));
+        ).catch((err) => console.error('allrides: send exact matches', describeBotError(err)));
       }
     } catch (error) {
-      console.error('❌ Помилка /allrides:', error);
+      console.error('❌ Помилка /allrides:', describeBotError(error));
       await bot?.sendMessage(chatId, '❌ Помилка при отриманні списку поїздок. Спробуйте пізніше.');
     }
   };
@@ -5170,7 +5171,7 @@ ${buildReferralHelpSection()}
       const keyboard = { inline_keyboard: rows };
       await bot?.sendMessage(chatId, parts.join(''), { parse_mode: 'HTML', reply_markup: keyboard });
     } catch (error) {
-      console.error('❌ Помилка при отриманні даних для скасування:', error);
+      console.error('❌ Помилка при отриманні даних для скасування:', describeBotError(error));
       await bot?.sendMessage(chatId, '❌ Помилка. Спробуйте пізніше.');
     }
   };
@@ -5243,7 +5244,7 @@ ${buildReferralHelpSection()}
           `🎯 <b>Пряме співпадіння (±45 хв) для поїздки:</b> ${routeDateLabel}\n\n` + linesExact +
           '\n\n_Натисніть кнопку — запит буде надісланий пасажиру на підтвердження (1 година)._',
           { parse_mode: 'HTML', reply_markup: { inline_keyboard: buttons } }
-        ).catch((err) => console.error('mydriverrides: exact matches', err));
+        ).catch((err) => console.error('mydriverrides: exact matches', describeBotError(err)));
       }
       if (approxList.length > 0) {
         const linesApprox = approxList.map(passengerLine).join('\n');
@@ -5251,7 +5252,7 @@ ${buildReferralHelpSection()}
           chatId,
           `📌 <b>Приблизне співпадіння (±2 год)</b> (поїздка: ${routeDateLabel})\n\n` + linesApprox,
           { parse_mode: 'HTML' }
-        ).catch((err) => console.error('mydriverrides: approx matches', err));
+        ).catch((err) => console.error('mydriverrides: approx matches', describeBotError(err)));
       }
       if (sameDayList.length > 0) {
         const linesSameDay = sameDayList.map(passengerLine).join('\n');
@@ -5259,7 +5260,7 @@ ${buildReferralHelpSection()}
           chatId,
           `🗓️ <b>Поїздки цього дня</b> (поїздка: ${routeDateLabel})\n\n` + linesSameDay,
           { parse_mode: 'HTML' }
-        ).catch((err) => console.error('mydriverrides: same day matches', err));
+        ).catch((err) => console.error('mydriverrides: same day matches', describeBotError(err)));
       }
     }
   };
@@ -5318,7 +5319,7 @@ ${buildReferralHelpSection()}
           `🎯 <b>Пряме співпадіння (±45 хв) для вашого запиту:</b> ${routeDateLabel}\n\n` + linesExact +
           '\n\n_Натисніть кнопку — запит буде надісланий водію на підтвердження (1 година)._',
           { parse_mode: 'HTML', reply_markup: { inline_keyboard: buttons } }
-        ).catch((err) => console.error('mypassengerrides: exact matches', err));
+        ).catch((err) => console.error('mypassengerrides: exact matches', describeBotError(err)));
       }
       if (approxList.length > 0) {
         const linesApprox = approxList.map(driverLine).join('\n');
@@ -5326,7 +5327,7 @@ ${buildReferralHelpSection()}
           chatId,
           `📌 <b>Приблизне співпадіння (±2 год)</b> (ваш запит: ${routeDateLabel})\n\n` + linesApprox,
           { parse_mode: 'HTML' }
-        ).catch((err) => console.error('mypassengerrides: approx matches', err));
+        ).catch((err) => console.error('mypassengerrides: approx matches', describeBotError(err)));
       }
       if (sameDayList.length > 0) {
         const linesSameDay = sameDayList.map(driverLine).join('\n');
@@ -5334,7 +5335,7 @@ ${buildReferralHelpSection()}
           chatId,
           `🗓️ <b>Поїздки цього дня</b> (ваш запит: ${routeDateLabel})\n\n` + linesSameDay,
           { parse_mode: 'HTML' }
-        ).catch((err) => console.error('mypassengerrides: same day matches', err));
+        ).catch((err) => console.error('mypassengerrides: same day matches', describeBotError(err)));
       }
     }
   };
@@ -5422,7 +5423,7 @@ ${buildReferralHelpSection()}
       message += `\n🔒 <i>Показано тільки ваші бронювання</i>`;
       await bot?.sendMessage(chatId, message, { parse_mode: 'HTML' });
     } catch (error) {
-      console.error('❌ Помилка отримання бронювань:', error);
+      console.error('❌ Помилка отримання бронювань:', describeBotError(error));
       await bot?.sendMessage(chatId, '❌ Помилка при отриманні бронювань. Спробуйте пізніше.');
     }
   };
@@ -5581,7 +5582,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       },
       telegramBotUsername
     ).catch((err) => {
-      console.error('Ride proof photo:', err);
+      console.error('Ride proof photo:', describeBotError(err));
       return false;
     });
   };
@@ -5614,7 +5615,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       try {
         if (await handleMenuNavigation(chatId, text)) return;
       } catch (err) {
-        console.error('❌ handleMenuNavigation:', err);
+        console.error('❌ handleMenuNavigation:', describeBotError(err));
       }
     }
     const command = text ? MENU_BUTTON_TO_COMMAND[text] : undefined;
@@ -5622,7 +5623,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       try {
         await runMenuCommand(chatId, userId, command);
       } catch (err) {
-        console.error('❌ runMenuCommand:', err);
+        console.error('❌ runMenuCommand:', describeBotError(err));
         await bot.sendMessage(chatId, '❌ Помилка виконання. Спробуйте ще раз або напишіть /help.');
       }
       return;
@@ -5647,7 +5648,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       try {
         if (await handleBookingCustomTextReply(msg, chatId, text)) return;
       } catch (err) {
-        console.error('❌ Свій текст клієнту:', err);
+        console.error('❌ Свій текст клієнту:', describeBotError(err));
         await bot?.sendMessage(chatId, '❌ Не вдалося надіслати. Спробуйте ще раз.');
         return;
       }
@@ -5710,7 +5711,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
         }
         await bot?.sendMessage(chatId, `✅ Створено ${created} оголошень з Telegram (з ${parsedMessages.length}).`, { parse_mode: 'HTML' });
       } catch (err) {
-        console.error('AddTelegram error:', err);
+        console.error('AddTelegram error:', describeBotError(err));
         await bot?.sendMessage(chatId, '❌ Помилка створення оголошення. Спробуйте /addtelegram знову.');
       }
       return;
@@ -5793,7 +5794,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
                   notes: listing.notes,
                   priceUah: listing.priceUah ?? undefined,
                   source: listing.source,
-                }).catch((err) => console.error('Telegram Viber notify:', err));
+                }).catch((err) => console.error('Telegram Viber notify:', describeBotError(err)));
                 if (listing.phone?.trim()) {
                   sendViberListingConfirmationToUser(listing.phone, {
                     id: listing.id,
@@ -5802,7 +5803,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
                     departureTime: listing.departureTime,
                     seats: listing.seats,
                     listingType: listing.listingType,
-                  }                ).catch((err) => console.error('Telegram Viber user notify:', err));
+                  }                ).catch((err) => console.error('Telegram Viber user notify:', describeBotError(err)));
                 }
                 void enqueueListingMatch(tgPrisma, listing.id).catch((err) => console.error('enqueue listing match:', err));
               }
@@ -5871,7 +5872,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
               notes: listing.notes,
               priceUah: listing.priceUah ?? undefined,
               source: listing.source,
-            }).catch((err) => console.error('Telegram Viber notify:', err));
+            }).catch((err) => console.error('Telegram Viber notify:', describeBotError(err)));
             if (listing.phone?.trim()) {
               sendViberListingConfirmationToUser(listing.phone, {
                 id: listing.id,
@@ -5880,7 +5881,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
                 departureTime: listing.departureTime,
                 seats: listing.seats,
                 listingType: listing.listingType,
-              }            ).catch((err) => console.error('Telegram Viber user notify:', err));
+              }            ).catch((err) => console.error('Telegram Viber user notify:', describeBotError(err)));
             }
             void enqueueListingMatch(tgPrisma, listing.id).catch((err) => console.error('enqueue listing match:', err));
           }
@@ -5895,7 +5896,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
           await bot?.sendMessage(chatId, `🚫 ${PHONE_BLOCKED_ADMIN_MESSAGE}`);
           return;
         }
-        console.error('AddViber error:', err);
+        console.error('AddViber error:', describeBotError(err));
         await bot?.sendMessage(chatId, '❌ Помилка створення оголошення. Спробуйте /addviber знову.');
       }
       return;
@@ -6005,7 +6006,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
         try {
           await createDriverListingFromState(chatId, driverState, text || null, senderName);
         } catch (err) {
-          console.error('Create driver listing error:', err);
+          console.error('Create driver listing error:', describeBotError(err));
           await bot?.sendMessage(chatId, '❌ Помилка збереження. /adddriverride — спробувати знову.');
         }
         return;
@@ -6086,7 +6087,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('adddriver', points);
         try {
           await createPassengerListingFromState(chatId, passengerState, text || null, senderName);
         } catch (err) {
-          console.error('Create passenger listing error:', err);
+          console.error('Create passenger listing error:', describeBotError(err));
           await bot?.sendMessage(chatId, '❌ Помилка збереження. /addpassengerride — спробувати знову.');
         }
         return;
@@ -6257,7 +6258,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       try {
         await handleBookingMessageCallback(query, chatId);
       } catch (err) {
-        console.error('❌ Написати клієнту:', err);
+        console.error('❌ Написати клієнту:', describeBotError(err));
         await bot?.answerCallbackQuery(query.id, { text: 'Помилка, спробуйте ще раз' }).catch(() => {});
       }
       return;
@@ -6628,7 +6629,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
         try {
           await createDriverListingFromState(chatId, state, notes, senderName);
         } catch (err) {
-          console.error('Create driver listing error:', err);
+          console.error('Create driver listing error:', describeBotError(err));
           await bot?.sendMessage(chatId, '❌ Помилка збереження. /adddriverride — спробувати знову.');
         }
         await bot?.editMessageText('✅ Готово! Оголошення створено.', { chat_id: chatId, message_id: messageId });
@@ -6805,7 +6806,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
         try {
           await createPassengerListingFromState(chatId, state, notes, senderName);
         } catch (err) {
-          console.error('Create passenger listing error:', err);
+          console.error('Create passenger listing error:', describeBotError(err));
           await bot?.sendMessage(chatId, '❌ Помилка збереження. /addpassengerride — спробувати знову.');
         }
         await bot?.editMessageText('✅ Готово! Запит на поїздку створено.', { chat_id: chatId, message_id: messageId });
@@ -7327,7 +7328,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
                   `📅 ${formatDate(bookingData.date)}\n\n` +
                   `Місце знову вільне — можете запропонувати його іншим.`,
                 { parse_mode: 'HTML' }
-              ).catch((err) => console.error('Notify driver about cancel:', err));
+              ).catch((err) => console.error('Notify driver about cancel:', describeBotError(err)));
             }
           }
           
@@ -7349,7 +7350,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
           
           await bot?.answerCallbackQuery(query.id, { text: '✅ Бронювання скасовано' });
         } catch (error: any) {
-          console.error('❌ Помилка скасування:', error);
+          console.error('❌ Помилка скасування:', describeBotError(error));
           await bot?.editMessageText(
             '❌ <b>Помилка при скасуванні бронювання</b>\n\n' +
             `Деталі: ${error.message || 'Невідома помилка'}\n\n` +
@@ -8081,10 +8082,10 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
           });
 
           await sendBookingNotificationToAdmin(booking).catch((err) =>
-            console.error('Telegram notify admin:', err)
+            console.error('Telegram notify admin:', describeBotError(err))
           );
         } catch (error: any) {
-          console.error('❌ Помилка створення бронювання:', error);
+          console.error('❌ Помилка створення бронювання:', describeBotError(error));
           await bot?.editMessageText(
             '❌ <b>Помилка при створенні бронювання</b>\n\n' +
               `Деталі: ${error.message || 'Невідома помилка'}\n\n` +
@@ -8147,7 +8148,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
       }
       
     } catch (error) {
-      console.error('❌ Помилка обробки callback:', error);
+      console.error('❌ Помилка обробки callback:', describeBotError(error));
       await bot?.answerCallbackQuery(query.id, { text: '❌ Помилка' });
     }
   });

@@ -36,6 +36,7 @@ import { runEltrainSync } from '../eltrain-sync';
 import { fetchEltrainPage } from '../swrailway-eltrain';
 import { isPhoneOnlyBooking, phoneOnlyNoticeText } from '../phone-booking';
 import { linkBookingVisitor, siteClientId } from '../people/site-phone';
+import { describeBotError } from '../telegram-log';
 
 async function buildAvailabilityPayload(
   prisma: PrismaClient,
@@ -880,7 +881,7 @@ export function createSchedulesBookingsRouter(deps: {
           });
         }
       } catch (error) {
-        console.error('Помилка відправки Telegram повідомлення:', error);
+        console.error('Помилка відправки Telegram повідомлення:', describeBotError(error));
       }
     }
 

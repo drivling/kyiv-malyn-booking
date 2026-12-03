@@ -11,6 +11,7 @@ const telegram_bot_blocked_1 = require("../telegram-bot-blocked");
 const index_helpers_1 = require("../index-helpers");
 const phonecheck_1 = require("../phonecheck");
 const require_admin_1 = require("../middleware/require-admin");
+const telegram_log_1 = require("../telegram-log");
 function createAdminViberAnalyticsRouter(deps) {
     const { prisma } = deps;
     const r = express_1.default.Router();
@@ -412,7 +413,7 @@ function createAdminViberAnalyticsRouter(deps) {
                         console.log(`ℹ️ send-person-promo: chat not found для ${phone}, прив'язку Telegram скинуто, пробуємо особистий акаунт`);
                     }
                     else if (!isChatNotFound && !isBlocked) {
-                        console.error('❌ send-person-promo (bot):', err);
+                        console.error('❌ send-person-promo (bot):', (0, telegram_log_1.describeBotError)(err));
                         return res.status(500).json({ success: false, sentVia: 'bot', error: msg });
                     }
                     else if (isBlocked) {

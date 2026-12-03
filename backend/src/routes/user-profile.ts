@@ -11,6 +11,7 @@ import { serializeViberListing } from '../index-helpers';
 import { requireTelegramLogin, telegramLoginFromRes } from '../telegram-login-auth';
 import { collectPersonData, personDataExportFileName } from '../person-data-export';
 import { describeEraseResult, erasePerson } from '../person-erase';
+import { describeBotError } from '../telegram-log';
 
 function startOfToday(): Date {
   const d = new Date();
@@ -160,7 +161,7 @@ export function createUserProfileRouter(deps: UserProfileRouterDeps): Router {
           .notifyAdmin(
             `🧹 <b>Людина видалила акаунт</b> (сайт): Person #${result.personId ?? '—'}, tg ${login.id}.\n${summary}`,
           )
-          .catch((e) => console.error('❌ notifyAdmin (DELETE /user):', e));
+          .catch((e) => console.error('❌ notifyAdmin (DELETE /user):', describeBotError(e)));
       }
       res.json({ success: true, erasedAt: result.erasedAt.toISOString(), counts: result.counts, summary });
     } catch (error) {

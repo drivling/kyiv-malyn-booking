@@ -16,6 +16,7 @@ const index_helpers_1 = require("../index-helpers");
 const telegram_login_auth_1 = require("../telegram-login-auth");
 const person_data_export_1 = require("../person-data-export");
 const person_erase_1 = require("../person-erase");
+const telegram_log_1 = require("../telegram-log");
 function startOfToday() {
     const d = new Date();
     d.setHours(0, 0, 0, 0);
@@ -148,7 +149,7 @@ function createUserProfileRouter(deps) {
             if (deps.notifyAdmin) {
                 await deps
                     .notifyAdmin(`🧹 <b>Людина видалила акаунт</b> (сайт): Person #${result.personId ?? '—'}, tg ${login.id}.\n${summary}`)
-                    .catch((e) => console.error('❌ notifyAdmin (DELETE /user):', e));
+                    .catch((e) => console.error('❌ notifyAdmin (DELETE /user):', (0, telegram_log_1.describeBotError)(e)));
             }
             res.json({ success: true, erasedAt: result.erasedAt.toISOString(), counts: result.counts, summary });
         }
