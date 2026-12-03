@@ -16,6 +16,10 @@
   у меню з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
   Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop`; інше — на головну.
 
+  Меню шле сюди не лише вперше, а й далі раз на місяць (LiveShop, HOP_REPEAT_DAYS): без цього звʼязок гасне.
+  `#…` з адреси меню (`#feedback` з QR «Оцініть нас» на чеку, `#d-<id>` страви) браузер доносить сюди сам, а назад
+  його треба дописати — інакше гість, якому саме час на перехід, відкриє меню без форми відгуку.
+
   Піксель Meta: на справжньому переході з меню сторінка шле один запит-маячок події `MenuOpen` з кодом закладу
   (той самий піксель, що в src/analytics/metaPixel.ts; тест звіряє id). Скрипт Meta тут не вантажиться й повернення
   в меню запиту не чекає — гість не затримується ні на мить. Meta впізнає людину лише там, де браузер сам віддає їй
@@ -28,6 +32,8 @@
   var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
   var META_PIXEL = '1526194683906022';
   var STORE_RE = /^\/m\/([A-Za-z0-9_-]{1,80})/;
+  /** Якір меню, який несемо назад: коротке слово, нічого іншого */
+  var HASH_RE = /^#[A-Za-z0-9_-]{1,40}$/;
 
   function newId() {
     try {
@@ -50,9 +56,10 @@
   }
 
   function hopTarget(href) {
-    var ret;
+    var here, ret;
     try {
-      ret = new URL(new URL(href).searchParams.get('ret') || '');
+      here = new URL(href);
+      ret = new URL(here.searchParams.get('ret') || '');
     } catch (e) {
       return null;
     }
@@ -61,6 +68,8 @@
     var id = visitorId();
     if (id) ret.searchParams.set('_w', id);
     else ret.searchParams.delete('_w');
+    // Якір: той, з яким браузер прийшов сюди; `ret` свого не має (сервер меню якоря не бачить)
+    ret.hash = HASH_RE.test(here.hash) ? here.hash : '';
     return ret.toString();
   }
 
