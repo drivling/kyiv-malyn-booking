@@ -11,6 +11,7 @@ import { CompanyLegalPage } from '@/pages/CompanyLegalPage/CompanyLegalPage';
 import { SupportLayout, SupportHub, SupportArticle, SUPPORT_PATH } from '@/pages/SupportPage';
 import { StickerWallPage } from '@/pages/StickerWallPage';
 import { GoogleAnalyticsTracker } from '@/analytics/GoogleAnalyticsTracker';
+import { MetaPixelTracker } from '@/analytics/MetaPixelTracker';
 import { CookieNotice } from '@/components/CookieNotice/CookieNotice';
 import { NavBar } from '@/components/NavBar';
 import { ProtectedRoute, ProtectedTelegramRoute } from '@/components/ProtectedRoute';
@@ -72,6 +73,7 @@ function AppContent() {
   return (
     <div className={`app ${isAdminPath ? 'app--admin' : 'app--bbc'}`}>
       <GoogleAnalyticsTracker />
+      <MetaPixelTracker />
       <DomainGuard />
       {!isWidget && <NavBar />}
       <main className="app-main">

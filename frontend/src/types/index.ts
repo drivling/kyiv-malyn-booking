@@ -109,6 +109,8 @@ export interface BookingFormData {
   name: string;
   phone: string;
   telegramUserId?: string; // Опціонально - для прив'язки до Telegram
+  /** Анонімний id браузера (visitorId.ts): номер із форми стає номером цієї людини в базі людей (Docs/people.md) */
+  clientId?: string;
 }
 
 export interface ScheduleFormData {

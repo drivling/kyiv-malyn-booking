@@ -158,6 +158,11 @@ describe('peopleText', () => {
     expect(detailText({ delayMin: 0 })).toBe('вчасно');
     expect(detailText({ delayMin: -2 })).toBe('раніше на 2 хв');
     expect(detailText({ table: 5, total_cents: 42500 })).toBe('стіл 5 · сума 425 грн');
+    // номер із сайту: слот акцій на табло й бронювання маршрутки
+    expect(kindLabel('phone_left')).toBe('Залишив номер на табло');
+    expect(detailText({ consent: 'promo-2026-12', from: 'board' })).toBe('з табло зупинки · згода на акції й новини');
+    expect(kindLabel('booking')).toBe('Забронював маршрутку');
+    expect(detailText({ seats: 2, time: '08:00', date: '2026-12-05', trip: 'Kyiv-Malyn' })).toBe('рейс Kyiv → Malyn · на 05.12.26 · о 08:00 · місць 2');
     expect(detailText({ somethingNew: 'x' })).toBe('somethingNew x');
     expect(detailText(null)).toBe('');
     expect(kindLabel('review')).toBe('Відгук закладу');

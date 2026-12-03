@@ -15,12 +15,19 @@
   (src/analytics/visitorId.ts, ключ `arrival-report-client`; нема — створює), і одразу повертає браузер
   у меню з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
   Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop`; інше — на головну.
+
+  Піксель Meta: на справжньому переході з меню сторінка шле один запит-маячок події `MenuOpen` з кодом закладу
+  (той самий піксель, що в src/analytics/metaPixel.ts; тест звіряє id). Скрипт Meta тут не вантажиться й повернення
+  в меню запиту не чекає — гість не затримується ні на мить. Meta впізнає людину лише там, де браузер сам віддає їй
+  свою cookie (не в Safari); адреса переходу з підписом у Meta не йде (referrer вимкнено).
 -->
 <script>
 (function (w) {
   var KEY = 'arrival-report-client';
   var ID_RE = /^[A-Za-z0-9-]{8,64}$/;
   var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
+  var META_PIXEL = '1526194683906022';
+  var STORE_RE = /^\/m\/([A-Za-z0-9_-]{1,80})/;
 
   function newId() {
     try {
@@ -57,8 +64,37 @@
     return ret.toString();
   }
 
+  /** Адреса маячка пікселя Meta для переходу в меню `target`: подія MenuOpen і код закладу з `/m/<код>` */
+  function metaBeaconUrl(target) {
+    var store;
+    try {
+      store = STORE_RE.exec(new URL(target).pathname);
+    } catch (e) {
+      return null;
+    }
+    return 'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=MenuOpen&noscript=1' + (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store[1]) : '');
+  }
+
+  /** Маячок не чекаємо й не перевіряємо: keepalive переживає перехід, будь-яка помилка тут гостя не стосується */
+  function metaBeacon(target) {
+    try {
+      var url = metaBeaconUrl(target);
+      if (!url) return;
+      if (typeof w.fetch === 'function') {
+        w.fetch(url, { method: 'GET', mode: 'no-cors', credentials: 'include', keepalive: true, referrerPolicy: 'no-referrer' }).catch(function () {});
+      } else if (w.Image) {
+        new w.Image().src = url;
+      }
+    } catch (e) {}
+  }
+
   w.hopTarget = hopTarget;
-  if (!w.HOP_TEST) w.location.replace(hopTarget(w.location.href) || '/');
+  w.metaBeaconUrl = metaBeaconUrl;
+  if (!w.HOP_TEST) {
+    var target = hopTarget(w.location.href);
+    if (target) metaBeacon(target);
+    w.location.replace(target || '/');
+  }
 })(window);
 </script>
 </head>

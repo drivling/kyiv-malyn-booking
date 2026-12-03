@@ -1,3 +1,5 @@
+import { visitorId } from '@/analytics/visitorId';
+import { markPhoneLeft } from '@/pages/LocalTransportPage/promo/boardPromo';
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/api/client';
@@ -135,7 +137,11 @@ export const BusBookingModal: React.FC<Props> = ({
         name: name.trim(),
         phone: phone.trim(),
         telegramUserId,
+        // номер із форми стає номером людини цього браузера в базі людей (Docs/people.md, «Номер із сайту»)
+        clientId: visitorId() ?? undefined,
       });
+      // номер уже є — слот акцій на табло його більше не питає
+      markPhoneLeft();
       setSuccess(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка при створенні бронювання');

@@ -12,6 +12,8 @@ import { linkIdentities, linkPhone, recordPeopleEvents, type PeopleEventInput } 
 import { syncPeopleFromSite, PEOPLE_SYNC_TABLES } from './people/sync';
 import { peopleSignature } from './people/ingest';
 import { audiencePhones, listPeople, peopleForPhone, peopleOverview, peoplePlaces, personHistory } from './people/admin';
+import { linkBookingVisitor } from './people/site-phone';
+import { forwardToMeta, phonesOfGuests, type MetaEvent } from './people/meta-capi';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
 
@@ -19,6 +21,7 @@ const url = process.env.INTEGRATION_DATABASE_URL || process.env.DATABASE_URL;
 const enabled = process.env.RUN_INTEGRATION_TESTS === '1' && !!url;
 const P = `it${Date.now().toString(36)}`;
 const PHONE = `38099${String(Date.now()).slice(-7)}`;
+const SITE_PHONE = `38098${String(Date.now()).slice(-7)}`;
 
 const web = (id: string, kind: string, at: string, extra: Partial<PeopleEventInput> = {}): PeopleEventInput => ({
   identity: { source: 'web', externalId: `${P}-${id}` },
@@ -34,9 +37,9 @@ const web = (id: string, kind: string, at: string, extra: Partial<PeopleEventInp
 
 async function cleanup(prisma: PrismaClient) {
   const ids = await prisma.peopleIdentity.findMany({ where: { externalId: { startsWith: P } }, select: { visitorId: true } });
-  const phoneIds = await prisma.peopleIdentity.findMany({ where: { source: 'phone', externalId: PHONE }, select: { visitorId: true } });
+  const phoneIds = await prisma.peopleIdentity.findMany({ where: { source: 'phone', externalId: { in: [PHONE, SITE_PHONE] } }, select: { visitorId: true } });
   await prisma.peopleVisitor.deleteMany({ where: { id: { in: [...ids, ...phoneIds].map((i) => i.visitorId) } } });
-  await prisma.person.deleteMany({ where: { phoneNormalized: PHONE } });
+  await prisma.person.deleteMany({ where: { phoneNormalized: { in: [PHONE, SITE_PHONE] } } });
   await prisma.stickerScan.deleteMany({ where: { clientId: { startsWith: P } } });
   await prisma.transportStop.deleteMany({ where: { cityCode: 'Malyn', id: { startsWith: P } } });
 }
@@ -101,6 +104,29 @@ test.skipIf(!enabled)('Postgres: події, повтори, підсумки, �
     assert.equal(await prisma.peopleVisitor.count({ where: { id: c.visitorIds[0] } }), 0);
     assert.equal((await prisma.person.findUniqueOrThrow({ where: { id: person.id } })).fullName, 'Олена');
     assert.equal(await linkPhone(prisma, cafe.identity, '12345'), null);
+
+    // Meta (Conversions API): номер гостя закладу береться з Person його людини; події гостя з номером ідуть, чужі — ні
+    assert.deepEqual([...(await phonesOfGuests(prisma, [cafe.identity.externalId, `${P}-nobody`]))], [[cafe.identity.externalId, PHONE]]);
+    const toMeta: MetaEvent[][] = [];
+    const now = new Date();
+    const sentCount = await forwardToMeta(
+      prisma,
+      [
+        { event: { ...cafe, kind: 'guest_order', externalEventId: `${P}:order:meta`, occurredAt: now, detail: { total_cents: 25000 } }, linkWeb: null, phone: null, name: null },
+        { event: { ...cafe, identity: { source: 'liveshop', externalId: `${P}-nobody` }, externalEventId: `${P}:visit:meta`, occurredAt: now }, linkWeb: null, phone: null, name: null },
+      ],
+      async (events) => {
+        toMeta.push(events);
+        return { sent: events.length };
+      },
+      now,
+    );
+    assert.equal(sentCount, 1);
+    assert.deepEqual(toMeta[0]!.map((e) => `${e.event_name}:${e.event_id}:${e.custom_data.value}`), [`Purchase:${P}:order:meta:250`]);
+    // заблокований номер у Meta не йде
+    await prisma.person.update({ where: { phoneNormalized: PHONE }, data: { phoneBlockedAt: new Date() } });
+    assert.equal((await phonesOfGuests(prisma, [cafe.identity.externalId])).size, 0);
+    await prisma.person.update({ where: { phoneNormalized: PHONE }, data: { phoneBlockedAt: null } });
   } finally {
     await cleanup(prisma);
     await prisma.$disconnect();
@@ -226,6 +252,56 @@ test.skipIf(!enabled)('Postgres: вкладка «Люди» — фільтри 
       places.map((pl) => `${pl.placeType}:${pl.city}:${pl.placeName}:${pl.people}`).sort(),
       ['stop:Korosten:null:1', 'stop:Malyn:Тестова зупинка:1', 'store:Malyn:Кафе:1'],
     );
+  } finally {
+    await cleanup(prisma);
+    await prisma.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('Postgres: номер із сайту — слот на табло й бронювання', async () => {
+  const prisma = new PrismaClient({ datasources: { db: { url } } });
+  const clientId = `${P}-site-0001`;
+  try {
+    await cleanup(prisma);
+    // людина вже сканувала наклейку; потім лишає номер на табло
+    const scan = await recordPeopleEvents(prisma, [web('site-0001', 'sticker_scan', '2026-12-01T08:00:00Z', { placeId: 'st_0019' })]);
+    const server = await listenLocal(createApp({ prisma, adminPassword: 'people-it' }));
+    const post = () => request(server).post('/people/phone').set('Content-Type', 'application/json').send({ clientId, phone: `+${SITE_PHONE}`, consent: true, stopId: 'st_0019' });
+    assert.deepEqual((await post().expect(201)).body, { ok: true });
+    await post().expect(201); // повтор того самого дня — подія та сама
+
+    const v = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: scan.visitorIds[0] }, include: { identities: true, person: true } });
+    assert.equal(v.person?.phoneNormalized, SITE_PHONE);
+    assert.deepEqual(v.identities.map((i) => `${i.source}:${i.linkedVia}`).sort(), ['phone:phone', 'web:first']);
+    assert.deepEqual(v.kinds, ['phone_left', 'sticker_scan']);
+    assert.equal(v.events, 2);
+    const left = await prisma.peopleEvent.findFirstOrThrow({ where: { visitorId: v.id, kind: 'phone_left' } });
+    assert.deepEqual(left.detail, { from: 'board', consent: 'promo-2026-12' });
+    assert.equal(left.placeId, 'st_0019');
+    // тепер ця людина потрапляє у вивантаження аудиторії
+    assert.deepEqual(await audiencePhones(prisma, { kind: 'phone_left', q: SITE_PHONE.slice(-7) }), [SITE_PHONE]);
+
+    // той самий номер у бронюванні з іншого браузера — та сама людина, подія booking
+    const booking = { id: 2_000_000_000 + (Date.now() % 1000), route: 'Kyiv-Malyn', date: new Date('2026-12-05T00:00:00Z'), departureTime: '08:00', seats: 2, createdAt: new Date('2026-12-02T10:00:00Z') };
+    const merged = await linkBookingVisitor(prisma, { clientId: `${P}-site-0002`, phone: SITE_PHONE, name: 'Тест Сайт', booking });
+    assert.equal(merged, v.id);
+    const after = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: v.id }, include: { identities: true, person: true } });
+    assert.deepEqual(after.kinds, ['booking', 'phone_left', 'sticker_scan']);
+    assert.equal(after.identities.filter((i) => i.source === 'web').length, 2);
+    // імʼя з бронювання дописується Person, який слот створив без імені
+    assert.equal(after.person?.fullName, 'Тест Сайт');
+    await prisma.peopleEvent.deleteMany({ where: { externalEventId: `booking:${booking.id}` } });
+
+    // новий браузер, якого база ще не бачила (скан ще не перенесено), одразу лишає новий номер: одна нова людина
+    await cleanup(prisma);
+    const fresh = `${P}-site-0003`;
+    await request(server).post('/people/phone').set('Content-Type', 'application/json').send({ clientId: fresh, phone: SITE_PHONE, consent: true }).expect(201);
+    const ident = await prisma.peopleIdentity.findUniqueOrThrow({ where: { source_externalId: { source: 'web', externalId: fresh } } });
+    const born = await prisma.peopleVisitor.findUniqueOrThrow({ where: { id: ident.visitorId }, include: { identities: true, person: true } });
+    assert.deepEqual(born.identities.map((i) => `${i.source}:${i.linkedVia}`).sort(), ['phone:phone', 'web:first']);
+    assert.equal(born.person?.phoneNormalized, SITE_PHONE);
+    assert.deepEqual(born.kinds, ['phone_left']);
+    assert.equal(born.firstKind, 'phone_left');
   } finally {
     await cleanup(prisma);
     await prisma.$disconnect();

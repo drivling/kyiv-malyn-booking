@@ -153,6 +153,8 @@ const KIND_LABEL: Record<string, string> = {
   ad_page: 'Відкрив «Доведе»',
   ad_punched: 'Прокомпостував талон',
   arrival_report: 'Факт прибуття',
+  phone_left: 'Залишив номер на табло',
+  booking: 'Забронював маршрутку',
   menu_open: 'Відкрив меню закладу',
   dish_open: 'Відкрив страву в меню',
   guest_order: 'Замовлення в закладі',
@@ -301,6 +303,11 @@ const ACCESS: Record<string, string> = { admin: 'адмін', guest: 'гість
 const REPORT: Record<string, string> = { arrived: 'автобус приїхав', missed: 'автобуса не було' };
 const DIRECTION: Record<string, string> = { there: 'туди', back: 'назад' };
 const FROM: Record<string, string> = { board: 'з табло зупинки', route: 'зі сторінки маршруту', menu: 'з меню', bill: 'з рахунку' };
+/** 2026-12-05 → 05.12.26 */
+const dayMonthYear = (ymd: string) => {
+  const m = /^\d{2}(\d{2})-(\d{2})-(\d{2})$/.exec(ymd);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : ymd;
+};
 
 /** Пристрій людськими словами (сервер знає лише клас пристрою: ios / android / desktop / other) */
 export const deviceLabel = (d: string) => DEVICE[d] ?? d;
@@ -368,6 +375,16 @@ function detailPart(key: string, v: unknown): string | null {
     }
     case 'from':
       return FROM[s] ?? `звідки ${s}`;
+    case 'consent':
+      return 'згода на акції й новини';
+    case 'trip':
+      return `рейс ${s.replace('-', ' → ')}`;
+    case 'date':
+      return `на ${dayMonthYear(s)}`;
+    case 'time':
+      return `о ${s}`;
+    case 'seats':
+      return `місць ${s}`;
     case 'total_cents': {
       const n = Number(v);
       return Number.isFinite(n) ? `сума ${(n / 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн` : null;
@@ -378,7 +395,7 @@ function detailPart(key: string, v: unknown): string | null {
 }
 
 /** Порядок відомих дрібниць у рядку: спершу що й де сталося, наприкінці пристрій і доступ (JSONB порядку ключів не тримає) */
-const DETAIL_ORDER = ['report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'video', 'placement', 'via', 'page', 'side', 'from', 'table', 'total_cents', 'device', 'access'];
+const DETAIL_ORDER = ['report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
 const detailRank = (k: string) => {
   const i = DETAIL_ORDER.indexOf(k);
   return i < 0 ? DETAIL_ORDER.length : i;

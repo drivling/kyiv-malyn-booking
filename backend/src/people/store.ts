@@ -176,8 +176,9 @@ function linkIdentitiesOnce(db: PrismaClient, a: Identity, b: Identity, via: Lin
       await tx.peopleIdentity.update({ where: { source_externalId: { source: moved.source, externalId: moved.externalId } }, data: { linkedVia: via } });
       return keep;
     }
+    // жодного ще нема (новий браузер одразу лишає номер): нова людина з `a`, і до неї додається `b`
     const owner = ia ?? ib;
-    const missing = ia ? b : a;
+    const missing = ia || !ib ? b : a;
     const visitorId = owner ? owner.visitorId : await visitorFor(tx, a, at, 'first', false);
     await tx.peopleIdentity.create({ data: { visitorId, source: missing.source, externalId: missing.externalId, linkedVia: via } });
     return visitorId;

@@ -1468,6 +1468,14 @@ class ApiClient {
     return this.request(`/admin/people/overview${query ? `?${query}` : ''}`);
   }
 
+  /**
+   * Слот акцій на табло зупинки: людина лишає номер і погоджується на повідомлення про акції й нові функції.
+   * Номер стає номером людини цього браузера в базі людей (Docs/people.md, «Номер із сайту»).
+   */
+  async leavePhone(body: { clientId: string; phone: string; stopId?: string; city?: string }): Promise<{ ok: boolean }> {
+    return this.request('/people/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
+  }
+
   /** Адмін, «Люди»: усі місця бази (зупинки з назвами, заклади) — список фільтра «Місце» */
   async getPeoplePlaces(): Promise<{ places: PeoplePlace[] }> {
     return this.request('/admin/people/places');

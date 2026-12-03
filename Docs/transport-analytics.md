@@ -46,9 +46,18 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `transport_pwa_install` | «Встановити» у смужці стану транспорту — відповідь системного діалогу встановлення (`Docs/transport-pwa-2026-10.md`) | `result: accepted \| dismissed` |
 | `transport_data_download` | «Завантажити розклад (GTFS)» / «Дані у JSON» у блоці «Дані відкриті» на `/transport/scheme` (`Docs/transport-open-data-2026-10.md`) | `format: gtfs \| json` |
 | `transport_prefs` | «Налаштування на цьому пристрої» у тому самому блоці (`transportPrefs.ts`, фаза 4.3): файл збережено, відновлено з файлу, очищено дані на пристрої | `action: export \| import \| clear`, `count` (частих зупинок у файлі / прибраних ключів) |
+| `transport_promo_slot` | слот акцій на табло зупинки (`promo/BoardPromoSlot.tsx`, `Docs/people.md` «Номер із сайту»): показано, розгорнуто форму номера, номер збережено, пропозицію закрито. Сам номер у GA не йде | `action: shown \| open \| sent \| dismiss`, `stop` |
 | `transport_outbox` | запис із табло пройшов через чергу без мережі (`src/pwa/outbox.ts`, `Docs/transport-offline-writes-2026-10.md`): став у чергу, надіслано з черги, сервер відкинув (4xx), викинуто після 10 спроб | `kind: sticker-scan \| sticker-return \| arrival-report`, `result: queued \| sent \| rejected \| dropped` |
 
 Перегляди сторінок — `page_view` з `GoogleAnalyticsTracker` (SPA-навігація), окремо від цієї таблиці.
+
+Піксель Meta (`src/analytics/metaPixel.ts`; id пікселя власника `META_PIXEL_ID` лежить у коді й працює лише в
+продакшен-збірці, змінна збірки `VITE_META_PIXEL_ID` його підміняє або вимикає значенням `off`) отримує лише три події: `PageView` — один на сторінку (зміна шляху; зміна рядка запиту не рахується),
+`StickerScan` (власна подія, параметр `stop`) — разом із `transport_sticker_open`, і `Lead` (`content_name:
+board_phone`) — коли людина лишила номер у слоті акцій. Автоподії пікселя (натиски кнопок, метадані сторінок) вимкнено;
+адмінка й «Доведе» не відстежуються — ті самі винятки, що в GA (`gaShouldTrackPath`). Номер, імʼя й наш id браузера в
+Meta не йдуть. Той самий піксель отримує ще скан меню закладу зі сторінки переходу `hop.html` і, з сервера, дії гостей
+закладів з відомим номером — `Docs/people.md`, «Meta: скани меню й дії гостей закладів».
 `transport_sticker_open`, `transport_sticker_return` і `transport_arrival_report` фіксують дію людини в момент дії —
 і тоді, коли запис лише став у чергу без мережі; чи дійшов він до бази, видно з `transport_outbox`.
 

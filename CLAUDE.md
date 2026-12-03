@@ -834,7 +834,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   keeps `StickerPerson` (`backend/src/sticker-people.ts`), written by the scan, return and finished-teaser endpoints (a
   failure never breaks the scan) and backfilled by its migration. Read by the wall's «Люди» tab
   (`GET /transport/sticker-wall/people`) and the admin «Наклейки зупинок» → «Люди» (`?view=people`,
-  `GET /admin/transport/sticker-people`). Nothing is shown to the passenger yet — greetings and promotions come later.
+  `GET /admin/transport/sticker-people`). Greetings by passport are not shown yet; the first thing a passenger sees is
+  the promo slot on the board (phone for future promos — «Phone from the site» below).
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
@@ -846,11 +847,34 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (site events + LiveShop venues). Three sections on the shared admin kit with one filter kept in the page address:
   `/admin/people` (table; a row opens the person card, `?person=<id>`), `first-visit` (hour / weekday / day / first
   event / first place — a bar or row sets the filter) and `audience` (hashed-phone CSV for Google Ads / Meta; only people
-  with a phone, and phones come only from LiveShop events). The page keeps the city filter as `?misto=` because `?city=`
+  with a phone — from LiveShop events or left on the site, see below). The page keeps the city filter as `?misto=` because `?city=`
   is the admin's transport city; the API still takes `city`. Stops are shown by name: site events store only `st_…`, so
   `people/admin.ts` joins `TransportStop` by the event's `cityCode` at read time (list, «де вперше», card,
   `GET /admin/people/places` for the «Місце» select). Event details are worded in `people/peopleText.ts` (`detailText`,
   one ad view = one timeline row via `timelineItems`); a new event kind or detail key gets its label there.
+  **Phone from the site** (`backend/src/people/site-phone.ts`, `Docs/people.md` «Номер із сайту»): the browser id stops
+  being anonymous only when the person gives a number. (1) The promo slot on the stop board
+  (`LocalTransportPage/promo/BoardPromoSlot.tsx`, an `<li>` after the third departure card; one line → form with the
+  consent text; `localStorage['board-promo:v1']` keeps only «left» / dismissed, asks again after 30 days) posts
+  `POST /people/phone { clientId, phone, consent: true, stopId?, city? }` → `linkPhone` + event `phone_left` with
+  `detail.consent = PHONE_CONSENT_VERSION` (new consent wording = new version); 3 tries per browser a day, 10 per
+  address an hour; a blocked phone answers the same and stores nothing. (2) `POST /bookings` takes `clientId`
+  (`BusBookingModal` sends `visitorId()`) and `linkBookingVisitor` links the form's phone and writes event `booking` —
+  in a catch, never breaking the booking. The phone is not verified by a code. The privacy policy on `/about` says all
+  this (`#privacy-visitor-phone`, `#privacy-ads`, `#privacy-promo-optout`) — keep it true when this changes.
+- **Meta pixel** (`src/analytics/metaPixel.ts`, `MetaPixelTracker`; `Docs/transport-analytics.md`): the owner's pixel id
+  (`META_PIXEL_ID`) is in the repository like the GA id and works in production builds only — never in dev, unit tests
+  or e2e. The build variable `VITE_META_PIXEL_ID` overrides it (a number = that pixel, also in dev; `off` = no pixel).
+  It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends only `PageView`
+  (one per path), `StickerScan` and `Lead` (phone left in the promo slot); auto-events are disabled (`autoConfig`
+  false) and `/admin`, `/dovede` are excluded like in GA. A new Meta event goes through `metaTrackEvent` and into the doc.
+  The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuOpen` beacon from
+  `public/hop.html` on a real hop from a venue menu (one keepalive request to Meta's image endpoint, no Meta script, the
+  redirect never waits; a test keeps the id equal in the page, the SPA and the backend), and venue guests' actions from
+  the server — after `POST /people/events` is stored, `forwardToMeta` (`backend/src/people/meta-capi.ts`, Conversions
+  API) sends the events of guests whose phone is known, matched by the SHA-256 of the phone. Off without
+  `META_CAPI_TOKEN` (Railway backend only, never committed; `META_CAPI_TEST_CODE` for a check); never a blocked or
+  technical phone, never the name, table or review text; fire-and-forget after the response, so Meta cannot break ingest.
 - Stale tabs update themselves (`src/site/freshBuild.ts`, `useFreshBuild` in `App.tsx`): when a tab becomes
   visible again (at most every 10 min) it fetches `/` uncached and compares the `/assets/index-<hash>.js` it
   references with the loaded one. New build + tab away ≥ 30 min + no `aria-modal` dialog / focused field →
