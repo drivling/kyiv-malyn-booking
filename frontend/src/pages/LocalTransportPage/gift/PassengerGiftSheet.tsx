@@ -2,12 +2,13 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
+import { metaBrowserIds, metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
 import type { PassengerGiftState } from '@/types';
 import { markPhoneLeft, uaMobile } from '../promo/boardPromo';
-import { markGiftClaimed } from './passengerGift';
+import { markGiftClaimed, sawGiftVideo } from './passengerGift';
 import './PassengerGiftSheet.css';
 
 type Step = 'offer' | 'sending' | 'done';
@@ -31,7 +32,13 @@ const DOTS = [
  * Сторінка подарунка пасажирові № 1000 (passengerGift.ts): на весь екран поверх табло, у стилі ролика «Тисяча
  * крапок» (білий фон, темно-синій текст, блакитна крапка). Один екран: сума, поле номера, «давайте зустрінемось» і
  * дві кнопки — людина прийшла по розклад, тож «Спершу розклад» завжди поруч і закриває сторінку одразу.
- * `offer: 'again'` — повторна пропозиція на третьому візиті. Поки сторінка відкрита, табло (#root) недоступне.
+ * `offer: 'again'` — повторна пропозиція на третьому візиті. Поки сторінка відкрита, табло (#root) недоступне, а фокус
+ * стає на заголовок сторінки (читач екрана оголошує її; поле номера не фокусуємо — клавіатура телефона закрила б
+ * пів екрана); після закриття фокус повертається туди, де був.
+ * Щойно сторінка зʼявилась, вона каже про це серверу: показ рахується звідси, а не з відповіді «показати».
+ * У Meta — три події, як види в базі людей: `GiftOffer` (сторінку показано) і `GiftLater` (відклав) ідуть із браузера,
+ * `GiftPhone` (дав номер) шле сервер разом із хешем номера (як `Lead` у слоті акцій) — тому під полем номера сказано,
+ * що він і для наших акцій, зокрема в рекламі. Так у кабінеті Meta збирається «бачив подарунок і не забрав».
  */
 export default function PassengerGiftSheet({ gift, city, onClose }: { gift: PassengerGiftState; city: string; onClose: () => void }) {
   const [step, setStep] = useState<Step>('offer');
@@ -40,22 +47,38 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const done = useRef<HTMLButtonElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const again = gift.offer === 'again';
 
   useEffect(() => {
     gaTrackEvent('transport_gift', { action: 'shown', offer: gift.offer ?? 'first' });
+    metaTrackEvent('GiftOffer', { offer: gift.offer ?? 'first' }, true);
   }, [gift.offer]);
 
-  // табло під сторінкою недоступне для фокусу й читача екрана
+  // показ рахує сервер — і лише звідси; не дійшло — не біда: «відклав» і «дав номер» теж означають «бачив»
   useEffect(() => {
+    const clientId = visitorId();
+    if (clientId) void apiClient.showPassengerGift({ clientId, watched: sawGiftVideo(), ...cityField(city) }).catch(() => undefined);
+  }, [city]);
+
+  // табло під сторінкою недоступне для фокусу й читача екрана, а фокус — у сторінці: без цього він лишився б ніде
+  // (те, на чому стояв, щойно стало inert). Після закриття, коли табло знову доступне, фокус повертається туди, де був
+  useEffect(() => {
+    const active = document.activeElement;
+    const before = active instanceof HTMLElement && active !== document.body ? active : null;
     const root = document.getElementById('root');
-    if (!root) return;
-    root.inert = true;
-    root.setAttribute('aria-hidden', 'true');
+    if (root) {
+      root.inert = true;
+      root.setAttribute('aria-hidden', 'true');
+    }
+    title.current?.focus({ preventScroll: true });
     return () => {
-      root.inert = false;
-      root.removeAttribute('aria-hidden');
+      if (root) {
+        root.inert = false;
+        root.removeAttribute('aria-hidden');
+      }
+      if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
 
@@ -65,6 +88,7 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
 
   const later = () => {
     gaTrackEvent('transport_gift', { action: 'later', offer: gift.offer ?? 'first' });
+    metaTrackEvent('GiftLater', { offer: gift.offer ?? 'first' }, true);
     const clientId = visitorId();
     if (clientId) void apiClient.postponePassengerGift({ clientId, ...cityField(city) }).catch(() => undefined);
     onClose();
@@ -95,7 +119,9 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
     setError('');
     setStep('sending');
     try {
-      await apiClient.claimPassengerGift({ clientId, phone: normalized, meet, ...cityField(city) });
+      // подію `GiftPhone` у Meta шле сервер — з хешем цього номера; мітки пікселя з кук зводять її з цим браузером.
+      // З браузера подія не йде, щоб у Meta не лишилась копія без номера
+      await apiClient.claimPassengerGift({ clientId, phone: normalized, meet, ...cityField(city), ...metaBrowserIds() });
       markGiftClaimed();
       // номер уже є — слот акцій на табло більше не питає
       markPhoneLeft();
@@ -143,7 +169,7 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
           </>
         ) : (
           <>
-            <h2 id={titleId} className="pgift__title">
+            <h2 id={titleId} ref={title} tabIndex={-1} className="pgift__title">
               {again ? 'Ваш подарунок досі чекає' : 'Тисячний пасажир — це ви!'}
             </h2>
             <p className="pgift__lead">
@@ -198,7 +224,7 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
               </button>
               <p id="pgift-fine" className="pgift__fine">
                 {again ? '' : 'Подарунок не згорить — нагадаємо згодом. '}
-                Номер потрібен лише для подарунка: поповнимо рахунок, а якщо погодитесь на зустріч — зателефонуємо.{' '}
+                Номер потрібен для подарунка й наших акцій, зокрема в рекламі: поповнимо рахунок, а якщо погодитесь на зустріч — зателефонуємо.{' '}
                 <a href={PRIVACY_POLICY_PAGE_LINK} target="_blank" rel="noopener">
                   Політика конфіденційності
                 </a>

@@ -57,6 +57,10 @@
   font-weight: 800;
   letter-spacing: -0.01em;
 }
+/* заголовок отримує фокус програмно, коли сторінка відкривається, — рамка йому не потрібна */
+.pgift__title:focus {
+  outline: none;
+}
 
 .pgift__lead {
   margin: 0;
