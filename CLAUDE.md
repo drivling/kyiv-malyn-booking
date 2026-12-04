@@ -845,15 +845,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `gift/PassengerGiftSheet.tsx` (250 ₴ top-up = 10 rides, optional meeting; «Спершу розклад» closes at once); postponed →
   shown once more on the 3rd board visit after the offer. The server alone decides who is № 1000
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn only, copy in `gift/passengerGift.ts`; routes
-  `POST /transport/passenger-gift`, `/shown`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
+  `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-  An offer is counted only when the sheet says it is on screen (`/shown`; «later» and the phone imply it), never when
-  the server merely answered «show» — a lost reply must not spend it; the board asks again when the network returns.
-  Writes go people event first (stable id), `PassengerGift` row last (the offer by a conditional `updateMany` on the old
-  `offers`), so a retry after a failure finishes the job and still alerts the owner — keep that order. The gift never
-  precedes the video (`giftIntroFor`). The number is an order of anonymous browser ids and can be farmed, so both alerts
-  show how fast the last 20 newcomers before this passenger appeared and warn when it looks scripted (`giftCrowd`);
-  the owner pays by hand and decides.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
@@ -887,9 +880,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends `PageView` (one per path) and
   every site action that lands in a person's history in «Люди», named like the people-base kind in PascalCase:
   `StickerScan`, `StickerReturn`, `AdShown` / `AdStarted` / `AdCompleted` / `AdPage` / `AdPunched` (`ads/adEvents.ts`
-  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`, and the gift page's
-  `GiftOffer` / `GiftLater` / `GiftPhone` (`gift/PassengerGiftSheet.tsx`; `GiftPhone` is a browser event with no phone
-  or hash, because the page promises the number is used only for the gift). **The two events
+  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`. **The two events
   where the person gives a phone are sent by the server, never by the browser pixel** (owner, 2026-12-03: «пусть
   передаёт — как мы бронировавшим акцию покажем»): `Schedule` (bus booking, `POST /bookings`; GA4 still gets
   `booking_submit` from the browser) and `Lead` (phone left in the promo slot, `POST /people/phone`) go through the

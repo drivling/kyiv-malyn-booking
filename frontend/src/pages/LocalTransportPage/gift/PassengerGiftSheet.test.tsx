@@ -141,8 +141,9 @@ describe('подарунок пасажирові № 1000', () => {
     expect(screen.getByRole('button', { name: 'Не зараз' })).toBeInTheDocument();
   });
 
-  it('у Meta — показ, «відклав» і «дав номер» з браузера, без номера', async () => {
-    mockGift();
+  it('у Meta з браузера — показ і «відклав»; «дав номер» шле сервер із хешем номера, браузер дає йому мітки пікселя', async () => {
+    const calls = mockGift();
+    document.cookie = '_fbp=fb.1.1764750000000.1234567890; path=/';
     enableMetaPixel();
     window.history.replaceState(null, '', '/transport/stop/st_0019');
     try {
@@ -151,6 +152,8 @@ describe('подарунок пасажирові № 1000', () => {
       first.unmount();
 
       render(<PassengerGiftSheet gift={{ ...GIFT, offer: 'again' }} city="Malyn" onClose={vi.fn()} />);
+      // під полем номера сказано, навіщо він: подарунок і наші акції, зокрема в рекламі
+      expect(screen.getByText(/Номер потрібен для подарунка й наших акцій/)).toHaveTextContent('зокрема в рекламі');
       await userEvent.type(screen.getByRole('textbox', { name: 'Номер, який поповнити' }), '067 955 19 52');
       await userEvent.click(screen.getByRole('checkbox', { name: /Давайте зустрінемось/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Отримати 250 ₴' }));
@@ -160,10 +163,13 @@ describe('подарунок пасажирові № 1000', () => {
         ['trackCustom', 'GiftOffer', { offer: 'first' }],
         ['trackCustom', 'GiftLater', { offer: 'first' }],
         ['trackCustom', 'GiftOffer', { offer: 'again' }],
-        ['trackCustom', 'GiftPhone', { offer: 'again', meet: 0 }],
       ]);
-      expect(JSON.stringify(metaEvents())).not.toContain('679551952');
+      expect(calls[calls.length - 1]).toEqual({
+        path: '/transport/passenger-gift/phone',
+        body: { clientId: CLIENT, phone: '380679551952', meet: false, consent: true, fbp: 'fb.1.1764750000000.1234567890' },
+      });
     } finally {
+      document.cookie = '_fbp=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
       window.history.replaceState(null, '', '/');
     }
   });

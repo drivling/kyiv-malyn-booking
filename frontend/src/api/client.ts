@@ -1493,7 +1493,7 @@ class ApiClient {
   }
 
   /** Подарунок: номер для поповнення й чи хоче людина зустрітись */
-  async claimPassengerGift(body: { clientId: string; phone: string; meet: boolean; city?: string }): Promise<{ ok: boolean }> {
+  async claimPassengerGift(body: { clientId: string; phone: string; meet: boolean; city?: string; fbp?: string; fbc?: string }): Promise<{ ok: boolean }> {
     return this.request('/transport/passenger-gift/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
   }
 

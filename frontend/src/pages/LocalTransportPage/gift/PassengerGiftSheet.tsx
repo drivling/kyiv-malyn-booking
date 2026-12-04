@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
-import { metaTrackEvent } from '@/analytics/metaPixel';
+import { metaBrowserIds, metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
@@ -36,10 +36,9 @@ const DOTS = [
  * стає на заголовок сторінки (читач екрана оголошує її; поле номера не фокусуємо — клавіатура телефона закрила б
  * пів екрана); після закриття фокус повертається туди, де був.
  * Щойно сторінка зʼявилась, вона каже про це серверу: показ рахується звідси, а не з відповіді «показати».
- * У Meta йдуть три події з браузера, як види в базі людей: `GiftOffer` (сторінку показано), `GiftLater` (відклав),
- * `GiftPhone` (дав номер) — щоб у кабінеті Meta зібрати «бачив подарунок і не забрав» і показати його там. Самого
- * номера й його хешу в них нема: сторінка обіцяє «номер потрібен лише для подарунка», тож серверної події з хешем
- * (як `Lead` у слоті акцій) тут немає.
+ * У Meta — три події, як види в базі людей: `GiftOffer` (сторінку показано) і `GiftLater` (відклав) ідуть із браузера,
+ * `GiftPhone` (дав номер) шле сервер разом із хешем номера (як `Lead` у слоті акцій) — тому під полем номера сказано,
+ * що він і для наших акцій, зокрема в рекламі. Так у кабінеті Meta збирається «бачив подарунок і не забрав».
  */
 export default function PassengerGiftSheet({ gift, city, onClose }: { gift: PassengerGiftState; city: string; onClose: () => void }) {
   const [step, setStep] = useState<Step>('offer');
@@ -120,12 +119,13 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
     setError('');
     setStep('sending');
     try {
-      await apiClient.claimPassengerGift({ clientId, phone: normalized, meet, ...cityField(city) });
+      // подію `GiftPhone` у Meta шле сервер — з хешем цього номера; мітки пікселя з кук зводять її з цим браузером.
+      // З браузера подія не йде, щоб у Meta не лишилась копія без номера
+      await apiClient.claimPassengerGift({ clientId, phone: normalized, meet, ...cityField(city), ...metaBrowserIds() });
       markGiftClaimed();
       // номер уже є — слот акцій на табло більше не питає
       markPhoneLeft();
       gaTrackEvent('transport_gift', { action: 'sent', offer: gift.offer ?? 'first', meet });
-      metaTrackEvent('GiftPhone', { offer: gift.offer ?? 'first', meet: meet ? 1 : 0 }, true);
       setStep('done');
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'Не вдалося зберегти номер. Спробуйте ще раз.');

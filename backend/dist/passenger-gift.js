@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isGiftNumber = exports.GIFT_CROWD_MIN_MS = exports.GIFT_CROWD_SAMPLE = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_AFTER_VISITS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
+exports.giftPhoneMetaEventId = exports.GIFT_CONSENT_VERSION = exports.isGiftNumber = exports.GIFT_CROWD_MIN_MS = exports.GIFT_CROWD_SAMPLE = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_AFTER_VISITS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
 exports.giftVisit = giftVisit;
 exports.giftDecision = giftDecision;
 exports.checkGift = checkGift;
@@ -180,6 +180,15 @@ async function postponeGift(db, input, now = new Date()) {
     return { row: next, firstOffer: shown.counted && row.offers === 1 };
 }
 /** Тіло `POST /transport/passenger-gift/phone`: `{ clientId, phone, meet?, consent: true }`; інше — null (400) */
+/**
+ * Текст згоди під полем номера на сторінці подарунка (PassengerGiftSheet.tsx): номер — для подарунка й наших акцій,
+ * зокрема в рекламі. Іде в подію `gift_phone`; новий текст — нова версія. До `gift-2026-12` текст обіцяв «лише для
+ * подарунка».
+ */
+exports.GIFT_CONSENT_VERSION = 'gift-2026-12';
+/** Id події «дав номер для подарунка» для Meta: один на збережений номер; ні id браузера, ні номера в ньому нема */
+const giftPhoneMetaEventId = (row) => `gift_phone:${row.cityCode}:${row.number}:${row.phoneAt ? row.phoneAt.getTime() : 0}`;
+exports.giftPhoneMetaEventId = giftPhoneMetaEventId;
 function parseGiftClaim(body) {
     const b = (body ?? {});
     const clientId = typeof b.clientId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(b.clientId.trim()) ? b.clientId.trim() : null;
@@ -190,7 +199,8 @@ function parseGiftClaim(body) {
 }
 /**
  * Людина дала номер для подарунка. `changed: false` — той самий номер і та сама відповідь про зустріч уже збережені
- * (повтор форми): сповіщати вдруге не треба. Не пасажир із подарунком — null.
+ * (повтор форми): сповіщати вдруге не треба. Не пасажир із подарунком — null. `linked: false` — номер заблоковано
+ * (архів): у базу людей і в Meta він не йде, для подарунка лишається.
  *
  * Номер у рядок подарунка пишеться останнім: якщо база людей не відповіла, запит падає, рядок лишається без номера,
  * і повтор форми проходить увесь шлях знову — з повідомленням власнику. Навпаки (спершу рядок) повтор виглядав би
@@ -201,11 +211,11 @@ async function claimGift(db, input, now = new Date()) {
     if (!found)
         return null;
     if (found.phone === input.phone && found.wantsMeeting === input.meet)
-        return { row: found, changed: false, previousPhone: found.phone };
+        return { row: found, changed: false, previousPhone: found.phone, linked: false };
     // дав номер — отже сторінку бачив (підтвердження показу могло не дійти)
     const row = (await countOffer(db, found, now)).row;
     // номер — номер цієї людини в базі людей; заблокований (архів) туди не йде, але для подарунка лишається тут
-    await (0, store_1.linkPhone)(db, web(input.clientId), input.phone);
+    const linked = (await (0, store_1.linkPhone)(db, web(input.clientId), input.phone)) !== null;
     await (0, store_1.recordPeopleEvents)(db, [
         {
             identity: web(input.clientId),
@@ -215,14 +225,14 @@ async function claimGift(db, input, now = new Date()) {
             externalEventId: `gift_phone:${input.cityCode}:${row.number}:${row.phoneAt ? row.phoneAt.getTime() : 0}:${input.meet ? 1 : 0}`,
             occurredAt: now,
             cityCode: input.cityCode,
-            detail: { passenger: row.number, meet: input.meet, offer: offerKind(row) },
+            detail: { passenger: row.number, meet: input.meet, offer: offerKind(row), consent: exports.GIFT_CONSENT_VERSION },
         },
     ]);
     const next = (await db.passengerGift.update({
         where: key(input.cityCode, input.clientId),
         data: { phone: input.phone, phoneAt: now, wantsMeeting: input.meet },
     }));
-    return { row: next, changed: true, previousPhone: found.phone };
+    return { row: next, changed: true, previousPhone: found.phone, linked };
 }
 // ---- Сповіщення власнику (адмін-чат бота, HTML)
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

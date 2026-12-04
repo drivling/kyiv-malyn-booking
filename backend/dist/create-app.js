@@ -133,7 +133,7 @@ function createApp(deps) {
     app.use((0, people_1.createPeopleRouter)({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     app.use((0, admin_notification_settings_1.createAdminNotificationSettingsRouter)({ prisma }));
     // подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
-    app.use((0, passenger_gift_1.createPassengerGiftRouter)({ prisma, notifyAdmin: deps.notifyPassengerGift ?? telegram_1.sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}) }));
+    app.use((0, passenger_gift_1.createPassengerGiftRouter)({ prisma, notifyAdmin: deps.notifyPassengerGift ?? telegram_1.sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     app.use((0, transport_1.createTransportRouter)({
         prisma,
         adminPassword: ADMIN_PASSWORD,

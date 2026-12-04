@@ -10,7 +10,9 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
+import { createHash } from 'node:crypto';
 import { createApp } from './create-app';
+import { browserIdHash, type MetaEvent } from './people/meta-capi';
 import { GIFT_CROWD_SAMPLE, GIFT_VISIT_GAP_MS, checkGift, showGift, giftCrowd, giftDecision, giftVisit, parseGiftClaim, phoneDisplay, spanText, type PassengerGiftRow } from './passenger-gift';
 
 const T0 = new Date('2026-12-05T10:00:00Z');
@@ -96,7 +98,7 @@ function fakeDb(before: PersonStub[] = []) {
   const gifts = new Map<string, PassengerGiftRow>();
   const events: Event[] = [];
   const phones: string[] = [];
-  const fail = { phoneLookups: 0 };
+  const fail = { phoneLookups: 0, blocked: false };
   const gk = (w: GiftKey) => `${w.cityCode_clientId.cityCode}|${w.cityCode_clientId.clientId}`;
   const db: Record<string, unknown> = {
     stickerPerson: {
@@ -139,7 +141,7 @@ function fakeDb(before: PersonStub[] = []) {
           fail.phoneLookups -= 1;
           throw new Error('people base is down');
         }
-        return null;
+        return fail.blocked ? { id: 7, fullName: null, phoneBlockedAt: new Date(0) } : null;
       },
       create: async ({ data }: { data: { phoneNormalized: string } }) => (phones.push(data.phoneNormalized), { id: 5, fullName: null }),
     },
@@ -161,14 +163,16 @@ function fakeDb(before: PersonStub[] = []) {
 async function app(clock: { now: Date }, before: PersonStub[] = []) {
   const f = fakeDb(before);
   const alerts: string[] = [];
+  const meta: MetaEvent[] = [];
+  const metaSend = async (events: MetaEvent[]) => (meta.push(...events), { sent: events.length });
   const server = await listenLocal(
-    createApp({ prisma: f.db, adminPassword: 'gift-test', now: () => clock.now, notifyPassengerGift: async (html) => (alerts.push(html), true) }),
+    createApp({ prisma: f.db, adminPassword: 'gift-test', now: () => clock.now, notifyPassengerGift: async (html) => (alerts.push(html), true), metaSend }),
   );
   const post = (path: string, body: object) => request(server).post(path).set('Content-Type', 'application/json').send(body);
   const flush = () => new Promise((r) => setTimeout(r, 20));
   const check = async () => (await post('/transport/passenger-gift', { clientId: THOUSAND }).expect(200)).body.gift;
   const shown = (extra: object = {}) => post('/transport/passenger-gift/shown', { clientId: THOUSAND, ...extra }).expect(200);
-  return { ...f, alerts, post, flush, check, shown };
+  return { ...f, alerts, meta, post, flush, check, shown };
 }
 
 test('POST /transport/passenger-gift: тисячний — пропозиція; показ і повідомлення власнику — лише коли сторінка зʼявилась', async () => {
@@ -286,7 +290,7 @@ test('«Спершу розклад» → ще раз на третьому ві
   assert.match(alert, /Хоче зустрітися/);
   assert.match(alert, /повторної пропозиції/);
   assert.deepEqual(a.phones, ['380679551952']);
-  assert.deepEqual(a.events.at(-1)!.detail, { passenger: 1000, meet: true, offer: 'again' });
+  assert.deepEqual(a.events.at(-1)!.detail, { passenger: 1000, meet: true, offer: 'again', consent: 'gift-2026-12' });
   const row = [...a.gifts.values()][0]!;
   assert.equal(row.phone, '380679551952');
   assert.equal(row.wantsMeeting, true);
@@ -347,4 +351,46 @@ test('двадцять нових «пасажирів» за десять хв�
   await a.post('/transport/passenger-gift/phone', { clientId: THOUSAND, phone: '0679551952', consent: true }).expect(201);
   await a.flush();
   assert.match(a.alerts[1]!, /Перевірте, перш ніж поповнювати/);
+});
+
+test('номер для подарунка → у Meta подія GiftPhone з хешем номера, раз на збережений номер; заблокований номер не йде', async () => {
+  const UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  const FBP = 'fb.1.1764750000000.1234567890';
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+  const clock = { now: T0 };
+  const a = await app(clock);
+  await a.check();
+  // показ і «відклав» у Meta з сервера не йдуть — їх шле піксель у браузері
+  await a.shown();
+  await a.post('/transport/passenger-gift/later', { clientId: THOUSAND }).expect(200);
+  const claim = { clientId: THOUSAND, phone: '067 955 19 52', meet: true, consent: true, fbp: FBP, fbc: 'not-a-cookie' };
+  const send = () => a.post('/transport/passenger-gift/phone', claim).set('User-Agent', UA).set('Origin', 'https://malin.kiev.ua').expect(201);
+  await send();
+  await a.flush();
+  assert.equal(a.meta.length, 1);
+  const ev = a.meta[0]!;
+  assert.equal(ev.event_name, 'GiftPhone');
+  assert.equal(ev.action_source, 'website');
+  assert.equal(ev.event_source_url, 'https://malin.kiev.ua/');
+  assert.equal(ev.event_id, `gift_phone:Malyn:1000:${T0.getTime()}`);
+  assert.deepEqual(ev.user_data, { ph: [sha('380679551952')], external_id: [browserIdHash(THOUSAND)], client_user_agent: UA, fbp: FBP });
+  assert.deepEqual(ev.custom_data, { content_name: 'passenger_gift', passenger: 1000, meet: 1 });
+  // ні самого номера, ні самого id браузера
+  assert.ok(!JSON.stringify(ev).includes('679551952'));
+  assert.ok(!JSON.stringify(ev).includes(THOUSAND));
+
+  // повтор тієї самої форми — без другої події
+  await send();
+  await a.flush();
+  assert.equal(a.meta.length, 1);
+
+  // заблокований номер (архів): подарунок і повідомлення власнику — так, Meta — ні
+  const b = await app({ now: T0 });
+  b.fail.blocked = true;
+  await b.check();
+  await b.post('/transport/passenger-gift/phone', claim).set('User-Agent', UA).expect(201);
+  await b.flush();
+  assert.equal([...b.gifts.values()][0]!.phone, '380679551952');
+  assert.match(b.alerts.at(-1)!, /залишив номер/);
+  assert.deepEqual(b.meta, []);
 });
