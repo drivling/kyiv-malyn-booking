@@ -46,7 +46,8 @@ describe('подарунок пасажирові № 1000', () => {
     expect(shouldAskGift(1000, 'Malyn')).toBe(true);
     expect(shouldAskGift(999, 'Malyn')).toBe(false);
     expect(shouldAskGift(null, 'Malyn')).toBe(false);
-    expect(shouldAskGift(1000, 'Korosten')).toBe(false);
+    expect(shouldAskGift(1000, 'Korosten')).toBe(true);
+    expect(shouldAskGift(1000, 'Zhytomyr')).toBe(false);
     const calls = mockGift();
     expect(await askPassengerGift('Malyn')).toEqual(GIFT);
     expect(calls[0]).toEqual({ path: '/transport/passenger-gift', body: { clientId: CLIENT } });

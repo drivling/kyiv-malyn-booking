@@ -15,7 +15,7 @@ import { SITES } from './site-domains';
 import { passengerNumber, type StickerPersonRow } from './sticker-people';
 
 /** Круглі номери з подарунком, за містом (TripPoint.code). Інше місто — додати сюди номер */
-export const GIFT_NUMBERS: Readonly<Record<string, readonly number[]>> = { Malyn: [1000] };
+export const GIFT_NUMBERS: Readonly<Record<string, readonly number[]>> = { Malyn: [1000], Korosten: [1000] };
 /** Сума поповнення і скільки це поїздок — у тексті сторінки (frontend gift/passengerGift.ts) і в сповіщенні */
 export const GIFT_UAH = 250;
 export const GIFT_RIDES = 10;

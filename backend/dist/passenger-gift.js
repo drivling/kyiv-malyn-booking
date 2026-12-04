@@ -14,7 +14,7 @@ const store_1 = require("./people/store");
 const site_domains_1 = require("./site-domains");
 const sticker_people_1 = require("./sticker-people");
 /** Круглі номери з подарунком, за містом (TripPoint.code). Інше місто — додати сюди номер */
-exports.GIFT_NUMBERS = { Malyn: [1000] };
+exports.GIFT_NUMBERS = { Malyn: [1000], Korosten: [1000] };
 /** Сума поповнення і скільки це поїздок — у тексті сторінки (frontend gift/passengerGift.ts) і в сповіщенні */
 exports.GIFT_UAH = 250;
 exports.GIFT_RIDES = 10;

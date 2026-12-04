@@ -9,7 +9,7 @@ import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
-import { GIFT_VISIT_GAP_MS, giftDecision, giftVisit, parseGiftClaim, phoneDisplay, type PassengerGiftRow } from './passenger-gift';
+import { GIFT_VISIT_GAP_MS, giftDecision, isGiftNumber, giftVisit, parseGiftClaim, phoneDisplay, type PassengerGiftRow } from './passenger-gift';
 
 const T0 = new Date('2026-12-05T10:00:00Z');
 const at = (min: number) => new Date(T0.getTime() + min * 60_000);
@@ -36,6 +36,13 @@ test('рішення: перший показ, той самий візит до
   assert.equal(giftDecision({ ...again, visits: 20 }), null);
   // номер дали — нічого
   assert.equal(giftDecision({ ...base, phone: '380679551952' }), null);
+});
+
+test('подарунок — тисячному Малина й Коростеня, іншим містам і номерам — ні', () => {
+  assert.equal(isGiftNumber('Malyn', 1000), true);
+  assert.equal(isGiftNumber('Korosten', 1000), true);
+  assert.equal(isGiftNumber('Korosten', 999), false);
+  assert.equal(isGiftNumber('Zhytomyr', 1000), false);
 });
 
 test('візит: новий лише після перерви ≥ 30 хв', () => {

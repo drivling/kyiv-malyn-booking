@@ -12,7 +12,7 @@ import type { PassengerGiftState } from '@/types';
 import { isPrerendering } from '@/utils/prerender';
 
 /** Круглі номери з подарунком — копія `GIFT_NUMBERS` з backend/src/passenger-gift.ts (змінювати разом) */
-export const GIFT_NUMBERS: Readonly<Record<string, readonly number[]>> = { Malyn: [1000] };
+export const GIFT_NUMBERS: Readonly<Record<string, readonly number[]>> = { Malyn: [1000], Korosten: [1000] };
 
 /** Браузер памʼятає лише «номер для подарунка вже дали» — тоді більше не питає */
 export const GIFT_CLAIMED_KEY = 'passenger-gift:v1';
