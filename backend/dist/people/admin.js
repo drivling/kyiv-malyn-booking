@@ -6,6 +6,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.HISTORY_LIMIT = void 0;
 exports.parsePeopleFilter = parsePeopleFilter;
 exports.parsePeopleSort = parsePeopleSort;
+exports.browserTail = browserTail;
 exports.peopleWhere = peopleWhere;
 exports.listPeople = listPeople;
 exports.peopleOverview = peopleOverview;
@@ -75,6 +76,25 @@ function parsePeopleSort(v) {
 }
 /** Київський час першого візиту людини `v` */
 const FIRST_LOCAL = client_1.Prisma.sql `((v."firstSeenAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Europe/Kyiv')`;
+const likeEscape = (s) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+const likeAny = (s) => `%${likeEscape(s)}%`;
+/**
+ * Хвіст анонімного id браузера, як його показують віджет `/admin/wall` і адмінка наклейок: «#cd41» —
+ * останні 4 знаки `clientId` (`sticker-people.ts`, `ad-events.ts`). Приймає й довший шматок або весь id.
+ * «#…» з буквами — лише браузер; без «#» — лише схоже на шістнадцятковий шматок з цифрою (інакше це імʼя).
+ */
+function browserTail(q) {
+    const m = /^#?([0-9a-z-]{4,64})$/i.exec(q);
+    if (!m || !/[a-z]/i.test(m[1]))
+        return null;
+    if (!q.startsWith('#') && (!/^[0-9a-f-]+$/i.test(m[1]) || !/\d/.test(m[1])))
+        return null;
+    return m[1].toLowerCase();
+}
+/** Людина `v` має веб-ідентичність (id браузера), що закінчується на `tail` */
+function browserSql(tail) {
+    return client_1.Prisma.sql `EXISTS (SELECT 1 FROM "PeopleIdentity" i WHERE i."visitorId" = v.id AND i."source" = 'web' AND lower(i."externalId") LIKE ${`%${likeEscape(tail)}`})`;
+}
 /** Умова WHERE для людей `v` (з LEFT JOIN "Person" p) */
 function peopleWhere(f, now = new Date()) {
     const c = [client_1.Prisma.sql `TRUE`];
@@ -118,11 +138,18 @@ function peopleWhere(f, now = new Date()) {
         c.push(client_1.Prisma.sql `p."phoneNormalized" IS NULL`);
     if (f.q) {
         const idMatch = /^#(\d{1,9})$/.exec(f.q);
+        const browser = browserTail(f.q);
         const digits = f.q.replace(/\D/g, '');
-        if (idMatch)
+        if (idMatch && idMatch[1].length >= 4)
+            c.push(client_1.Prisma.sql `(v.id = ${Number(idMatch[1])} OR ${browserSql(idMatch[1])})`);
+        else if (idMatch)
             c.push(client_1.Prisma.sql `v.id = ${Number(idMatch[1])}`);
+        else if (browser && f.q.startsWith('#'))
+            c.push(browserSql(browser));
+        else if (browser)
+            c.push(client_1.Prisma.sql `(p."fullName" ILIKE ${likeAny(f.q)} OR ${browserSql(browser)})`);
         else if (/\p{L}/u.test(f.q))
-            c.push(client_1.Prisma.sql `p."fullName" ILIKE ${`%${f.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`}`);
+            c.push(client_1.Prisma.sql `p."fullName" ILIKE ${likeAny(f.q)}`);
         else if (digits.length >= 4)
             c.push(client_1.Prisma.sql `p."phoneNormalized" LIKE ${`%${digits}%`}`);
         else if (digits)

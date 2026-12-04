@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { Link } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { ChipGroup, StatTile, StatTiles } from '../kit';
 import { plural, whoHue } from '@/pages/StickerWallPage/stickerWall';
@@ -108,7 +109,13 @@ export function StickerPeoplePanel({ city, stopName }: { city?: string; stopName
                           <span className="sticker-people-no" style={{ '--h': whoHue(p.who) } as CSSProperties}>
                             № {p.number}
                           </span>
-                          <span className="sticker-people-who">#{p.who}</span>
+                          <Link
+                            className="sticker-people-who"
+                            to={`/admin/people?q=${encodeURIComponent(`#${p.who}`)}`}
+                            title="Знайти в «Люди»"
+                          >
+                            #{p.who}
+                          </Link>
                           <span className="sticker-people-first-stop">уперше — {stopName(p.firstStopId)}</span>
                           <span className="sticker-people-nums">
                             {p.stopIds.length} зуп. · {p.scans} скан. · {p.scanDays} діб · {p.returns} поверн.
