@@ -163,6 +163,7 @@ const KIND_LABEL: Record<string, string> = {
   customer_added: 'Клієнт у касі закладу',
   pos_sale: 'Покупка в закладі',
   store_open: 'Відкрив магазин',
+  product_open: 'Відкрив товар у магазині',
   online_order: 'Онлайн-замовлення',
 };
 
@@ -323,7 +324,7 @@ export function videoLabel(video: string): string {
   return video;
 }
 
-const DETAIL_LABEL: Record<string, string> = { table: 'стіл' };
+const DETAIL_LABEL: Record<string, string> = { table: 'стіл', product: 'товар' };
 
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x).join(', ') : '');
 

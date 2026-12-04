@@ -25,8 +25,8 @@ exports.forwardToMeta = forwardToMeta;
  * - Ключів два, і подія йде, коли є хоч один:
  *   - номер людини — SHA-256 номера (`user_data.ph`);
  *   - браузер, що пройшов склейку (`hop.html`), — SHA-256 id браузера сайту (`user_data.external_id`). Той самий хеш
- *     сторінка склейки віддала Meta з браузера (`ud[external_id]` маячка `MenuHop`); якщо Meta тоді впізнала людину,
- *     вона впізнає її й тут. Так у Meta потрапляють дії гостей, які номера не лишали.
+ *     сторінка склейки віддала Meta з браузера (`ud[external_id]` маячка `MenuHop` чи `StoreOpen`); якщо Meta тоді
+ *     впізнала людину, вона впізнає її й тут. Так у Meta потрапляють дії гостей, які номера не лишали.
  *   Гість без номера, який склейку не проходив, Meta нічого не дасть — його подій не шлемо.
  * - У Meta йде: назва події, час, код і назва закладу, сума замовлення (якщо є) і хеші. Не йде: сам номер, сам id
  *   браузера, імʼя, стіл, текст відгуку, наш id людини.
@@ -75,20 +75,21 @@ const pascal = (kind) => kind
     .map((p) => p[0].toUpperCase() + p.slice(1))
     .join('');
 const ORDER_KINDS = new Set(['guest_order', 'online_order', 'pos_sale']);
-/** Онлайн-магазин — не в закладі */
-const ONLINE_KINDS = new Set(['online_order', 'store_open']);
+/** Онлайн-магазин (замовлення, відкриття вітрини, перегляд товару) — не в закладі */
+const ONLINE_KINDS = new Set(['online_order', 'store_open', 'product_open']);
 /** Хеш id браузера для Meta — той самий рядок рахує `hop.html` (`sha256Hex`); тести обох боків тримають один приклад */
 const browserIdHash = (webId) => sha256(webId);
 exports.browserIdHash = browserIdHash;
 /**
- * Подія закладу для Meta. Замовлення з сумою — стандартна `Purchase` (сума в гривнях), перегляд страви —
- * `ViewContent`, решта — власні події з назви (`MenuOpen`, `Review`…). `keys` — номер і/або браузери гостя.
+ * Подія закладу для Meta. Замовлення з сумою — стандартна `Purchase` (сума в гривнях), перегляд страви в меню чи
+ * товару на вітрині магазину — `ViewContent`, решта — власні події з назви (`MenuOpen`, `StoreOpen`, `Review`…).
+ * `keys` — номер і/або браузери гостя.
  */
 function metaEventFor(item, keys) {
     const e = item.event;
     const cents = typeof e.detail?.total_cents === 'number' && Number.isFinite(e.detail.total_cents) ? e.detail.total_cents : null;
     const isOrder = ORDER_KINDS.has(e.kind);
-    const event_name = isOrder ? (cents !== null && cents > 0 ? 'Purchase' : 'Order') : e.kind === 'dish_open' ? 'ViewContent' : pascal(e.kind);
+    const event_name = isOrder ? (cents !== null && cents > 0 ? 'Purchase' : 'Order') : e.kind === 'dish_open' || e.kind === 'product_open' ? 'ViewContent' : pascal(e.kind);
     const custom_data = { kind: e.kind };
     if (e.placeId)
         custom_data.store = e.placeId;
