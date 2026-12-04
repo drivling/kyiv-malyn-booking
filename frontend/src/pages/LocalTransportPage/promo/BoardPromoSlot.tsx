@@ -7,7 +7,7 @@ import { visitorId } from '@/analytics/visitorId';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
 import { isPrerendering } from '@/utils/prerender';
-import { dismissPhoneOffer, markPhoneLeft, shouldOfferPhone, uaMobile } from './boardPromo';
+import { PHONE_LEFT_EVENT, dismissPhoneOffer, markPhoneLeft, shouldOfferPhone, uaMobile } from './boardPromo';
 import './BoardPromoSlot.css';
 
 type Step = 'teaser' | 'form' | 'sending' | 'done';
@@ -21,7 +21,8 @@ type Step = 'teaser' | 'form' | 'sending' | 'done';
  * повертається за 30 днів.
  *
  * Не показується: у статичному HTML (prerender), без localStorage (нема id браузера), тим, хто вже лишив номер або
- * недавно закрив пропозицію.
+ * недавно закрив пропозицію. Номер дали деінде, поки слот на екрані (сторінка подарунка, форма бронювання), — слот
+ * ховається одразу (`PHONE_LEFT_EVENT`); власна подяка слоту після його ж форми лишається.
  */
 export const BoardPromoSlot: React.FC<{ stopId: string; city: string; as?: 'li' | 'div' }> = ({ stopId, city, as: Wrap = 'li' }) => {
   const [visible, setVisible] = useState(false);
@@ -46,6 +47,17 @@ export const BoardPromoSlot: React.FC<{ stopId: string; city: string; as?: 'li' 
   useEffect(() => {
     if (step === 'form') input.current?.focus();
   }, [step]);
+
+  // номер дали деінде — слот більше не питає; свою форму (надсилання й подяку) не чіпаємо
+  const stepRef = useRef(step);
+  stepRef.current = step;
+  useEffect(() => {
+    const onLeft = () => {
+      if (stepRef.current !== 'sending' && stepRef.current !== 'done') setVisible(false);
+    };
+    window.addEventListener(PHONE_LEFT_EVENT, onLeft);
+    return () => window.removeEventListener(PHONE_LEFT_EVENT, onLeft);
+  }, []);
 
   if (!visible) return null;
 
