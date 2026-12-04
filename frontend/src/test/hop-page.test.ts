@@ -6,9 +6,10 @@ import { META_PIXEL_ID } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 
 /**
- * public/hop.html — склейка гостя QR-меню LiveShop з відвідувачем сайту (Docs/people.md, етап 4):
- * повертає в меню з тим самим id браузера, що й visitorId(), і лише на адреси меню the-live.shop. Дорогою шле
- * пікселю Meta подію MenuHop з хешем id браузера — за ним сервер потім передає дії цього гостя в закладі.
+ * public/hop.html — склейка гостя QR-меню й вітрини магазину LiveShop з відвідувачем сайту (Docs/people.md,
+ * етапи 4 і 5): повертає з тим самим id браузера, що й visitorId(), і лише на адреси меню the-live.shop та вітрини
+ * shop.the-live.shop/<код>/. Дорогою шле пікселю Meta подію MenuHop (меню) чи StoreOpen (вітрина) з хешем id
+ * браузера — за ним сервер потім передає дії цього гостя в закладі.
  */
 const html = fs.readFileSync(path.resolve(__dirname, '../../public/hop.html'), 'utf8');
 const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1]!;
@@ -43,6 +44,9 @@ const BEACON_INIT = { method: 'GET', mode: 'no-cors', credentials: 'include', ke
 
 const hopHref = (ret: string) => `https://malin.kiev.ua/hop.html?ret=${encodeURIComponent(ret)}`;
 const MENU = 'https://the-live.shop/m/shablya?t=5&_hop=1764670000.abcdefghijklmnopqrstuv';
+/** Вітрина магазину: `shop.the-live.shop/<код>/…` з тим самим підписом `_hop`, що й у меню */
+const SHOP = 'https://shop.the-live.shop/evelin/p/12?_hop=1764670000.abcdefghijklmnopqrstuv';
+const SHOP_BEACON = `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreOpen&noscript=1&cd%5Bstore%5D=evelin`;
 
 describe('hop.html', () => {
   beforeEach(() => localStorage.clear());
@@ -111,6 +115,116 @@ describe('hop.html', () => {
     // Якір, зашитий у сам `ret`, теж не проходить: несемо лише той, з яким прийшов браузер
     expect(hop(hopHref(`${MENU}#smuggled`))).not.toContain('#');
     expect(new URL(hop(`${hopHref(`${MENU}#smuggled`)}#feedback`)!).hash).toBe('#feedback');
+  });
+
+  it('вітрина: повертає на shop.the-live.shop/<код>/… з id браузера сайту, тим самим, що рахує наклейки', () => {
+    const target = new URL(load({}).hopTarget!(hopHref(SHOP))!);
+    expect(target.origin + target.pathname).toBe('https://shop.the-live.shop/evelin/p/12');
+    expect(target.searchParams.get('_hop')).toBe('1764670000.abcdefghijklmnopqrstuv');
+    expect(target.searchParams.get('_w')).toBe(visitorId());
+    // головна магазину й сторінка зі словом у шляху — теж вітрина
+    for (const ret of ['https://shop.the-live.shop/evelin/?_hop=1.x', 'https://shop.the-live.shop/evelin-kids/search?q=a&_hop=1.x', 'https://shop.the-live.shop/ab/info?_hop=1.x']) {
+      expect(load({}).hopTarget!(hopHref(ret)), ret).toMatch(/^https:\/\/shop\.the-live\.shop\/[a-z0-9_-]+\/.*_w=/);
+    }
+  });
+
+  it('вітрина: без id у сховищі повертає без id, а stale `_w` з адреси знімає', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+      setItem: () => {},
+    };
+    const target = new URL(load({ localStorage: broken }).hopTarget!(hopHref(`${SHOP}&_w=stale-id-123`))!);
+    expect(target.searchParams.has('_w')).toBe(false);
+    expect(target.searchParams.get('_hop')).toBeTruthy();
+  });
+
+  it('вітрина: не веде нікуди, крім shop.the-live.shop з кодом магазину в шляху й підписом', () => {
+    const hop = load({}).hopTarget!;
+    for (const ret of [
+      // без підпису
+      'https://shop.the-live.shop/evelin/',
+      // шлях без коду магазину: корінь, один сегмент без слеша, службові й чужі шляхи, код не за правилами POS
+      'https://shop.the-live.shop/?_hop=1.x',
+      'https://shop.the-live.shop/evelin?_hop=1.x',
+      'https://shop.the-live.shop//evelin/?_hop=1.x',
+      'https://shop.the-live.shop/Evelin/?_hop=1.x',
+      'https://shop.the-live.shop/e/?_hop=1.x',
+      'https://shop.the-live.shop/-evelin/?_hop=1.x',
+      `https://shop.the-live.shop/${'a'.repeat(65)}/?_hop=1.x`,
+      'https://shop.the-live.shop/ev%2Felin/?_hop=1.x',
+      // чужі хости: адреса вітрини — одна, не будь-який піддомен і не сайт меню
+      'https://the-live.shop/evelin/?_hop=1.x',
+      'https://other.the-live.shop/evelin/?_hop=1.x',
+      'https://shop.the-live.shop.evil.test/evelin/?_hop=1.x',
+      'https://evil.test/shop.the-live.shop/evelin/?_hop=1.x',
+      'https://evil.test/evelin/?_hop=1.x',
+      // не https, порт, логін
+      'http://shop.the-live.shop/evelin/?_hop=1.x',
+      'https://shop.the-live.shop:8443/evelin/?_hop=1.x',
+      'https://user@shop.the-live.shop/evelin/?_hop=1.x',
+    ]) {
+      expect(hop(hopHref(ret)), ret).toBeNull();
+    }
+    // меню на тому ж хості працює як було
+    expect(hop(hopHref('https://shop.the-live.shop/m/x?_hop=1.x'))).toMatch(/^https:\/\/shop\.the-live\.shop\/m\/x\?/);
+  });
+
+  it('вітрина: несе якір назад, як меню', () => {
+    const hop = load({}).hopTarget!;
+    const back = new URL(hop(`${hopHref(SHOP)}#reviews`)!);
+    expect(back.hash).toBe('#reviews');
+    expect(back.origin + back.pathname).toBe('https://shop.the-live.shop/evelin/p/12');
+    expect(back.searchParams.get('_w')).toBe(visitorId());
+    expect(hop(hopHref(SHOP))).not.toContain('#');
+    expect(hop(`${hopHref(SHOP)}#a b`)).not.toContain('#');
+    expect(hop(hopHref(`${SHOP}#smuggled`))).not.toContain('#');
+  });
+
+  it('вітрина: піксель Meta — подія StoreOpen з кодом магазину, а не MenuHop', () => {
+    const url = load({}).metaBeaconUrl!;
+    expect(url(SHOP)).toBe(SHOP_BEACON);
+    expect(url(SHOP, WEB_ID_HASH)).toBe(`${SHOP_BEACON}&ud%5Bexternal_id%5D=${WEB_ID_HASH}`);
+    expect(url(SHOP, WEB_ID)).toBe(SHOP_BEACON);
+    // код — як у шляху, у адресу маячка потрапляє закодованим і лише цілим першим сегментом
+    expect(url('https://shop.the-live.shop/evelin-kids_2/c/5?_hop=1.x')).toBe(
+      `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreOpen&noscript=1&cd%5Bstore%5D=evelin-kids_2`
+    );
+    // меню лишається MenuHop і на тому ж хості, й на своєму
+    expect(url(MENU)).toBe(BEACON);
+    expect(url('https://shop.the-live.shop/m/shablya?_hop=1.x')).toBe(BEACON);
+    // не вітрина й не меню — без коду, подія старого вигляду
+    expect(url('https://the-live.shop/evelin/?_hop=1.x')).toBe(`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=MenuHop&noscript=1`);
+  });
+
+  it('вітрина: на переході — один маячок StoreOpen із хешем id браузера, потім повернення на вітрину', async () => {
+    localStorage.setItem('arrival-report-client', WEB_ID);
+    const order: string[] = [];
+    const fetchSpy = vi.fn(async () => {
+      order.push('beacon');
+    });
+    const replace = vi.fn(() => {
+      order.push('replace');
+    });
+    load({ HOP_TEST: false, fetch: fetchSpy, location: { href: hopHref(SHOP), replace } });
+    await vi.waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(`${SHOP_BEACON}&ud%5Bexternal_id%5D=${WEB_ID_HASH}`, BEACON_INIT);
+    // підпис, адреса вітрини й сам id браузера в Meta не йдуть — лише код магазину й хеш
+    const sent = String((fetchSpy.mock.calls[0] as unknown[])[0]);
+    expect(sent).not.toMatch(/_hop|_w=|ret=|\/p\/12/);
+    expect(sent).not.toContain(WEB_ID);
+    expect(replace).toHaveBeenCalledWith(expect.stringMatching(/^https:\/\/shop\.the-live\.shop\/evelin\/p\/12\?_hop=.+&_w=/));
+    expect(order).toEqual(['beacon', 'replace']);
+  });
+
+  it('вітрина: чужий ret — на головну без маячка', () => {
+    const fetchSpy = vi.fn(async () => undefined);
+    const home = vi.fn();
+    load({ HOP_TEST: false, fetch: fetchSpy, location: { href: hopHref('https://shop.the-live.shop/?_hop=1.x'), replace: home } });
+    expect(home).toHaveBeenCalledWith('/');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('сама переходить без запису в історії, а з чужим ret — на головну', async () => {

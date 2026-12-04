@@ -88,6 +88,25 @@ test('подія для Meta: замовлення з сумою — Purchase у
   assert.equal(online.custom_data.value, 890);
 });
 
+test('вітрина магазину: відкриття — StoreOpen, перегляд товару — ViewContent; обидва не «у закладі», а онлайн', () => {
+  const open = metaEventFor(item({ id: 'ls:sopen:9', kind: 'store_open', place: { id: 'evelin', name: 'Evelin Kids' }, detail: {} }), { phone: null, webIds: [WEB_ID] });
+  assert.equal(open.event_name, 'StoreOpen');
+  assert.equal(open.action_source, 'other');
+  assert.deepEqual(open.user_data, { external_id: [WEB_ID_HASH] });
+  assert.deepEqual(open.custom_data, { kind: 'store_open', store: 'evelin', store_name: 'Evelin Kids' });
+
+  const product = metaEventFor(item({ id: 'ls:sopen:10', kind: 'product_open', place: { id: 'evelin', name: 'Evelin Kids' }, detail: { product: 'Плаття' } }), BY_PHONE);
+  assert.equal(product.event_name, 'ViewContent');
+  assert.equal(product.action_source, 'other');
+  assert.equal(product.event_id, 'ls:sopen:10');
+  // назва товару в Meta не йде — лише код і назва магазину та хеш номера
+  assert.ok(!JSON.stringify(product).includes('Плаття'));
+  assert.deepEqual(product.user_data, { ph: [sha(PHONE)] });
+
+  // меню лишилось у закладі: його перегляд страви — ViewContent, але `physical_store`
+  assert.equal(metaEventFor(item({ kind: 'dish_open' }), BY_PHONE).action_source, 'physical_store');
+});
+
 test('гість без номера, чий браузер пройшов склейку: у Meta йде хеш id браузера — той самий, що з hop.html', () => {
   assert.equal(browserIdHash(WEB_ID), WEB_ID_HASH);
   const anon = metaEventFor(item({ kind: 'dish_open', detail: { dish: 'Борщ' } }), { phone: null, webIds: [WEB_ID] });

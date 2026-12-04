@@ -9,25 +9,27 @@
 <title>Меню</title>
 <style>html,body{margin:0;background:Canvas}</style>
 <!--
-  Склейка гостя QR-меню LiveShop з відвідувачем сайту транспорту (Docs/people.md, етап 4).
-  Меню закладу, що ділиться гостями, при першому відкритті в браузері шле сюди з `ret` — своєю адресою
-  з підписом `_hop`. Сторінка бере той самий анонімний id браузера, що рахує наклейки й «Факт прибуття»
-  (src/analytics/visitorId.ts, ключ `arrival-report-client`; нема — створює), і одразу повертає браузер
-  у меню з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
-  Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop`; інше — на головну.
+  Склейка гостя QR-меню LiveShop і гостя вітрини магазину LiveShop з відвідувачем сайту транспорту
+  (Docs/people.md, етапи 4 і 5).
+  Меню закладу й вітрина магазину, що діляться гостями, при першому відкритті в браузері шлють сюди з `ret` —
+  своєю адресою з підписом `_hop`. Сторінка бере той самий анонімний id браузера, що рахує наклейки й «Факт
+  прибуття» (src/analytics/visitorId.ts, ключ `arrival-report-client`; нема — створює), і одразу повертає браузер
+  назад з `_w=<id>`. Гість нічого не бачить: порожня сторінка, `location.replace`, без запису в історії.
+  Повертає лише на https://the-live.shop (і піддомени), лише на `/m/…` з `_hop` — або на вітрину
+  https://shop.the-live.shop/<код магазину>/… з `_hop`; інше — на головну.
 
-  Меню шле сюди не лише вперше, а й далі раз на місяць (LiveShop, HOP_REPEAT_DAYS): без цього звʼязок гасне.
-  `#…` з адреси меню (`#feedback` з QR «Оцініть нас» на чеку, `#d-<id>` страви) браузер доносить сюди сам, а назад
-  його треба дописати — інакше гість, якому саме час на перехід, відкриє меню без форми відгуку.
+  Меню й вітрина шлють сюди не лише вперше, а й далі раз на місяць (LiveShop, HOP_REPEAT_DAYS): без цього звʼязок
+  гасне. `#…` з адреси меню (`#feedback` з QR «Оцініть нас» на чеку, `#d-<id>` страви) браузер доносить сюди сам, а
+  назад його треба дописати — інакше гість, якому саме час на перехід, відкриє меню без форми відгуку.
 
   Піксель Meta: на справжньому переході з меню сторінка шле один запит-маячок події `MenuHop` (браузер прийшов із
-  меню закладу-партнера — вперше чи знову через місяць) з кодом закладу й хешем (SHA-256) id браузера —
-  `ud[external_id]`. Це той самий піксель, що в src/analytics/metaPixel.ts (тест звіряє id), у вигляді
-  запиту-картинки: скрипт Meta тут не вантажиться, і повернення в меню запиту не чекає. Якщо Meta впізнала людину
-  (браузер сам віддає їй свою cookie; у Safari — ні), вона запамʼятовує цей хеш, і далі сервер шле їй дії гостя в
-  закладі з тим самим хешем (backend/src/people/meta-capi.ts) — так у Meta потрапляють дії гостей, які номера не
-  лишали. Сам id браузера й адреса переходу з підписом у Meta не йдуть (referrer вимкнено). Хеш рахує браузер;
-  сторінка чекає його щонайбільше HASH_WAIT_MS — це обчислення на місці, не мережа.
+  меню закладу-партнера — вперше чи знову через місяць), а з вітрини — `StoreOpen`; у обох код закладу (магазину)
+  й хеш (SHA-256) id браузера — `ud[external_id]`. Це той самий піксель, що в src/analytics/metaPixel.ts (тест
+  звіряє id), у вигляді запиту-картинки: скрипт Meta тут не вантажиться, і повернення запиту не чекає. Якщо Meta
+  впізнала людину (браузер сам віддає їй свою cookie; у Safari — ні), вона запамʼятовує цей хеш, і далі сервер шле
+  їй дії гостя в закладі з тим самим хешем (backend/src/people/meta-capi.ts) — так у Meta потрапляють дії гостей,
+  які номера не лишали. Сам id браузера й адреса переходу з підписом у Meta не йдуть (referrer вимкнено). Хеш рахує
+  браузер; сторінка чекає його щонайбільше HASH_WAIT_MS — це обчислення на місці, не мережа.
 -->
 <script>
 (function (w) {
@@ -36,6 +38,9 @@
   var RET_HOST_RE = /^(?:[a-z0-9-]+\.)*the-live\.shop$/;
   var META_PIXEL = '1526194683906022';
   var STORE_RE = /^\/m\/([A-Za-z0-9_-]{1,80})/;
+  /** Вітрина магазинів: одна адреса на всі магазини, магазин — перший сегмент шляху (код, як у POS: 2–64 знаки) */
+  var SHOP_HOST = 'shop.the-live.shop';
+  var SHOP_RE = /^\/([a-z0-9][a-z0-9_-]{1,63})\//;
   /** Якір меню, який несемо назад: коротке слово, нічого іншого */
   var HASH_RE = /^#[A-Za-z0-9_-]{1,40}$/;
   /** Хеш id браузера (SHA-256, hex) — лише такий іде в маячок */
@@ -63,6 +68,13 @@
     }
   }
 
+  /** Код магазину, коли `url` — сторінка вітрини `https://shop.the-live.shop/<код>/…`; інакше null. Код меню (`/m/…`) сюди не потрапляє: один знак — не код магазину */
+  function shopCode(url) {
+    if (url.hostname !== SHOP_HOST) return null;
+    var m = SHOP_RE.exec(url.pathname);
+    return m ? m[1] : null;
+  }
+
   function hopTarget(href) {
     var here, ret;
     try {
@@ -72,11 +84,12 @@
       return null;
     }
     if (ret.protocol !== 'https:' || ret.port || ret.username || ret.password) return null;
-    if (!RET_HOST_RE.test(ret.hostname) || ret.pathname.indexOf('/m/') !== 0 || !ret.searchParams.get('_hop')) return null;
+    var toMenu = ret.pathname.indexOf('/m/') === 0;
+    if (!RET_HOST_RE.test(ret.hostname) || !(toMenu || shopCode(ret)) || !ret.searchParams.get('_hop')) return null;
     var id = visitorId();
     if (id) ret.searchParams.set('_w', id);
     else ret.searchParams.delete('_w');
-    // Якір: той, з яким браузер прийшов сюди; `ret` свого не має (сервер меню якоря не бачить)
+    // Якір: той, з яким браузер прийшов сюди; `ret` свого не має (сервер меню й вітрини якоря не бачить)
     ret.hash = HASH_RE.test(here.hash) ? here.hash : '';
     return ret.toString();
   }
@@ -103,19 +116,28 @@
   }
 
   /**
-   * Адреса маячка пікселя Meta для переходу в меню `target`: подія MenuHop, код закладу з `/m/<код>` і хеш id
-   * браузера (`ud[external_id]`), за яким сервер потім шле дії цього гостя
+   * Адреса маячка пікселя Meta для переходу `target`: у меню — подія MenuHop з кодом закладу з `/m/<код>`, у вітрину —
+   * StoreOpen з кодом магазину з `/<код>/…`; і хеш id браузера (`ud[external_id]`), за яким сервер потім шле дії
+   * цього гостя
    */
   function metaBeaconUrl(target, idHash) {
-    var store;
+    var url, event = 'MenuHop', store = null, menu;
     try {
-      store = STORE_RE.exec(new URL(target).pathname);
+      url = new URL(target);
     } catch (e) {
       return null;
     }
+    var shop = shopCode(url);
+    if (shop) {
+      event = 'StoreOpen';
+      store = shop;
+    } else {
+      menu = STORE_RE.exec(url.pathname);
+      store = menu ? menu[1] : null;
+    }
     return (
-      'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=MenuHop&noscript=1' +
-      (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store[1]) : '') +
+      'https://www.facebook.com/tr?id=' + META_PIXEL + '&ev=' + event + '&noscript=1' +
+      (store ? '&cd%5Bstore%5D=' + encodeURIComponent(store) : '') +
       (idHash && ID_HASH_RE.test(idHash) ? '&ud%5Bexternal_id%5D=' + idHash : '')
     );
   }
@@ -133,7 +155,7 @@
     } catch (e) {}
   }
 
-  /** Маячок і повернення в меню — рівно один раз: щойно готовий хеш або сплив час на нього */
+  /** Маячок і повернення в меню чи вітрину — рівно один раз: щойно готовий хеш або сплив час на нього */
   function hop(target) {
     var timer = null;
     var done = false;

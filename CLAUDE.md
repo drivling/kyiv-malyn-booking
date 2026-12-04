@@ -892,7 +892,11 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   queued calls through `src/test/metaPixelProbe.ts`.
   The same pixel also gets (`Docs/people.md`, «Meta: скани меню й дії гостей закладів»): a `MenuHop` beacon from
   `public/hop.html` on a real hop from a venue menu — the first opening in a browser and then once every 30 days
-  (LiveShop's `HOP_REPEAT_DAYS`; the page carries the menu's short `#fragment` back) — one keepalive request to Meta's
+  (LiveShop's `HOP_REPEAT_DAYS`; the page carries the menu's short `#fragment` back) — and, since stage 5, a `StoreOpen`
+  beacon on a hop from a store's storefront (`https://shop.the-live.shop/<code>/…`, once every 30 days per store; the
+  page returns only to a menu `/m/…` or to that exact host with a store code in the first path segment, and the beacon
+  carries the code as `cd[store]`; `product_open` events from the storefront reach Meta as `ViewContent` through
+  `meta-capi.ts`) — one keepalive request to Meta's
   image endpoint, no Meta script; it carries `ud[external_id]` = SHA-256 of the browser id, computed in the browser
   with a 150 ms cap, so the redirect never waits for the network (a test keeps the pixel id equal in the page, the SPA
   and the backend), and venue guests'

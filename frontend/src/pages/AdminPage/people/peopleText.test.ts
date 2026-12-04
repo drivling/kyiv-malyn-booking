@@ -168,6 +168,10 @@ describe('peopleText', () => {
     // номер, який гість набрав у меню стола, а офіціант привʼязав до картки (LiveShop, `guest_phone`)
     expect(kindLabel('guest_phone')).toBe('Залишив номер у меню закладу');
     expect(detailText({ table: 'Стіл 5' }, 'guest_phone')).toBe('стіл Стіл 5');
+    // вітрина магазину LiveShop: відкриття магазину й перегляд товару (назва товару — «товар …»)
+    expect(kindLabel('store_open')).toBe('Відкрив магазин');
+    expect(kindLabel('product_open')).toBe('Відкрив товар у магазині');
+    expect(detailText({ product: 'Плаття «Ромашка»' }, 'product_open')).toBe('товар Плаття «Ромашка»');
     expect(kindLabel('review')).toBe('Відгук закладу');
     expect(
       detailText(
