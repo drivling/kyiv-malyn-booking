@@ -154,8 +154,10 @@ describe('подарунок пасажирові № 1000', () => {
       first.unmount();
 
       render(<PassengerGiftSheet gift={{ ...GIFT, offer: 'again' }} city="Malyn" onClose={vi.fn()} />);
-      // під полем номера сказано, навіщо він: подарунок і наші акції, зокрема в рекламі
-      expect(screen.getByText(/Номер потрібен для подарунка й наших акцій/)).toHaveTextContent('зокрема в рекламі');
+      // текст під полем номера погоджено з юристами — саме такий
+      expect(screen.getByText(/Номер потрібен лише для подарунка/)).toHaveTextContent(
+        'Номер потрібен лише для подарунка: поповнимо рахунок, а якщо погодитесь на зустріч — зателефонуємо.',
+      );
       await userEvent.type(screen.getByRole('textbox', { name: 'Номер, який поповнити' }), '067 955 19 52');
       await userEvent.click(screen.getByRole('checkbox', { name: /Давайте зустрінемось/ }));
       await userEvent.click(screen.getByRole('button', { name: 'Отримати 250 ₴' }));
