@@ -154,6 +154,9 @@ const KIND_LABEL: Record<string, string> = {
   ad_punched: 'Прокомпостував талон',
   arrival_report: 'Факт прибуття',
   phone_left: 'Залишив номер на табло',
+  gift_offer: 'Подарунок № 1000: показали',
+  gift_later: 'Подарунок № 1000: відклав',
+  gift_phone: 'Подарунок № 1000: дав номер',
   booking: 'Забронював маршрутку',
   menu_open: 'Відкрив меню закладу',
   dish_open: 'Відкрив страву в меню',
@@ -348,6 +351,15 @@ function detailPart(key: string, v: unknown): string | null {
   switch (key) {
     case 'viewId':
       return null;
+    // подарунок пасажирові № 1000 (backend passenger-gift.ts)
+    case 'passenger':
+      return `пасажир № ${s}`;
+    case 'offer':
+      return s === 'again' ? 'повторна пропозиція' : 'після ролика';
+    case 'meet':
+      return v === true ? 'хоче зустрітися' : 'без зустрічі';
+    case 'visit':
+      return `візит ${s}`;
     case 'side':
       return SIDE[s] ?? `бік ${s}`;
     case 'via':
@@ -397,7 +409,7 @@ function detailPart(key: string, v: unknown): string | null {
 }
 
 /** Порядок відомих дрібниць у рядку: спершу що й де сталося, наприкінці пристрій і доступ (JSONB порядку ключів не тримає) */
-const DETAIL_ORDER = ['report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
+const DETAIL_ORDER = ['passenger', 'offer', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
 const detailRank = (k: string) => {
   const i = DETAIL_ORDER.indexOf(k);
   return i < 0 ? DETAIL_ORDER.length : i;

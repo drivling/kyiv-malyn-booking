@@ -1219,6 +1219,17 @@ export interface PassengerSummary {
   isNew: boolean;
 }
 
+/** Подарунок пасажирові з круглим номером (POST /transport/passenger-gift, backend passenger-gift.ts) */
+export interface PassengerGiftState {
+  number: number;
+  /** Що показати зараз: `first` — після ролика, `again` — повторно на третьому візиті; null — нічого */
+  offer: 'first' | 'again' | null;
+  /** Номер уже дали */
+  claimed: boolean;
+  uah: number;
+  rides: number;
+}
+
 export interface StickerScanResult {
   ok: boolean;
   counted: boolean;

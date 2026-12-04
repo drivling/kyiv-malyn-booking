@@ -55,8 +55,8 @@
 
 Кожна подія сайту, що потрапляє в історію людини, у ту саму мить іде в рекламні кабінети — щоб аудиторію
 («сканував наклейку», «додивився ролик», «забронював») можна було зібрати просто в Meta чи Google Ads, без
-вивантаження списків. Майже всі йдуть із браузера й без номера; дві події, в яких людина сама назвала номер
-(`phone_left`, `booking`), у Meta шле сервер — разом із хешем номера:
+вивантаження списків. Майже всі йдуть із браузера й без номера; три події, в яких людина сама назвала номер
+(`phone_left`, `booking`, `gift_phone`), у Meta шле сервер — разом із хешем номера:
 
 | Вид у базі | Піксель Meta | Google Analytics |
 |---|---|---|
@@ -65,8 +65,10 @@
 | `ad_shown` / `ad_started` / `ad_completed` (ролик на табло) | `AdShown` / `AdStarted` / `AdCompleted` | `transport_ad_view` |
 | `ad_shown` … `ad_punched`, `ad_page` («Доведе») | ті самі назви, маячком без адреси сторінки | — (сторінка не відстежується) |
 | `arrival_report` | `ArrivalReport` | `transport_arrival_report` |
+| `gift_offer` / `gift_later` (подарунок пасажирові № 1000) | `GiftOffer` / `GiftLater` | `transport_gift` (`action: shown` / `later`) |
 | `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) |
 | `booking` (модалка на сайті) | `Schedule` — з сервера, з хешем номера | `booking_submit` |
+| `gift_phone` (номер для подарунка пасажирові № 1000) | `GiftPhone` — з сервера, з хешем номера | `transport_gift` (`action: sent`) |
 
 Параметри й правила — `Docs/transport-analytics.md`. `Lead` і `Schedule` (`backend/src/people/meta-capi.ts`
 `siteMetaEvent`, Conversions API, потрібен `META_CAPI_TOKEN`) несуть SHA-256 номера з форми, хеш id браузера сайту,
