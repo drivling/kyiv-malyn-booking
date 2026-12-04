@@ -10,7 +10,7 @@ import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
-import { audienceCsv, parsePeopleFilter, parsePeopleSort, peopleWhere } from './people/admin';
+import { audienceCsv, browserTail, parsePeopleFilter, parsePeopleSort, peopleWhere } from './people/admin';
 
 test('фільтр: зрозуміле береться, сміття ігнорується', () => {
   assert.deepEqual(
@@ -69,6 +69,21 @@ test('умова SQL: година через північ, день тижня 
   assert.deepEqual(name.values, ['%Оле\\_на\\%%']);
   assert.deepEqual(peopleWhere({ q: '#12' }).values, [12]);
   assert.deepEqual(peopleWhere({ q: '12' }).values, [12]);
+  // «#cd41» з віджета / адмінки наклейок — хвіст id браузера
+  const tail = peopleWhere({ q: '#CD41' });
+  assert.match(tail.sql, /"PeopleIdentity" i .* 'web' .* LIKE/);
+  assert.doesNotMatch(tail.sql, /fullName/);
+  assert.deepEqual(tail.values, ['%cd41']);
+  const four = peopleWhere({ q: '#1234' });
+  assert.match(four.sql, /v\.id = \? OR EXISTS/);
+  assert.deepEqual(four.values, [1234, '%1234']);
+  const bare = peopleWhere({ q: 'cd41' });
+  assert.match(bare.sql, /fullName" ILIKE \? OR EXISTS/);
+  assert.deepEqual(bare.values, ['%cd41%', '%cd41']);
+  assert.equal(browserTail('Олена'), null);
+  assert.equal(browserTail('Anna'), null);
+  assert.equal(browserTail('#ab'), null);
+  assert.equal(browserTail('3f2a9c1e-0b7d-4c55-9e1a-2b6f8d0ccd41'), '3f2a9c1e-0b7d-4c55-9e1a-2b6f8d0ccd41');
   assert.match(peopleWhere({ phone: 'no' }).sql, /IS NULL/);
 });
 

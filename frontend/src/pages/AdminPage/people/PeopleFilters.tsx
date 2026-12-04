@@ -84,7 +84,7 @@ export const PeopleFilters: React.FC<{
           type="search"
           className="people-search"
           aria-label="Пошук"
-          placeholder="Пошук: номер, імʼя або #номер людини"
+          placeholder="Пошук: номер, імʼя, #номер людини або #cd41 браузера"
           value={filter.q}
           onCommit={(q) => onChange({ q })}
         />
