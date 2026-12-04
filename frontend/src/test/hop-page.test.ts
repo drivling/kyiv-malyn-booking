@@ -8,7 +8,7 @@ import { visitorId } from '@/analytics/visitorId';
 /**
  * public/hop.html — склейка гостя QR-меню й вітрини магазину LiveShop з відвідувачем сайту (Docs/people.md,
  * етапи 4 і 5): повертає з тим самим id браузера, що й visitorId(), і лише на адреси меню the-live.shop та вітрини
- * shop.the-live.shop/<код>/. Дорогою шле пікселю Meta подію MenuHop (меню) чи StoreOpen (вітрина) з хешем id
+ * shop.the-live.shop/<код>. Дорогою шле пікселю Meta подію MenuHop (меню) чи StoreHop (вітрина) з хешем id
  * браузера — за ним сервер потім передає дії цього гостя в закладі.
  */
 const html = fs.readFileSync(path.resolve(__dirname, '../../public/hop.html'), 'utf8');
@@ -46,7 +46,7 @@ const hopHref = (ret: string) => `https://malin.kiev.ua/hop.html?ret=${encodeURI
 const MENU = 'https://the-live.shop/m/shablya?t=5&_hop=1764670000.abcdefghijklmnopqrstuv';
 /** Вітрина магазину: `shop.the-live.shop/<код>/…` з тим самим підписом `_hop`, що й у меню */
 const SHOP = 'https://shop.the-live.shop/evelin/p/12?_hop=1764670000.abcdefghijklmnopqrstuv';
-const SHOP_BEACON = `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreOpen&noscript=1&cd%5Bstore%5D=evelin`;
+const SHOP_BEACON = `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreHop&noscript=1&cd%5Bstore%5D=evelin`;
 
 describe('hop.html', () => {
   beforeEach(() => localStorage.clear());
@@ -122,10 +122,17 @@ describe('hop.html', () => {
     expect(target.origin + target.pathname).toBe('https://shop.the-live.shop/evelin/p/12');
     expect(target.searchParams.get('_hop')).toBe('1764670000.abcdefghijklmnopqrstuv');
     expect(target.searchParams.get('_w')).toBe(visitorId());
-    // головна магазину й сторінка зі словом у шляху — теж вітрина
-    for (const ret of ['https://shop.the-live.shop/evelin/?_hop=1.x', 'https://shop.the-live.shop/evelin-kids/search?q=a&_hop=1.x', 'https://shop.the-live.shop/ab/info?_hop=1.x']) {
-      expect(load({}).hopTarget!(hopHref(ret)), ret).toMatch(/^https:\/\/shop\.the-live\.shop\/[a-z0-9_-]+\/.*_w=/);
+    // головна магазину (зі слешем і без) і сторінка зі словом у шляху — теж вітрина
+    for (const ret of [
+      'https://shop.the-live.shop/evelin/?_hop=1.x',
+      'https://shop.the-live.shop/evelin?_hop=1.x',
+      'https://shop.the-live.shop/evelin-kids/search?q=a&_hop=1.x',
+      'https://shop.the-live.shop/ab/info?_hop=1.x',
+    ]) {
+      expect(load({}).hopTarget!(hopHref(ret)), ret).toMatch(/^https:\/\/shop\.the-live\.shop\/[a-z0-9_-]+(?:\/[^?]*)?\?.*_w=/);
     }
+    // головна без слеша повертається такою, як була — без слеша
+    expect(new URL(load({}).hopTarget!(hopHref('https://shop.the-live.shop/evelin?_hop=1.x'))!).pathname).toBe('/evelin');
   });
 
   it('вітрина: без id у сховищі повертає без id, а stale `_w` з адреси знімає', () => {
@@ -145,9 +152,10 @@ describe('hop.html', () => {
     for (const ret of [
       // без підпису
       'https://shop.the-live.shop/evelin/',
-      // шлях без коду магазину: корінь, один сегмент без слеша, службові й чужі шляхи, код не за правилами POS
+      // шлях без коду магазину: корінь, службові й чужі шляхи, код не за правилами POS
       'https://shop.the-live.shop/?_hop=1.x',
-      'https://shop.the-live.shop/evelin?_hop=1.x',
+      'https://shop.the-live.shop/m?_hop=1.x',
+      'https://shop.the-live.shop/evelin.html?_hop=1.x',
       'https://shop.the-live.shop//evelin/?_hop=1.x',
       'https://shop.the-live.shop/Evelin/?_hop=1.x',
       'https://shop.the-live.shop/e/?_hop=1.x',
@@ -182,14 +190,17 @@ describe('hop.html', () => {
     expect(hop(hopHref(`${SHOP}#smuggled`))).not.toContain('#');
   });
 
-  it('вітрина: піксель Meta — подія StoreOpen з кодом магазину, а не MenuHop', () => {
+  it('вітрина: піксель Meta — подія StoreHop з кодом магазину, не MenuHop і не серверна StoreOpen', () => {
     const url = load({}).metaBeaconUrl!;
     expect(url(SHOP)).toBe(SHOP_BEACON);
     expect(url(SHOP, WEB_ID_HASH)).toBe(`${SHOP_BEACON}&ud%5Bexternal_id%5D=${WEB_ID_HASH}`);
     expect(url(SHOP, WEB_ID)).toBe(SHOP_BEACON);
+    // StoreOpen — назва серверної події кожного відкриття вітрини (meta-capi.ts): маячок під нею рахував би відкриття двічі
+    expect(url(SHOP)).not.toContain('ev=StoreOpen');
+    expect(url('https://shop.the-live.shop/evelin?_hop=1.x')).toBe(SHOP_BEACON);
     // код — як у шляху, у адресу маячка потрапляє закодованим і лише цілим першим сегментом
     expect(url('https://shop.the-live.shop/evelin-kids_2/c/5?_hop=1.x')).toBe(
-      `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreOpen&noscript=1&cd%5Bstore%5D=evelin-kids_2`
+      `https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=StoreHop&noscript=1&cd%5Bstore%5D=evelin-kids_2`
     );
     // меню лишається MenuHop і на тому ж хості, й на своєму
     expect(url(MENU)).toBe(BEACON);
@@ -198,7 +209,7 @@ describe('hop.html', () => {
     expect(url('https://the-live.shop/evelin/?_hop=1.x')).toBe(`https://www.facebook.com/tr?id=${META_PIXEL_ID}&ev=MenuHop&noscript=1`);
   });
 
-  it('вітрина: на переході — один маячок StoreOpen із хешем id браузера, потім повернення на вітрину', async () => {
+  it('вітрина: на переході — один маячок StoreHop із хешем id браузера, потім повернення на вітрину', async () => {
     localStorage.setItem('arrival-report-client', WEB_ID);
     const order: string[] = [];
     const fetchSpy = vi.fn(async () => {

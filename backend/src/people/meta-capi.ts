@@ -8,7 +8,7 @@
  * - Ключів два, і подія йде, коли є хоч один:
  *   - номер людини — SHA-256 номера (`user_data.ph`);
  *   - браузер, що пройшов склейку (`hop.html`), — SHA-256 id браузера сайту (`user_data.external_id`). Той самий хеш
- *     сторінка склейки віддала Meta з браузера (`ud[external_id]` маячка `MenuHop` чи `StoreOpen`); якщо Meta тоді
+ *     сторінка склейки віддала Meta з браузера (`ud[external_id]` маячка `MenuHop` чи `StoreHop`); якщо Meta тоді
  *     впізнала людину, вона впізнає її й тут. Так у Meta потрапляють дії гостей, які номера не лишали.
  *   Гість без номера, який склейку не проходив, Meta нічого не дасть — його подій не шлемо.
  * - У Meta йде: назва події, час, код і назва закладу, сума замовлення (якщо є) і хеші. Не йде: сам номер, сам id
@@ -78,8 +78,11 @@ const pascal = (kind: string) =>
     .join('');
 
 const ORDER_KINDS = new Set(['guest_order', 'online_order', 'pos_sale']);
-/** Онлайн-магазин (замовлення, відкриття вітрини, перегляд товару) — не в закладі */
+/** Онлайн-магазин (замовлення, відкриття вітрини, перегляд товару) — не в закладі, а на вітрині shop.the-live.shop */
 const ONLINE_KINDS = new Set(['online_order', 'store_open', 'product_open']);
+/** Вітрина магазинів LiveShop: одна адреса на всі магазини, магазин — перший сегмент шляху (як у hop.html) */
+const SHOP_ORIGIN = 'https://shop.the-live.shop/';
+const SHOP_CODE_RE = /^[a-z0-9][a-z0-9_-]{1,63}$/;
 
 /** За чим Meta впізнає гостя: номер людини (380XXXXXXXXX) і id браузерів сайту, склеєних із гостем */
 export type GuestKeys = { phone: string | null; webIds: string[] };
@@ -91,12 +94,18 @@ export const browserIdHash = (webId: string) => sha256(webId);
  * Подія закладу для Meta. Замовлення з сумою — стандартна `Purchase` (сума в гривнях), перегляд страви в меню чи
  * товару на вітрині магазину — `ViewContent`, решта — власні події з назви (`MenuOpen`, `StoreOpen`, `Review`…).
  * `keys` — номер і/або браузери гостя.
+ *
+ * Дії вітрини (`ONLINE_KINDS`) — це вебсайт: коли LiveShop передав `User-Agent` покупця (`ua`), подія йде як
+ * `website` з `client_user_agent` і `event_source_url` = адреса магазину на вітрині (`https://shop.the-live.shop/<код>/`,
+ * без сторінки й запиту). Без `ua` — `other`: подію `website` без назви браузера Meta відкидає, а з нею всю пачку.
  */
-export function metaEventFor(item: Pick<IngestItem, 'event'>, keys: GuestKeys): MetaEvent {
+export function metaEventFor(item: Pick<IngestItem, 'event' | 'userAgent'>, keys: GuestKeys): MetaEvent {
   const e = item.event;
   const cents = typeof e.detail?.total_cents === 'number' && Number.isFinite(e.detail.total_cents) ? e.detail.total_cents : null;
   const isOrder = ORDER_KINDS.has(e.kind);
   const event_name = isOrder ? (cents !== null && cents > 0 ? 'Purchase' : 'Order') : e.kind === 'dish_open' || e.kind === 'product_open' ? 'ViewContent' : pascal(e.kind);
+  const online = ONLINE_KINDS.has(e.kind);
+  const ua = online ? (item.userAgent ?? null) : null;
   const custom_data: Record<string, string | number> = { kind: e.kind };
   if (e.placeId) custom_data.store = e.placeId;
   if (e.placeName) custom_data.store_name = e.placeName;
@@ -108,14 +117,22 @@ export function metaEventFor(item: Pick<IngestItem, 'event'>, keys: GuestKeys): 
     event_name,
     event_time: Math.floor(e.occurredAt.getTime() / 1000),
     event_id: e.externalEventId,
-    action_source: ONLINE_KINDS.has(e.kind) ? 'other' : 'physical_store',
+    ...(!online
+      ? { action_source: 'physical_store' as const }
+      : ua
+        ? { action_source: 'website' as const, event_source_url: shopUrl(e.placeId) }
+        : { action_source: 'other' as const }),
     user_data: {
       ...(keys.phone ? { ph: [sha256(keys.phone)] } : {}),
       ...(keys.webIds.length ? { external_id: keys.webIds.map(browserIdHash) } : {}),
+      ...(ua ? { client_user_agent: ua } : {}),
     },
     custom_data,
   };
 }
+
+/** Адреса магазину на вітрині для `event_source_url`: лише код магазину, без сторінки; код не такий — сама вітрина */
+const shopUrl = (code: string | null | undefined) => (code && SHOP_CODE_RE.test(code) ? `${SHOP_ORIGIN}${code}/` : SHOP_ORIGIN);
 
 const usablePhone = (p: string | null | undefined): p is string => !!p && /^380\d{9}$/.test(p) && !isTechnicalPlaceholderPhone(p);
 

@@ -44,6 +44,10 @@ const KIND_RE = /^[a-z][a-z0-9_]{1,39}$/;
 const PLACE_RE = /^[A-Za-z0-9_.:-]{1,80}$/;
 const CITY_RE = /^[A-Za-z]{2,40}$/;
 const str = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+/** Скільки знаків `User-Agent` беремо (так само обрізає подія сайту в meta-capi.ts) */
+const MAX_USER_AGENT = 512;
+/** Лише друковані ASCII-знаки: справжній `User-Agent` інших не має */
+const UA_RE = /^[\x20-\x7e]+$/;
 function detailOf(v) {
     if (!v || typeof v !== 'object' || Array.isArray(v))
         return null;
@@ -68,6 +72,7 @@ function parseIngestEvent(raw, now = new Date()) {
     const place = r.place && typeof r.place === 'object' ? r.place : null;
     const placeId = place && typeof place.id === 'string' && PLACE_RE.test(place.id) ? place.id : null;
     const cityCode = place && typeof place.city === 'string' && CITY_RE.test(place.city) ? place.city : null;
+    const ua = typeof r.ua === 'string' ? r.ua.trim().slice(0, MAX_USER_AGENT) : '';
     const linkWeb = typeof r.webId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(r.webId) ? r.webId : null;
     const identity = { source: 'liveshop', externalId: guestId };
     return {
@@ -84,6 +89,7 @@ function parseIngestEvent(raw, now = new Date()) {
         linkWeb,
         phone: (0, store_1.peoplePhone)(r.phone),
         name: str(r.name, 120),
+        userAgent: ua && UA_RE.test(ua) ? ua : null,
     };
 }
 /**

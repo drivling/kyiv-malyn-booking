@@ -50,7 +50,17 @@ export type IngestItem = {
   linkWeb: string | null;
   phone: string | null;
   name: string | null;
+  /**
+   * `User-Agent` браузера покупця на вітрині магазину (`ua` події; лише для Meta, у базу не пишеться). Без нього Meta
+   * не бере подію як `website`, тож дії вітрини без `ua` ідуть як `other`
+   */
+  userAgent?: string | null;
 };
+
+/** Скільки знаків `User-Agent` беремо (так само обрізає подія сайту в meta-capi.ts) */
+const MAX_USER_AGENT = 512;
+/** Лише друковані ASCII-знаки: справжній `User-Agent` інших не має */
+const UA_RE = /^[\x20-\x7e]+$/;
 
 function detailOf(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
@@ -73,6 +83,7 @@ export function parseIngestEvent(raw: unknown, now = new Date()): IngestItem | '
   const place = r.place && typeof r.place === 'object' ? (r.place as Record<string, unknown>) : null;
   const placeId = place && typeof place.id === 'string' && PLACE_RE.test(place.id) ? place.id : null;
   const cityCode = place && typeof place.city === 'string' && CITY_RE.test(place.city) ? place.city : null;
+  const ua = typeof r.ua === 'string' ? r.ua.trim().slice(0, MAX_USER_AGENT) : '';
   const linkWeb = typeof r.webId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(r.webId) ? r.webId : null;
   const identity: Identity = { source: 'liveshop', externalId: guestId };
   return {
@@ -89,6 +100,7 @@ export function parseIngestEvent(raw: unknown, now = new Date()): IngestItem | '
     linkWeb,
     phone: peoplePhone(r.phone),
     name: str(r.name, 120),
+    userAgent: ua && UA_RE.test(ua) ? ua : null,
   };
 }
 
