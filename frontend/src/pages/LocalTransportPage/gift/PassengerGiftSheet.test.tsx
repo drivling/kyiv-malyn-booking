@@ -11,6 +11,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
+import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import type { PassengerGiftState } from '@/types';
 import { shouldOfferPhone } from '../promo/boardPromo';
 import PassengerGiftSheet from './PassengerGiftSheet';
@@ -44,6 +45,7 @@ describe('подарунок пасажирові № 1000', () => {
   });
   afterEach(() => {
     delete window.gtag;
+    resetMetaPixel();
   });
 
   it('питати сервер — лише з номером зі списку міста й поки номер не дали', async () => {
@@ -137,5 +139,32 @@ describe('подарунок пасажирові № 1000', () => {
     render(<PassengerGiftSheet gift={{ ...GIFT, offer: 'again' }} city="Malyn" onClose={onClose} />);
     expect(screen.getByRole('dialog', { name: 'Ваш подарунок досі чекає' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Не зараз' })).toBeInTheDocument();
+  });
+
+  it('у Meta — показ, «відклав» і «дав номер» з браузера, без номера', async () => {
+    mockGift();
+    enableMetaPixel();
+    window.history.replaceState(null, '', '/transport/stop/st_0019');
+    try {
+      const first = render(<PassengerGiftSheet gift={GIFT} city="Malyn" onClose={vi.fn()} />);
+      await userEvent.click(screen.getByRole('button', { name: 'Спершу розклад' }));
+      first.unmount();
+
+      render(<PassengerGiftSheet gift={{ ...GIFT, offer: 'again' }} city="Malyn" onClose={vi.fn()} />);
+      await userEvent.type(screen.getByRole('textbox', { name: 'Номер, який поповнити' }), '067 955 19 52');
+      await userEvent.click(screen.getByRole('checkbox', { name: /Давайте зустрінемось/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Отримати 250 ₴' }));
+      await screen.findByRole('heading', { name: 'Готово!' });
+
+      expect(metaEvents()).toEqual([
+        ['trackCustom', 'GiftOffer', { offer: 'first' }],
+        ['trackCustom', 'GiftLater', { offer: 'first' }],
+        ['trackCustom', 'GiftOffer', { offer: 'again' }],
+        ['trackCustom', 'GiftPhone', { offer: 'again', meet: 0 }],
+      ]);
+      expect(JSON.stringify(metaEvents())).not.toContain('679551952');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
   });
 });

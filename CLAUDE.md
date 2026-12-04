@@ -887,7 +887,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends `PageView` (one per path) and
   every site action that lands in a person's history in «Люди», named like the people-base kind in PascalCase:
   `StickerScan`, `StickerReturn`, `AdShown` / `AdStarted` / `AdCompleted` / `AdPage` / `AdPunched` (`ads/adEvents.ts`
-  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`. **The two events
+  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`, and the gift page's
+  `GiftOffer` / `GiftLater` / `GiftPhone` (`gift/PassengerGiftSheet.tsx`; `GiftPhone` is a browser event with no phone
+  or hash, because the page promises the number is used only for the gift). **The two events
   where the person gives a phone are sent by the server, never by the browser pixel** (owner, 2026-12-03: «пусть
   передаёт — как мы бронировавшим акцию покажем»): `Schedule` (bus booking, `POST /bookings`; GA4 still gets
   `booking_submit` from the browser) and `Lead` (phone left in the promo slot, `POST /people/phone`) go through the

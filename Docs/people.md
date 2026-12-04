@@ -65,8 +65,13 @@
 | `ad_shown` / `ad_started` / `ad_completed` (ролик на табло) | `AdShown` / `AdStarted` / `AdCompleted` | `transport_ad_view` |
 | `ad_shown` … `ad_punched`, `ad_page` («Доведе») | ті самі назви, маячком без адреси сторінки | — (сторінка не відстежується) |
 | `arrival_report` | `ArrivalReport` | `transport_arrival_report` |
+| `gift_offer` / `gift_later` / `gift_phone` (подарунок пасажирові № 1000) | `GiftOffer` / `GiftLater` / `GiftPhone` — з браузера, без номера | `transport_gift` (`action: shown` / `later` / `sent`) |
 | `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) |
 | `booking` (модалка на сайті) | `Schedule` — з сервера, з хешем номера | `booking_submit` |
+
+Подарунок пасажирові № 1000 — виняток із правила «назвав номер — шле сервер»: під полем номера сказано «номер потрібен
+лише для подарунка», тож `GiftPhone` іде з браузера без номера й без його хешу. За трьома подіями в Meta збирається
+аудиторія «бачив подарунок (`GiftOffer`), але не забрав (без `GiftPhone`)» — їй і показують нагадування.
 
 Параметри й правила — `Docs/transport-analytics.md`. `Lead` і `Schedule` (`backend/src/people/meta-capi.ts`
 `siteMetaEvent`, Conversions API, потрібен `META_CAPI_TOKEN`) несуть SHA-256 номера з форми, хеш id браузера сайту,

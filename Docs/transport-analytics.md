@@ -66,6 +66,7 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `AdShown` / `AdStarted` / `AdCompleted` | `ad_shown` / `ad_started` / `ad_completed` | ролик перед табло (разом із `transport_ad_view`) і вступний ролик «Доведе» | `placement: sticker \| dovede`, `video`, `stop` |
 | `AdPage` / `AdPunched` | `ad_page` / `ad_punched` | відкрив «Доведе» з доступом / прокомпостував талон | `placement: dovede`, `video` |
 | `ArrivalReport` | `arrival_report` | разом із `transport_arrival_report` | `kind`, `route`, `stop` |
+| `GiftOffer` / `GiftLater` / `GiftPhone` | `gift_offer` / `gift_later` / `gift_phone` | сторінка подарунка пасажирові № 1000 (разом із `transport_gift`): показано / відклав / дав номер. З браузера й без номера та його хешу — сторінка обіцяє «номер потрібен лише для подарунка» | `offer: first \| again`, `meet: 1 \| 0` (лише `GiftPhone`) |
 | `Lead` (стандартна, **з сервера**) | `phone_left` | людина лишила номер у слоті акцій | `content_name: board_phone` |
 | `Schedule` (стандартна, **з сервера**) | `booking` | заявку з модалки бронювання збережено (у GA — `booking_submit`) | `content_name: bus_booking`, `route`, `seats` |
 
