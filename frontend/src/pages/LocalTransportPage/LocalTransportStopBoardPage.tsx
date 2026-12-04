@@ -36,6 +36,10 @@ import { DateTimeControls } from './DateTimeControls';
 import { formatDistance, useNearestStops } from './useNearestStops';
 import { onPassengerReply, parseStickerCampaign, useStickerScan } from './stickerScan';
 import { passengerAdFor, stickerAdFor } from '@/ads/stickerAd';
+import { readStickerPassport } from './stickerPassport';
+import { askPassengerGift, shouldAskGift } from './gift/passengerGift';
+import { siteTransportCity } from '@/site/transportCity';
+import type { PassengerGiftState } from '@/types';
 import { ArrivalReportSheet } from './ArrivalReportSheet';
 import { isReportableStopId, type ArrivalTarget } from './arrivalReport';
 import { useLongPress } from './useLongPress';
@@ -118,6 +122,9 @@ function formatWaitMins(mins: number): string {
 const StickerAdIntro = lazy(() => import('@/ads/StickerAdIntro'));
 
 /** Поки чанк тизера вантажиться — білий екран замість табло, щоб воно не блимнуло перед роликом */
+/** Сторінка подарунка пасажирові № 1000 (gift/passengerGift.ts) — окремим чанком, лише для нього */
+const PassengerGiftSheet = lazy(() => import('./gift/PassengerGiftSheet'));
+
 const AD_COVER: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 2147483000, background: '#fff' };
 
 /**
@@ -125,26 +132,48 @@ const AD_COVER: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 214
  * привітання), спершу дивиться його (8 с) — табло під ним уже вантажиться й відкривається колом, коли ролик закінчиться. Рішення — з першої адреси: скан
  * одразу переписує `utm_source=sticker` на `reload` (stickerScan.ts). Пасажир № 1000 свого міста дізнається про це з
  * відповіді на скан, коли тизер уже на екрані (зазвичай ще на білому першому кадрі): ролик підміняється «Тисячею
- * крапок» (stickerAd.ts, `PASSENGER_VIDEOS`), а якщо ролика не було — він зʼявляється над табло.
+ * крапок» (stickerAd.ts, `PASSENGER_VIDEOS`), а якщо ролика не було — він зʼявляється над табло. Після ролика
+ * тисячний бачить сторінку подарунка (gift/PassengerGiftSheet.tsx), а відклавши її — ще раз на третьому візиті.
  */
 export const LocalTransportStopBoardPage: React.FC = () => {
   const { search } = useLocation();
   const [firstSearch] = useState(search);
   const [ad, setAd] = useState(() => stickerAdFor(search));
   const [showAd, setShowAd] = useState(ad != null);
+  // подарунок пасажирові № 1000: після ролика (чи одразу, якщо ролика нема) — спитати сервер, чи показати сторінку
+  const [gift, setGift] = useState<PassengerGiftState | null>(null);
+  const [giftTick, setGiftTick] = useState(0);
+  const giftAsked = useRef(false);
   useEffect(() => {
     const stopId = parseStickerCampaign(firstSearch)?.stopId;
     if (!stopId) return;
     return onPassengerReply((person) => {
       const video = passengerAdFor(person.number);
+      // номер прийшов зі сканом: паспорт уже знає його — перевірити подарунок
+      setGiftTick((t) => t + 1);
       if (!video) return;
       setAd((cur) => (cur?.video === video ? cur : { stopId, video }));
       setShowAd(true);
     });
   }, [firstSearch]);
+  useEffect(() => {
+    if (showAd || giftAsked.current) return;
+    const city = siteTransportCity();
+    if (!shouldAskGift(readStickerPassport()?.number, city)) return;
+    giftAsked.current = true;
+    // без скасування при перезапуску ефекту: запит один на відкриття табло
+    void askPassengerGift(city).then((g) => {
+      if (g?.offer) setGift(g);
+    });
+  }, [showAd, giftTick]);
   return (
     <>
       <StopBoard />
+      {gift && !showAd ? (
+        <Suspense fallback={null}>
+          <PassengerGiftSheet gift={gift} city={siteTransportCity()} onClose={() => setGift(null)} />
+        </Suspense>
+      ) : null}
       {showAd && ad ? (
         <Suspense fallback={<div style={AD_COVER} aria-hidden="true" />}>
           {/* key: підміна ролика — новий перегляд (свій облік, свій «бачив») */}

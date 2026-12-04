@@ -1119,6 +1119,35 @@ model StickerPerson {
   @@index([cityCode, lastAt])
 }
 
+/// Подарунок пасажирові з наклейок із круглим номером у місті (passenger-gift.ts, Docs/stop-stickers.md, «Подарунок
+/// тисячному»): коли запропонували, скільки разів відкладав, номер для поповнення й чи хоче зустрітися. Рядок зʼявляється,
+/// коли табло вперше питає про подарунок для цього браузера, і ніколи не видаляється
+model PassengerGift {
+  cityCode       String    @default("Malyn")
+  /// Номер пасажира в місті (sticker-people.ts `passengerNumber`)
+  number         Int
+  /// Анонімний id браузера — той самий, що в StickerPerson
+  clientId       String
+  createdAt      DateTime  @default(now())
+  /// Візитів на табло з перервою ≥ 30 хв, рахуючи перший
+  visits         Int       @default(1)
+  lastVisitAt    DateTime
+  /// Скільки разів показали пропозицію (різні візити) і на якому візиті востаннє
+  offers         Int       @default(0)
+  lastOfferVisit Int?
+  lastOfferAt    DateTime?
+  /// «Спершу розклад»: скільки разів і коли востаннє
+  declines       Int       @default(0)
+  declinedAt     DateTime?
+  /// Номер для поповнення (380XXXXXXXXX), коли його дали, і чи хоче людина зустрітись
+  phone          String?
+  phoneAt        DateTime?
+  wantsMeeting   Boolean?
+
+  @@id([cityCode, number])
+  @@unique([cityCode, clientId])
+}
+
 /// Реклама «Доведе» (Docs/dovede-roadmap.md, «Облік реклами»): міні-тизер перед табло зупинки після скану наклейки
 /// (placement sticker) і ролик-вступ /dovede (placement dovede); подія на рядок. viewId — один перегляд у браузері
 /// (shown — показали, started — почав грати, completed — досмотрів); page — відкрив /dovede з доступом (access:

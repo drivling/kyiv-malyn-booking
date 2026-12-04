@@ -27,6 +27,7 @@ import { createAdminDovedeRouter } from './routes/admin-dovede';
 import type { KyivGpsRecorder } from './dovede/kyiv-kpt-gps';
 import { createAdsRouter } from './routes/ads';
 import { createPeopleRouter } from './routes/people';
+import { createPassengerGiftRouter } from './routes/passenger-gift';
 import type { MetaSender } from './people/meta-capi';
 import type { UnderstandFn } from './dovede/understand';
 import type { CityRoutes } from './dovede/city-route';
@@ -81,6 +82,8 @@ export type CreateAppDeps = {
   peopleIngestSecret?: () => string | undefined;
   /** Відправник подій у Meta (people/meta-capi.ts): дії гостей закладів, бронювання з сайту, «лишив номер»; не задано — з `META_CAPI_TOKEN`, null — вимкнено. Тести підставляють свій */
   metaSend?: MetaSender | null;
+  /** Повідомлення власнику про подарунок пасажирові № 1000 (routes/passenger-gift.ts); не задано — адмін-чат бота. Тести підставляють свій */
+  notifyPassengerGift?: (html: string) => Promise<boolean>;
 };
 
 // Маркер версії коду — змінити при оновленні, щоб у логах Railway було видно новий деплой
@@ -186,6 +189,8 @@ app.use(createSiteSettingsRouter({ prisma, ...(deps.zubastykPhones ? { zubastykP
 app.use(createAdsRouter({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
 app.use(createPeopleRouter({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now!().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
 app.use(createAdminNotificationSettingsRouter({ prisma }));
+// подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
+app.use(createPassengerGiftRouter({ prisma, notifyAdmin: deps.notifyPassengerGift ?? sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}) }));
 app.use(
   createTransportRouter({
     prisma,

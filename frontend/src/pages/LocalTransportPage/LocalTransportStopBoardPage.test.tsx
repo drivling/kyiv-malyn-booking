@@ -541,6 +541,8 @@ describe('LocalTransportStopBoardPage: analytics events', () => {
     const person = { number: 1000, scans: 1, stops: 1, firstStopId: 'st_a', firstAt: '2026-11-24T08:00:00.000Z', isNew: true };
     server.use(
       http.post(`${TEST_API_URL}/transport/sticker-scans`, () => HttpResponse.json({ ok: true, counted: true, person }, { status: 201 })),
+      // подарунок тут не перевіряємо — сервер каже «нічого не показувати» (окремий тест нижче)
+      http.post(`${TEST_API_URL}/transport/passenger-gift`, () => HttpResponse.json({ gift: null })),
       http.post(`${TEST_API_URL}/ads/events`, async ({ request }) => {
         ads.push((await request.json()) as (typeof ads)[number]);
         return HttpResponse.json({ ok: true, counted: true }, { status: 201 });
@@ -575,6 +577,27 @@ describe('LocalTransportStopBoardPage: analytics events', () => {
       vi.unstubAllGlobals();
       sessionStorage.clear();
       for (const key of ['sticker-origin', PASSPORT_KEY, ...Object.values(AD_SEEN_KEYS)]) localStorage.removeItem(key);
+    }
+  });
+
+  it('пасажир № 1000 відкриває табло — сторінка подарунка; «Спершу розклад» закриває її й каже серверу «відклав»', async () => {
+    const calls: string[] = [];
+    const gift = { number: 1000, offer: 'first', claimed: false, uah: 250, rides: 10 };
+    server.use(
+      http.post(`${TEST_API_URL}/transport/passenger-gift`, () => (calls.push('check'), HttpResponse.json({ gift }))),
+      http.post(`${TEST_API_URL}/transport/passenger-gift/later`, () => (calls.push('later'), HttpResponse.json({ ok: true }))),
+    );
+    localStorage.setItem(PASSPORT_KEY, JSON.stringify({ v: 1, number: 1000, first: { stopId: 'st_a', side: 'a', at: 1 }, stops: [], scans: 1, lastAt: 1 }));
+    try {
+      renderBoard('/transport/stop/st_a');
+      const dialog = await screen.findByRole('dialog', { name: 'Тисячний пасажир — це ви!' });
+      expect(dialog).toHaveTextContent('250 ₴');
+      await userEvent.click(screen.getByRole('button', { name: 'Спершу розклад' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(calls).toEqual(['check', 'later']));
+    } finally {
+      localStorage.removeItem(PASSPORT_KEY);
+      localStorage.removeItem('sticker-origin');
     }
   });
 

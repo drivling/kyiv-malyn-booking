@@ -1,0 +1,270 @@
+/*
+ * Сторінка подарунка пасажирові № 1000 (PassengerGiftSheet.tsx) — продовження кадру ролика «Тисяча крапок»
+ * (scripts/teaser/thousand.html): білий фон, INK #003F53, BLUE #00A0FA, PALE #9FDDFF, GOLD #FFB703, Golos Text 800.
+ * Сума складена з крапок, як «1000» у ролику. На телефоні — один екран без прокрутки.
+ */
+.pgift {
+  --pg-ink: #003f53;
+  --pg-blue: #00a0fa;
+  --pg-pale: #9fddff;
+  --pg-gold: #ffb703;
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #fff;
+  color: var(--pg-ink);
+  font-family: 'Golos Text', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  animation: pgift-in 0.35s ease-out both;
+}
+
+.pgift__card {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 440px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: max(28px, env(safe-area-inset-top)) 22px max(22px, env(safe-area-inset-bottom));
+}
+
+.pgift__eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--pg-blue);
+}
+.pgift__dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--pg-blue);
+  animation: pgift-pop 0.5s 0.15s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+
+.pgift__title {
+  margin: 0;
+  font-size: clamp(30px, 8.4vw, 38px);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.pgift__lead {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+/* сума з крапок — як «1000» у ролику; без background-clip — просто блакитна */
+.pgift__gift {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0 4px;
+}
+.pgift__sum {
+  flex: none;
+  font-size: clamp(64px, 19vw, 84px);
+  line-height: 0.9;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--pg-blue);
+}
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .pgift__sum {
+    color: transparent;
+    background: radial-gradient(circle at center, var(--pg-blue) 0 47%, transparent 52%) 0 0 / 5px 5px;
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+}
+.pgift__cur {
+  margin-left: 0.08em;
+  font-size: 0.6em;
+  /* знак гривні з крапок не читається — суцільний */
+  color: var(--pg-blue);
+}
+.pgift__sum-note {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.pgift__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 2px;
+}
+.pgift__label {
+  font-size: 14px;
+  font-weight: 700;
+}
+.pgift__input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 2px solid var(--pg-pale);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+.pgift__input:focus {
+  outline: none;
+  border-color: var(--pg-blue);
+  box-shadow: 0 0 0 4px rgba(0, 160, 250, 0.18);
+}
+.pgift__input[aria-invalid='true'] {
+  border-color: #d64545;
+}
+.pgift__error {
+  margin: -4px 0 0;
+  font-size: 14px;
+  color: #b42318;
+}
+
+.pgift__meet {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fff6dc;
+  border: 1px solid rgba(255, 183, 3, 0.55);
+  font-size: 14.5px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.pgift__meet input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 1px 0 0;
+  accent-color: var(--pg-blue);
+}
+
+.pgift__cta {
+  min-height: 54px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--pg-blue);
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 160, 250, 0.3);
+}
+.pgift__cta:hover:not(:disabled) {
+  background: #008fe0;
+}
+.pgift__cta:focus-visible,
+.pgift__later:focus-visible {
+  outline: 3px solid var(--pg-ink);
+  outline-offset: 2px;
+}
+.pgift__cta:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+.pgift__later {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--pg-ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.pgift__fine {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #4a6b76;
+}
+.pgift__fine a {
+  color: inherit;
+}
+
+/* конфеті з крапок: один раз падають зверху й зникають */
+.pgift__dots {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pgift__confetti {
+  position: absolute;
+  top: -20px;
+  border-radius: 50%;
+  opacity: 0;
+  animation: pgift-fall 2.6s cubic-bezier(0.3, 0.4, 0.6, 1) both;
+}
+.pgift__confetti--b {
+  background: var(--pg-blue);
+}
+.pgift__confetti--p {
+  background: var(--pg-pale);
+}
+.pgift__confetti--g {
+  background: var(--pg-gold);
+}
+
+@keyframes pgift-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pgift-pop {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes pgift-fall {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  12% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(70vh);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pgift,
+  .pgift__dot {
+    animation: none;
+  }
+  .pgift__dots {
+    display: none;
+  }
+}
+
+@media (min-width: 600px) {
+  .pgift__card {
+    justify-content: center;
+  }
+}

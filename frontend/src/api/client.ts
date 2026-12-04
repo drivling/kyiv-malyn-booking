@@ -51,6 +51,7 @@ import type {
   NotificationSettingsUsage,
   StickerScanStats,
   StickerScanResult,
+  PassengerGiftState,
   StickerPeopleStats,
   PeopleWallSnapshot,
   StickerWallSnapshot,
@@ -1474,6 +1475,21 @@ class ApiClient {
    */
   async leavePhone(body: { clientId: string; phone: string; stopId?: string; city?: string; fbp?: string; fbc?: string }): Promise<{ ok: boolean }> {
     return this.request('/people/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
+  }
+
+  /** Подарунок пасажирові № 1000 з наклейок: візит на табло — чи показати пропозицію (backend routes/passenger-gift.ts) */
+  async checkPassengerGift(body: { clientId: string; city?: string }): Promise<{ gift: PassengerGiftState | null }> {
+    return this.request('/transport/passenger-gift', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Подарунок: «Спершу розклад» — пропозиція повернеться на третьому візиті */
+  async postponePassengerGift(body: { clientId: string; city?: string }): Promise<{ ok: boolean }> {
+    return this.request('/transport/passenger-gift/later', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Подарунок: номер для поповнення й чи хоче людина зустрітись */
+  async claimPassengerGift(body: { clientId: string; phone: string; meet: boolean; city?: string }): Promise<{ ok: boolean }> {
+    return this.request('/transport/passenger-gift/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
   }
 
   /** Адмін, «Люди»: усі місця бази (зупинки з назвами, заклади) — список фільтра «Місце» */

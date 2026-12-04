@@ -33,6 +33,7 @@ const admin_dzhura_1 = require("./routes/admin-dzhura");
 const admin_dovede_1 = require("./routes/admin-dovede");
 const ads_1 = require("./routes/ads");
 const people_1 = require("./routes/people");
+const passenger_gift_1 = require("./routes/passenger-gift");
 const site_settings_1 = require("./routes/site-settings");
 const admin_notification_settings_1 = require("./routes/admin-notification-settings");
 const transport_1 = require("./routes/transport");
@@ -131,6 +132,8 @@ function createApp(deps) {
     app.use((0, ads_1.createAdsRouter)({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
     app.use((0, people_1.createPeopleRouter)({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     app.use((0, admin_notification_settings_1.createAdminNotificationSettingsRouter)({ prisma }));
+    // подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
+    app.use((0, passenger_gift_1.createPassengerGiftRouter)({ prisma, notifyAdmin: deps.notifyPassengerGift ?? telegram_1.sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}) }));
     app.use((0, transport_1.createTransportRouter)({
         prisma,
         adminPassword: ADMIN_PASSWORD,
