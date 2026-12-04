@@ -107,6 +107,36 @@ test('вітрина магазину: відкриття — StoreOpen, пер�
   assert.equal(metaEventFor(item({ kind: 'dish_open' }), BY_PHONE).action_source, 'physical_store');
 });
 
+test('вітрина магазину з User-Agent покупця — `website` з адресою магазину на вітрині, без сторінки', () => {
+  const UA = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36';
+  const shop = (over: Record<string, unknown>) => item({ id: 'ls:sopen:11', place: { id: 'evelin', name: 'Evelin Kids' }, detail: {}, ua: UA, ...over });
+
+  for (const kind of ['store_open', 'product_open', 'online_order']) {
+    const ev = metaEventFor(shop({ kind }), { phone: null, webIds: [WEB_ID] });
+    assert.equal(ev.action_source, 'website', kind);
+    assert.equal(ev.event_source_url, 'https://shop.the-live.shop/evelin/', kind);
+    assert.deepEqual(ev.user_data, { external_id: [WEB_ID_HASH], client_user_agent: UA }, kind);
+  }
+  // код магазину не за правилами вітрини — у адресі лише сама вітрина
+  assert.equal(metaEventFor(shop({ kind: 'store_open', place: { id: 'Shop.1', name: 'X' } }), BY_PHONE).event_source_url, 'https://shop.the-live.shop/');
+
+  // без `ua` (чи з негодящим) — `other`, без адреси й назви браузера: `website` без них Meta відкидає
+  for (const ua of [undefined, '', '   ', 'bad\nua', 42]) {
+    const ev = metaEventFor(shop({ kind: 'store_open', ua }), BY_PHONE);
+    assert.equal(ev.action_source, 'other', String(ua));
+    assert.equal(ev.event_source_url, undefined);
+    assert.equal(ev.user_data.client_user_agent, undefined);
+  }
+  // задовгий — обрізаний до 512 знаків
+  assert.equal(metaEventFor(shop({ kind: 'store_open', ua: 'a'.repeat(900) }), BY_PHONE).user_data.client_user_agent, 'a'.repeat(512));
+
+  // заклад (меню) лишається `physical_store` і назви браузера не несе, навіть якщо `ua` прийшов
+  const menu = metaEventFor(item({ kind: 'menu_open', ua: UA }), BY_PHONE);
+  assert.equal(menu.action_source, 'physical_store');
+  assert.equal(menu.event_source_url, undefined);
+  assert.equal(menu.user_data.client_user_agent, undefined);
+});
+
 test('гість без номера, чий браузер пройшов склейку: у Meta йде хеш id браузера — той самий, що з hop.html', () => {
   assert.equal(browserIdHash(WEB_ID), WEB_ID_HASH);
   const anon = metaEventFor(item({ kind: 'dish_open', detail: { dish: 'Борщ' } }), { phone: null, webIds: [WEB_ID] });
