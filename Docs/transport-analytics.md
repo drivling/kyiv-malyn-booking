@@ -66,15 +66,17 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `AdShown` / `AdStarted` / `AdCompleted` | `ad_shown` / `ad_started` / `ad_completed` | ролик перед табло (разом із `transport_ad_view`) і вступний ролик «Доведе» | `placement: sticker \| dovede`, `video`, `stop` |
 | `AdPage` / `AdPunched` | `ad_page` / `ad_punched` | відкрив «Доведе» з доступом / прокомпостував талон | `placement: dovede`, `video` |
 | `ArrivalReport` | `arrival_report` | разом із `transport_arrival_report` | `kind`, `route`, `stop` |
+| `GiftOffer` / `GiftLater` | `gift_offer` / `gift_later` | сторінка подарунка пасажирові № 1000 (разом із `transport_gift`): показано / відклав | `offer: first \| again` |
 | `Lead` (стандартна, **з сервера**) | `phone_left` | людина лишила номер у слоті акцій | `content_name: board_phone` |
 | `Schedule` (стандартна, **з сервера**) | `booking` | заявку з модалки бронювання збережено (у GA — `booking_submit`) | `content_name: bus_booking`, `route`, `seats` |
 
-`Lead` і `Schedule` — події, в яких людина сама назвала номер, тож їх шле не піксель у браузері, а наш сервер
-(Conversions API, `backend/src/people/meta-capi.ts` `siteMetaEvent`; `POST /people/phone` і `POST /bookings`, після
+`Lead`, `Schedule` і `GiftPhone` — події, в яких людина сама назвала номер, тож їх шле не піксель у браузері, а наш сервер
+(Conversions API, `backend/src/people/meta-capi.ts` `siteMetaEvent`; `POST /people/phone`, `POST /bookings` і
+`POST /transport/passenger-gift/phone`, після
 відповіді людині): разом із подією йде хеш номера (SHA-256, `user_data.ph`) — за ним кабінет Meta сам збирає
 аудиторію «бронювали» / «лишили номер», якій можна показати акцію. Ще в події: хеш id браузера сайту (`external_id`,
 той самий, що в подіях закладів), назва браузера (`client_user_agent`), власні мітки пікселя з кук `_fbp` / `_fbc`
-(браузер передає їх серверу в тілі цих двох запитів — `metaBrowserIds`) і `event_source_url` — лише домен сайту.
+(браузер передає їх серверу в тілі цих запитів — `metaBrowserIds`) і `event_source_url` — лише домен сайту.
 Сам номер, імʼя, дата й час поїздки, IP-адреса й сам id браузера в Meta не йдуть; заблокований і технічний номер —
 ніколи. Працює лише з `META_CAPI_TOKEN` на сервері: без токена бронювання й номери в Meta не потрапляють зовсім
 (з браузера їх не шлемо, щоб подія не рахувалась двічі й не лишалась у Meta копією без номера).

@@ -37,7 +37,7 @@ import { formatDistance, useNearestStops } from './useNearestStops';
 import { onPassengerReply, parseStickerCampaign, useStickerScan } from './stickerScan';
 import { passengerAdFor, stickerAdFor } from '@/ads/stickerAd';
 import { readStickerPassport } from './stickerPassport';
-import { askPassengerGift, shouldAskGift } from './gift/passengerGift';
+import { askPassengerGift, giftIntroFor, shouldAskGift } from './gift/passengerGift';
 import { siteTransportCity } from '@/site/transportCity';
 import type { PassengerGiftState } from '@/types';
 import { ArrivalReportSheet } from './ArrivalReportSheet';
@@ -134,11 +134,13 @@ const AD_COVER: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 214
  * відповіді на скан, коли тизер уже на екрані (зазвичай ще на білому першому кадрі): ролик підміняється «Тисячею
  * крапок» (stickerAd.ts, `PASSENGER_VIDEOS`), а якщо ролика не було — він зʼявляється над табло. Після ролика
  * тисячний бачить сторінку подарунка (gift/PassengerGiftSheet.tsx), а відклавши її — ще раз на третьому візиті.
+ * Подарунок не випереджає ролик: тисячний, що не додивився його й відкрив табло не з наклейки, спершу бачить ролик
+ * (`giftIntroFor`); не завантажився — подарунок усе одно буде.
  */
 export const LocalTransportStopBoardPage: React.FC = () => {
   const { search } = useLocation();
   const [firstSearch] = useState(search);
-  const [ad, setAd] = useState(() => stickerAdFor(search));
+  const [ad, setAd] = useState(() => stickerAdFor(search) ?? giftIntroFor(siteTransportCity()));
   const [showAd, setShowAd] = useState(ad != null);
   // подарунок пасажирові № 1000: після ролика (чи одразу, якщо ролика нема) — спитати сервер, чи показати сторінку
   const [gift, setGift] = useState<PassengerGiftState | null>(null);
@@ -163,9 +165,16 @@ export const LocalTransportStopBoardPage: React.FC = () => {
     giftAsked.current = true;
     // без скасування при перезапуску ефекту: запит один на відкриття табло
     void askPassengerGift(city).then((g) => {
-      if (g?.offer) setGift(g);
+      // сервер не відповів — показ не витрачено: спитаємо ще раз, коли повернеться мережа (або з наступного відкриття)
+      if (g === undefined) giftAsked.current = false;
+      else if (g?.offer) setGift(g);
     });
   }, [showAd, giftTick]);
+  useEffect(() => {
+    const again = () => setGiftTick((t) => t + 1);
+    window.addEventListener('online', again);
+    return () => window.removeEventListener('online', again);
+  }, []);
   return (
     <>
       <StopBoard />

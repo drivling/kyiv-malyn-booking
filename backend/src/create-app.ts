@@ -190,7 +190,7 @@ app.use(createAdsRouter({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.do
 app.use(createPeopleRouter({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now!().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
 app.use(createAdminNotificationSettingsRouter({ prisma }));
 // подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
-app.use(createPassengerGiftRouter({ prisma, notifyAdmin: deps.notifyPassengerGift ?? sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}) }));
+app.use(createPassengerGiftRouter({ prisma, notifyAdmin: deps.notifyPassengerGift ?? sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
 app.use(
   createTransportRouter({
     prisma,

@@ -2,14 +2,20 @@
  * Подарунок пасажирові з наклейок із круглим номером (src/passenger-gift.ts). Публічні, без адмін-токена — хто
  * пасажир, вирішує сервер за анонімним id браузера; іншим браузерам відповідь `{ gift: null }`, нічого не видаючи.
  * - POST /transport/passenger-gift `{ clientId, city? }` — візит на табло: `{ gift: { number, offer, claimed, uah, rides } | null }`.
- *   Перший показ пропозиції — повідомлення власнику в адмін-чат.
- * - POST /transport/passenger-gift/later `{ clientId, city? }` — «Спершу розклад».
+ *   Показ тут не рахується: відповідь могла не дійти до браузера.
+ * - POST /transport/passenger-gift/shown `{ clientId, city?, watched? }` — сторінка подарунка зʼявилась на екрані: показ
+ *   зараховано (раз на візит). Перший показ — повідомлення власнику в адмін-чат; `watched` — чи досмотрено ролик.
+ * - POST /transport/passenger-gift/later `{ clientId, city? }` — «Спершу розклад» (якщо `shown` не дійшов — показ рахується тут).
  * - POST /transport/passenger-gift/phone `{ clientId, city?, phone, meet?, consent: true }` — номер для поповнення;
  *   повідомлення власнику з номером. 400 — не той номер чи без згоди; 404 — не пасажир із подарунком; 429 — забагато спроб.
+ *   Після відповіді — подія `GiftPhone` у Meta з хешем номера (people/meta-capi.ts `siteMetaEvent`, потрібен
+ *   `META_CAPI_TOKEN`; тіло може нести мітки пікселя `fbp` / `fbc`): під полем номера сказано, що він і для наших акцій.
+ *   Заблокований номер у Meta не йде.
  */
 import { Router } from 'express';
 import type { PrismaClient } from '@prisma/client';
-import { checkGift, claimGift, giftOfferAlertHtml, giftPhoneAlertHtml, parseGiftClaim, postponeGift } from '../passenger-gift';
+import { checkGift, claimGift, giftOfferAlertHtml, giftPhoneAlertHtml, giftPhoneMetaEventId, parseGiftClaim, postponeGift, showGift } from '../passenger-gift';
+import { metaSenderFromEnv, sendSiteEvent, siteBrowserOf, siteMetaEvent, type MetaSender } from '../people/meta-capi';
 import { createAttemptLimiter, siteClientId } from '../people/site-phone';
 import { clientKey } from '../sticker-scans';
 import { parseTransportCity } from '../transport-city';
@@ -19,12 +25,15 @@ export type PassengerGiftRouterDeps = {
   /** Повідомлення власнику в адмін-чат бота (HTML); тести підставляють свій */
   notifyAdmin: (html: string) => Promise<boolean>;
   now?: () => Date;
+  /** Відправник подій у Meta; не задано — з `META_CAPI_TOKEN`, null — вимкнено (тести підставляють свій) */
+  metaSend?: MetaSender | null;
 };
 
 export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router {
   const r = Router();
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
+  const metaSend = deps.metaSend !== undefined ? deps.metaSend : metaSenderFromEnv();
   const perAddress = createAttemptLimiter(20, 3600_000, () => now().getTime());
   const perBrowser = createAttemptLimiter(5, 24 * 3600_000, () => now().getTime());
 
@@ -45,9 +54,26 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
     try {
       const found = await checkGift(prisma, { cityCode, clientId }, now());
       res.json({ gift: found?.state ?? null });
-      if (found?.firstOffer) notify(() => giftOfferAlertHtml(prisma, found.row));
     } catch (e) {
       console.error('[POST /transport/passenger-gift]', e);
+      res.status(500).json({ error: 'Failed' });
+    }
+  });
+
+  r.post('/transport/passenger-gift/shown', async (req, res) => {
+    const clientId = siteClientId(req.body?.clientId);
+    const cityCode = parseTransportCity(req.body?.city);
+    if (!clientId || !cityCode) {
+      res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    const watched = typeof req.body?.watched === 'boolean' ? (req.body.watched as boolean) : undefined;
+    try {
+      const shown = await showGift(prisma, { cityCode, clientId }, now());
+      res.json({ ok: !!shown });
+      if (shown?.firstOffer) notify(() => giftOfferAlertHtml(prisma, shown.row, watched));
+    } catch (e) {
+      console.error('[POST /transport/passenger-gift/shown]', e);
       res.status(500).json({ error: 'Failed' });
     }
   });
@@ -60,7 +86,10 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
       return;
     }
     try {
-      res.json({ ok: await postponeGift(prisma, { cityCode, clientId }, now()) });
+      const later = await postponeGift(prisma, { cityCode, clientId }, now());
+      res.json({ ok: !!later });
+      // підтвердження показу не дійшло, а людина вже відклала — власник дізнається про показ звідси
+      if (later?.firstOffer) notify(() => giftOfferAlertHtml(prisma, later.row));
     } catch (e) {
       console.error('[POST /transport/passenger-gift/later]', e);
       res.status(500).json({ error: 'Failed' });
@@ -79,13 +108,29 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
       return;
     }
     try {
-      const done = await claimGift(prisma, { ...claim, cityCode }, now());
+      const at = now();
+      const done = await claimGift(prisma, { ...claim, cityCode }, at);
       if (!done) {
         res.status(404).json({ error: 'Подарунок не знайдено' });
         return;
       }
       res.status(201).json({ ok: true });
       if (done.changed) notify(() => giftPhoneAlertHtml(prisma, done.row, done.previousPhone));
+      // людина сама назвала номер під текстом «для подарунка й наших акцій» — у Meta подія з хешем номера
+      // (заблокований номер не йде нікуди; з браузера ця подія не йде, щоб у Meta не лишилась копія без номера)
+      if (done.changed && done.linked) {
+        sendSiteEvent(metaSend, () =>
+          siteMetaEvent({
+            name: 'GiftPhone',
+            eventId: giftPhoneMetaEventId(done.row),
+            at,
+            phone: claim.phone,
+            clientId: claim.clientId,
+            browser: siteBrowserOf(req.headers, req.body),
+            custom: { content_name: 'passenger_gift', passenger: done.row.number, meet: claim.meet ? 1 : 0 },
+          }),
+        );
+      }
     } catch (e) {
       console.error('[POST /transport/passenger-gift/phone]', e);
       res.status(500).json({ error: 'Не вдалося зберегти номер. Спробуйте ще раз.' });
