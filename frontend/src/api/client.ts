@@ -1482,6 +1482,11 @@ class ApiClient {
     return this.request('/transport/passenger-gift', { method: 'POST', body: JSON.stringify(body) });
   }
 
+  /** Подарунок: сторінка зʼявилась на екрані — сервер рахує показ (і вперше каже власникові); `watched` — ролик досмотрено */
+  async showPassengerGift(body: { clientId: string; watched: boolean; city?: string }): Promise<{ ok: boolean }> {
+    return this.request('/transport/passenger-gift/shown', { method: 'POST', body: JSON.stringify(body) });
+  }
+
   /** Подарунок: «Спершу розклад» — пропозиція повернеться на третьому візиті */
   async postponePassengerGift(body: { clientId: string; city?: string }): Promise<{ ok: boolean }> {
     return this.request('/transport/passenger-gift/later', { method: 'POST', body: JSON.stringify(body) });

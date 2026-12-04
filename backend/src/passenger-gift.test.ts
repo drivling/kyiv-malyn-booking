@@ -2,6 +2,8 @@
  * Подарунок пасажирові № 1000 (passenger-gift.ts) без бази: коли показувати пропозицію (після ролика, на тому самому
  * візиті до відповіді, ще раз на третьому візиті після показу, не більше двох разів, ніколи після номера), хто
  * отримує подарунок (лише браузер, який сервер сам рахує тисячним), і маршрути — з повідомленнями власнику.
+ * Показ рахується лише з підтвердження сторінки (відповідь, що не дійшла, його не витрачає); дві вкладки разом —
+ * одне повідомлення; збій посеред збереження номера не лишає власника без повідомлення; накрутка номера — попередження.
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
@@ -9,7 +11,7 @@ import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
 import { listenLocal } from './http-test-server';
 import { createApp } from './create-app';
-import { GIFT_VISIT_GAP_MS, giftDecision, giftVisit, parseGiftClaim, phoneDisplay, type PassengerGiftRow } from './passenger-gift';
+import { GIFT_CROWD_SAMPLE, GIFT_VISIT_GAP_MS, checkGift, showGift, giftCrowd, giftDecision, giftVisit, parseGiftClaim, phoneDisplay, spanText, type PassengerGiftRow } from './passenger-gift';
 
 const T0 = new Date('2026-12-05T10:00:00Z');
 const at = (min: number) => new Date(T0.getTime() + min * 60_000);
@@ -53,33 +55,61 @@ test('тіло форми: згода обовʼязкова, номер — у�
   assert.equal(phoneDisplay('380679551952'), '+380 67 955 19 52');
 });
 
+test('новенькі перед пасажиром: звичайний потік — без попередження, двадцять за кілька хвилин — накрутка', () => {
+  const person = (minAgo: number, extra: Partial<{ scans: number; returns: number; teaserAt: Date | null }> = {}) => ({
+    firstAt: at(-minAgo), scans: 1, returns: 0, teaserAt: null, ...extra,
+  });
+  // двадцять людей за добу, частина поверталась чи додивилась ролик
+  const usual = Array.from({ length: GIFT_CROWD_SAMPLE }, (_, i) => person((i + 1) * 70, i % 3 === 0 ? { returns: 2 } : i % 3 === 1 ? { teaserAt: T0 } : {}));
+  assert.deepEqual(giftCrowd(T0, usual), { count: 20, spanMs: 20 * 70 * 60_000, bare: 6, suspicious: false });
+  // двадцять «порожніх» за десять хвилин
+  const burst = Array.from({ length: GIFT_CROWD_SAMPLE }, (_, i) => person((i + 1) * 0.5));
+  assert.deepEqual(giftCrowd(T0, burst), { count: 20, spanMs: 10 * 60_000, bare: 20, suspicious: true });
+  // людей ще мало (нове місто) — швидкість нічого не каже
+  assert.equal(giftCrowd(T0, burst.slice(0, 5)).suspicious, false);
+  assert.equal(giftCrowd(T0, []).spanMs, 0);
+  assert.equal(spanText(12 * 60_000), '12 хв');
+  assert.equal(spanText(190 * 60_000), '3 год 10 хв');
+  assert.equal(spanText(120 * 60_000), '2 год');
+  assert.equal(spanText(5 * 24 * 3600_000), '5 діб');
+});
+
 // ---- Маршрути на заглушці бази
 
 const THOUSAND = 'aa11bb22-cc33-dd44-ee55-ff6677889900';
 const OTHER = 'bb22cc33-dd44-ee55-ff66-778899001122';
 
 type Event = { kind: string; externalEventId: string; detail: Record<string, unknown> };
+type GiftKey = { cityCode_clientId: { cityCode: string; clientId: string } };
+type PersonStub = { id: number; cityCode: string; clientId: string; firstStopId: string; firstAt: Date; scans: number; returns: number; teaserAt: Date | null; stopIds: string[] };
 
-/** Двоє людей з наклейок Малина: id 1000 — тисячний (999 людей до нього), 1001 — наступний */
-function fakeDb() {
-  const persons = [
-    { id: 1000, cityCode: 'Malyn', clientId: THOUSAND, firstStopId: 'st_0019', firstAt: T0, scans: 3, stopIds: ['st_0019', 'st_0004'] },
-    { id: 1001, cityCode: 'Malyn', clientId: OTHER, firstStopId: 'st_0004', firstAt: T0, scans: 1, stopIds: ['st_0004'] },
+/**
+ * Люди з наклейок Малина: id 1000 — тисячний (999 людей до нього), 1001 — наступний; `before` — новенькі перед
+ * тисячним (id 999, 998…). `fail.phoneLookups` — стільки разів пошук Person за номером падає (збій бази людей).
+ */
+function fakeDb(before: PersonStub[] = []) {
+  const persons: PersonStub[] = [
+    ...before,
+    { id: 1000, cityCode: 'Malyn', clientId: THOUSAND, firstStopId: 'st_0019', firstAt: T0, scans: 3, returns: 0, teaserAt: null, stopIds: ['st_0019', 'st_0004'] },
+    { id: 1001, cityCode: 'Malyn', clientId: OTHER, firstStopId: 'st_0004', firstAt: T0, scans: 1, returns: 0, teaserAt: null, stopIds: ['st_0004'] },
   ];
   const gifts = new Map<string, PassengerGiftRow>();
   const events: Event[] = [];
   const phones: string[] = [];
-  const gk = (w: { cityCode_clientId: { cityCode: string; clientId: string } }) => `${w.cityCode_clientId.cityCode}|${w.cityCode_clientId.clientId}`;
+  const fail = { phoneLookups: 0 };
+  const gk = (w: GiftKey) => `${w.cityCode_clientId.cityCode}|${w.cityCode_clientId.clientId}`;
   const db: Record<string, unknown> = {
     stickerPerson: {
-      findUnique: async ({ where }: { where: { cityCode_clientId: { cityCode: string; clientId: string } } }) =>
+      findUnique: async ({ where }: { where: GiftKey }) =>
         persons.find((p) => p.cityCode === where.cityCode_clientId.cityCode && p.clientId === where.cityCode_clientId.clientId) ?? null,
-      // номер пасажира: 999 людей міста до першого з них
-      count: async ({ where }: { where: { id: { lte: number } } }) => 999 + persons.filter((p) => p.id <= where.id.lte).length,
+      // номер пасажира: людей міста з id не більшим (до тисячного їх 999, хоч у заглушці й не всі)
+      count: async ({ where }: { where: { id: { lte: number } } }) => 999 + persons.filter((p) => p.id >= 1000 && p.id <= where.id.lte).length,
+      findMany: async ({ where, take }: { where: { cityCode: string; id: { lt: number } }; take: number }) =>
+        persons.filter((p) => p.cityCode === where.cityCode && p.id < where.id.lt).sort((a, b) => b.id - a.id).slice(0, take),
     },
     transportStop: { findUnique: async () => ({ name: 'Залізничний вокзал' }) },
     passengerGift: {
-      findUnique: async ({ where }: { where: { cityCode_clientId: { cityCode: string; clientId: string } } }) => gifts.get(gk(where)) ?? null,
+      findUnique: async ({ where }: { where: GiftKey }) => gifts.get(gk(where)) ?? null,
       create: async ({ data }: { data: Partial<PassengerGiftRow> & { cityCode: string; clientId: string; number: number; lastVisitAt: Date } }) => {
         const row: PassengerGiftRow = {
           createdAt: data.lastVisitAt, visits: 1, offers: 0, lastOfferVisit: null, lastOfferAt: null, declines: 0, declinedAt: null,
@@ -88,71 +118,162 @@ function fakeDb() {
         gifts.set(`${data.cityCode}|${data.clientId}`, row);
         return row;
       },
-      update: async ({ where, data }: { where: { cityCode_clientId: { cityCode: string; clientId: string } }; data: Partial<PassengerGiftRow> }) => {
+      update: async ({ where, data }: { where: GiftKey; data: Partial<PassengerGiftRow> }) => {
         const row = { ...gifts.get(gk(where))!, ...data };
         gifts.set(gk(where), row);
         return row;
       },
+      // умовний запис: лише якщо `offers` досі той, що читали
+      updateMany: async ({ where, data }: { where: { cityCode: string; clientId: string; offers: number }; data: Partial<PassengerGiftRow> }) => {
+        const k = `${where.cityCode}|${where.clientId}`;
+        const row = gifts.get(k);
+        if (!row || row.offers !== where.offers) return { count: 0 };
+        gifts.set(k, { ...row, ...data });
+        return { count: 1 };
+      },
     },
-    // база людей: людина 9; події й номер — у журнал
-    person: { findUnique: async () => null, create: async ({ data }: { data: { phoneNormalized: string } }) => (phones.push(data.phoneNormalized), { id: 5, fullName: null }) },
+    // база людей: людина 9; події (дубль id пропускається, як у базі) й номер — у журнал
+    person: {
+      findUnique: async () => {
+        if (fail.phoneLookups > 0) {
+          fail.phoneLookups -= 1;
+          throw new Error('people base is down');
+        }
+        return null;
+      },
+      create: async ({ data }: { data: { phoneNormalized: string } }) => (phones.push(data.phoneNormalized), { id: 5, fullName: null }),
+    },
     peopleVisitor: { findUnique: async () => ({ personId: null }), update: async () => ({}), create: async () => ({ id: 9 }) },
     peopleIdentity: { findUnique: async () => ({ visitorId: 9 }), create: async () => ({}) },
-    peopleEvent: { createMany: async ({ data }: { data: Event[] }) => (events.push(...data), { count: data.length }) },
+    peopleEvent: {
+      createMany: async ({ data }: { data: Event[] }) => {
+        const fresh = data.filter((e) => !events.some((x) => x.externalEventId === e.externalEventId));
+        events.push(...fresh);
+        return { count: fresh.length };
+      },
+    },
     $executeRaw: async () => 0,
   };
   db.$transaction = async (fn: (tx: unknown) => unknown) => fn(db);
-  return { db: db as unknown as PrismaClient, gifts, events, phones };
+  return { db: db as unknown as PrismaClient, gifts, events, phones, fail };
 }
 
-async function app(clock: { now: Date }) {
-  const f = fakeDb();
+async function app(clock: { now: Date }, before: PersonStub[] = []) {
+  const f = fakeDb(before);
   const alerts: string[] = [];
   const server = await listenLocal(
     createApp({ prisma: f.db, adminPassword: 'gift-test', now: () => clock.now, notifyPassengerGift: async (html) => (alerts.push(html), true) }),
   );
   const post = (path: string, body: object) => request(server).post(path).set('Content-Type', 'application/json').send(body);
   const flush = () => new Promise((r) => setTimeout(r, 20));
-  return { ...f, alerts, post, flush };
+  const check = async () => (await post('/transport/passenger-gift', { clientId: THOUSAND }).expect(200)).body.gift;
+  const shown = (extra: object = {}) => post('/transport/passenger-gift/shown', { clientId: THOUSAND, ...extra }).expect(200);
+  return { ...f, alerts, post, flush, check, shown };
 }
 
-test('POST /transport/passenger-gift: тисячний — пропозиція й одне повідомлення власнику; інший браузер — нічого', async () => {
+test('POST /transport/passenger-gift: тисячний — пропозиція; показ і повідомлення власнику — лише коли сторінка зʼявилась', async () => {
   const clock = { now: T0 };
   const a = await app(clock);
   const other = await a.post('/transport/passenger-gift', { clientId: OTHER }).expect(200);
   assert.deepEqual(other.body, { gift: null });
   assert.equal(a.gifts.size, 0);
   await a.post('/transport/passenger-gift', { clientId: 'x' }).expect(400);
+  assert.deepEqual((await a.post('/transport/passenger-gift/shown', { clientId: OTHER }).expect(200)).body, { ok: false });
 
   const first = await a.post('/transport/passenger-gift', { clientId: THOUSAND }).expect(200);
   assert.deepEqual(first.body, { gift: { number: 1000, offer: 'first', claimed: false, uah: 250, rides: 10 } });
   await a.flush();
+  // сервер лише відповів «показати» — показу ще нема
+  assert.equal(a.alerts.length, 0);
+  assert.equal(a.events.length, 0);
+  assert.equal([...a.gifts.values()][0]!.offers, 0);
+
+  assert.deepEqual((await a.shown({ watched: true })).body, { ok: true });
+  await a.flush();
   assert.equal(a.alerts.length, 1);
   assert.match(a.alerts[0]!, /Пасажир № 1000 \(Малин\)/);
+  assert.match(a.alerts[0]!, /Подивився ролик «Тисяча крапок»/);
   assert.match(a.alerts[0]!, /«Залізничний вокзал»/);
+  assert.doesNotMatch(a.alerts[0]!, /накрутку/);
   assert.deepEqual(a.events.map((e) => e.kind), ['gift_offer']);
+  assert.deepEqual(a.events[0]!.detail, { passenger: 1000, offer: 'first', visit: 1 });
 
-  // перезавантаження до відповіді — та сама пропозиція, без нового повідомлення й події
+  // перезавантаження до відповіді — та сама пропозиція, без нового показу, повідомлення й події
   clock.now = at(5);
-  assert.equal((await a.post('/transport/passenger-gift', { clientId: THOUSAND }).expect(200)).body.gift.offer, 'first');
+  assert.equal((await a.check()).offer, 'first');
+  await a.shown();
   await a.flush();
   assert.equal(a.alerts.length, 1);
   assert.equal(a.events.length, 1);
+  assert.equal([...a.gifts.values()][0]!.offers, 1);
+});
+
+test('відповідь не дійшла до браузера — показ не витрачено: наступного візиту знову перша пропозиція', async () => {
+  const clock = { now: T0 };
+  const a = await app(clock);
+  assert.equal((await a.check()).offer, 'first'); // браузер відповіді не отримав, сторінку не показав
+  clock.now = at(60); // візит 2
+  assert.equal((await a.check()).offer, 'first');
+  clock.now = at(24 * 60); // візит 3
+  assert.equal((await a.check()).offer, 'first');
+  await a.shown({ watched: false });
+  await a.flush();
+  assert.equal(a.alerts.length, 1);
+  assert.match(a.alerts[0]!, /Ролик «Тисяча крапок» не додивився/);
+  assert.deepEqual(a.events.map((e) => e.detail.visit), [3]);
+  // далі — як після звичайного показу: третій візит після нього
+  clock.now = at(48 * 60);
+  assert.equal((await a.check()).offer, null);
+});
+
+test('два підтвердження показу читають рядок до запису одне одного — показ зараховує лише одне (умовний запис)', async () => {
+  const { db, gifts, events } = fakeDb();
+  await checkGift(db, { cityCode: 'Malyn', clientId: THOUSAND }, T0);
+  const both = await Promise.all([
+    showGift(db, { cityCode: 'Malyn', clientId: THOUSAND }, T0),
+    showGift(db, { cityCode: 'Malyn', clientId: THOUSAND }, T0),
+  ]);
+  assert.deepEqual(both.map((r) => r?.firstOffer).sort(), [false, true]);
+  assert.equal([...gifts.values()][0]!.offers, 1);
+  assert.equal(events.length, 1);
+});
+
+test('дві вкладки підтверджують показ одночасно — один показ і одне повідомлення власнику', async () => {
+  const a = await app({ now: T0 });
+  await a.check();
+  await Promise.all([a.shown(), a.shown(), a.shown()]);
+  await a.flush();
+  assert.equal(a.alerts.length, 1);
+  assert.equal(a.events.length, 1);
+  assert.equal([...a.gifts.values()][0]!.offers, 1);
+});
+
+test('«Спершу розклад» без підтвердженого показу — показ рахується тут, власник дізнається, пропозиція не повторюється', async () => {
+  const clock = { now: T0 };
+  const a = await app(clock);
+  assert.equal((await a.check()).offer, 'first');
+  assert.deepEqual((await a.post('/transport/passenger-gift/later', { clientId: THOUSAND }).expect(200)).body, { ok: true });
+  await a.flush();
+  assert.equal(a.alerts.length, 1);
+  assert.deepEqual(a.events.map((e) => e.kind), ['gift_offer', 'gift_later']);
+  assert.equal((await a.check()).offer, null);
+  assert.deepEqual((await a.post('/transport/passenger-gift/later', { clientId: OTHER }).expect(200)).body, { ok: false });
 });
 
 test('«Спершу розклад» → ще раз на третьому візиті після показу; номер → повідомлення з номером і зустріччю', async () => {
   const clock = { now: T0 };
   const a = await app(clock);
-  const check = async () => (await a.post('/transport/passenger-gift', { clientId: THOUSAND }).expect(200)).body.gift;
-  assert.equal((await check()).offer, 'first');
+  assert.equal((await a.check()).offer, 'first');
+  await a.shown();
   assert.deepEqual((await a.post('/transport/passenger-gift/later', { clientId: THOUSAND }).expect(200)).body, { ok: true });
-  assert.equal((await check()).offer, null);
+  assert.equal((await a.check()).offer, null);
   clock.now = at(60); // візит 2
-  assert.equal((await check()).offer, null);
+  assert.equal((await a.check()).offer, null);
   clock.now = at(24 * 60); // візит 3
-  assert.equal((await check()).offer, null);
+  assert.equal((await a.check()).offer, null);
   clock.now = at(48 * 60); // візит 4 — третій після показу
-  assert.equal((await check()).offer, 'again');
+  assert.equal((await a.check()).offer, 'again');
+  await a.shown();
   assert.deepEqual(a.events.map((e) => e.kind), ['gift_offer', 'gift_later', 'gift_offer']);
 
   await a.post('/transport/passenger-gift/phone', { clientId: THOUSAND, phone: '067 955 19 52', meet: true }).expect(400);
@@ -176,5 +297,54 @@ test('«Спершу розклад» → ще раз на третьому ві
   await a.flush();
   assert.equal(a.alerts.length, before);
   clock.now = at(30 * 24 * 60);
-  assert.deepEqual(await check(), { number: 1000, offer: null, claimed: true, uah: 250, rides: 10 });
+  assert.deepEqual(await a.check(), { number: 1000, offer: null, claimed: true, uah: 250, rides: 10 });
+});
+
+test('збій посеред збереження номера: рядок без номера, повтор форми доводить справу й сповіщає власника', async () => {
+  const a = await app({ now: T0 });
+  await a.check();
+  await a.shown();
+  await a.flush();
+  const claim = { clientId: THOUSAND, phone: '067 955 19 52', meet: false, consent: true };
+  a.fail.phoneLookups = 1;
+  await a.post('/transport/passenger-gift/phone', claim).expect(500);
+  await a.flush();
+  assert.equal([...a.gifts.values()][0]!.phone, null);
+  assert.equal(a.alerts.length, 1); // лише про показ
+  assert.deepEqual(a.phones, []);
+
+  await a.post('/transport/passenger-gift/phone', claim).expect(201);
+  await a.flush();
+  assert.equal(a.alerts.length, 2);
+  assert.match(a.alerts[1]!, /залишив номер/);
+  assert.match(a.alerts[1]!, /Зустріч: поки не хоче/);
+  assert.deepEqual(a.phones, ['380679551952']);
+  assert.deepEqual(a.events.map((e) => e.kind), ['gift_offer', 'gift_phone']);
+  assert.equal([...a.gifts.values()][0]!.phone, '380679551952');
+});
+
+test('номер без підтвердженого показу (підтвердження не дійшло) — показ зараховано разом із номером', async () => {
+  const a = await app({ now: T0 });
+  await a.check();
+  await a.post('/transport/passenger-gift/phone', { clientId: THOUSAND, phone: '0679551952', meet: true, consent: true }).expect(201);
+  await a.flush();
+  assert.deepEqual(a.events.map((e) => e.kind), ['gift_offer', 'gift_phone']);
+  assert.equal(a.alerts.length, 1);
+  assert.match(a.alerts[0]!, /Дав номер одразу після першої пропозиції/);
+  assert.equal([...a.gifts.values()][0]!.offers, 1);
+});
+
+test('двадцять нових «пасажирів» за десять хвилин перед тисячним — власник бачить попередження про накрутку', async () => {
+  const farmed: PersonStub[] = Array.from({ length: 20 }, (_, i) => ({
+    id: 999 - i, cityCode: 'Malyn', clientId: `farm-${String(i).padStart(4, '0')}-aaaa`, firstStopId: 'st_0019', firstAt: at(-(i + 1) * 0.5), scans: 1, returns: 0, teaserAt: null, stopIds: ['st_0019'],
+  }));
+  const a = await app({ now: T0 }, farmed);
+  await a.check();
+  await a.shown();
+  await a.flush();
+  assert.match(a.alerts[0]!, /останні 20 нових пасажирів зʼявились за 10 хв; з них 20 — один скан/);
+  assert.match(a.alerts[0]!, /⚠️ <b>Схоже на накрутку номера<\/b>/);
+  await a.post('/transport/passenger-gift/phone', { clientId: THOUSAND, phone: '0679551952', consent: true }).expect(201);
+  await a.flush();
+  assert.match(a.alerts[1]!, /Перевірте, перш ніж поповнювати/);
 });

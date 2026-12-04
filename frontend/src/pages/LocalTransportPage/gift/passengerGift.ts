@@ -3,13 +3,17 @@
  * backend/src/passenger-gift.ts). Пасажир № 1000 після ролика «Тисяча крапок» бачить сторінку подарунка
  * (PassengerGiftSheet.tsx): 250 ₴ на мобільний і, за бажанням, зустріч. Відклав — сервер покаже її ще раз на третьому
  * візиті. Хто тисячний, вирішує сервер; браузер питає лише тоді, коли паспорт пасажира (stickerPassport.ts) має номер
- * зі списку нижче, тож решта людей зайвого запиту не робить.
+ * зі списку нижче, тож решта людей зайвого запиту не робить. Показ сервер рахує, коли сторінка справді зʼявилась
+ * (`showPassengerGift` з PassengerGiftSheet.tsx), тож відповідь, що не дійшла, пропозицію не витрачає.
  */
 import { apiClient } from '@/api/client';
+import { isSeen } from '@/ads/seen';
+import { AD_SEEN_KEYS, passengerAdFor, type StickerAdVideo } from '@/ads/stickerAd';
 import { visitorId } from '@/analytics/visitorId';
 import { cityField } from '@/site/transportCity';
 import type { PassengerGiftState } from '@/types';
 import { isPrerendering } from '@/utils/prerender';
+import { readStickerPassport } from '../stickerPassport';
 
 /** Круглі номери з подарунком — копія `GIFT_NUMBERS` з backend/src/passenger-gift.ts (змінювати разом) */
 export const GIFT_NUMBERS: Readonly<Record<string, readonly number[]>> = { Malyn: [1000] };
@@ -39,8 +43,26 @@ export function shouldAskGift(number: number | null | undefined, city: string): 
   return (GIFT_NUMBERS[city] ?? []).includes(number);
 }
 
-/** Візит на табло: чи показати пропозицію зараз; збій мережі — null (спитаємо наступного візиту) */
-export async function askPassengerGift(city: string): Promise<PassengerGiftState | null> {
+/** Чи досмотрів цей браузер ролик «Тисяча крапок» — для повідомлення власникові (сервер цьому лише вірить на слово) */
+export const sawGiftVideo = (): boolean => isSeen(AD_SEEN_KEYS.thousand);
+
+/**
+ * Тисячний, що не додивився свій ролик (закрив вкладку посеред нього) і відкрив табло не з наклейки: спершу ролик,
+ * подарунок — після нього, як і задумано. Зупинка для обліку перегляду — його перша наклейка. null — ролик не потрібен
+ * (не той пасажир, номер уже дали, ролик бачив).
+ */
+export function giftIntroFor(city: string): { stopId: string; video: StickerAdVideo } | null {
+  const passport = readStickerPassport();
+  if (!passport || !shouldAskGift(passport.number, city)) return null;
+  const video = passengerAdFor(passport.number);
+  return video ? { stopId: passport.first.stopId, video } : null;
+}
+
+/**
+ * Візит на табло: чи показати пропозицію зараз (null — ні). `undefined` — сервер не відповів (нема мережі, збій):
+ * нічого не витрачено, можна спитати ще раз.
+ */
+export async function askPassengerGift(city: string): Promise<PassengerGiftState | null | undefined> {
   const clientId = visitorId();
   if (!clientId) return null;
   try {
@@ -48,6 +70,6 @@ export async function askPassengerGift(city: string): Promise<PassengerGiftState
     if (gift?.claimed) markGiftClaimed();
     return gift;
   } catch {
-    return null;
+    return undefined;
   }
 }

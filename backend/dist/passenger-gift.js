@@ -1,13 +1,16 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isGiftNumber = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_AFTER_VISITS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
+exports.isGiftNumber = exports.GIFT_CROWD_MIN_MS = exports.GIFT_CROWD_SAMPLE = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_AFTER_VISITS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
 exports.giftVisit = giftVisit;
 exports.giftDecision = giftDecision;
 exports.checkGift = checkGift;
+exports.showGift = showGift;
 exports.postponeGift = postponeGift;
 exports.parseGiftClaim = parseGiftClaim;
 exports.claimGift = claimGift;
 exports.phoneDisplay = phoneDisplay;
+exports.giftCrowd = giftCrowd;
+exports.spanText = spanText;
 exports.giftOfferAlertHtml = giftOfferAlertHtml;
 exports.giftPhoneAlertHtml = giftPhoneAlertHtml;
 const store_1 = require("./people/store");
@@ -24,6 +27,10 @@ exports.GIFT_VISIT_GAP_MS = 30 * 60 * 1000;
 exports.GIFT_REOFFER_AFTER_VISITS = 3;
 /** Скільки всього разів показуємо пропозицію: після ролика і ще раз */
 exports.GIFT_MAX_OFFERS = 2;
+/** Скільки новеньких перед пасажиром дивимось, щоб помітити накрутку номера */
+exports.GIFT_CROWD_SAMPLE = 20;
+/** Стільки новеньких швидше, ніж за цей час, — не схоже на людей із зупинок (звичайно це близько доби) */
+exports.GIFT_CROWD_MIN_MS = 2 * 60 * 60 * 1000;
 const isGiftNumber = (cityCode, number) => (exports.GIFT_NUMBERS[cityCode] ?? []).includes(number);
 exports.isGiftNumber = isGiftNumber;
 const key = (cityCode, clientId) => ({ cityCode_clientId: { cityCode, clientId } });
@@ -82,7 +89,11 @@ async function giftRow(db, cityCode, clientId, now) {
         return again ? { row: again, created: false } : null;
     }
 }
-/** Візит на табло пасажира з круглим номером: рахує візит і каже, чи показати пропозицію; інший браузер — null */
+const offerKind = (row) => (row.offers > 1 ? 'again' : 'first');
+/**
+ * Візит на табло пасажира з круглим номером: рахує візит і каже, чи показати пропозицію; інший браузер — null.
+ * Показ тут не рахується — його підтверджує сторінка (`showGift`), тож до підтвердження відповідь та сама.
+ */
 async function checkGift(db, input, now = new Date()) {
     const found = await giftRow(db, input.cityCode, input.clientId, now);
     if (!found)
@@ -90,51 +101,83 @@ async function checkGift(db, input, now = new Date()) {
     const { row: prev, created } = found;
     // перший візит — щойно створений рядок (visits 0 → 1)
     const visit = created ? { visits: 1, lastVisitAt: now } : giftVisit(prev, now);
-    const decision = giftDecision({ ...prev, ...visit });
-    const data = decision?.isNew
-        ? { ...visit, offers: prev.offers + 1, lastOfferVisit: visit.visits, lastOfferAt: now }
-        : visit;
-    const row = (await db.passengerGift.update({ where: key(input.cityCode, input.clientId), data }));
-    if (decision?.isNew) {
-        await (0, store_1.recordPeopleEvents)(db, [
-            {
-                identity: web(input.clientId),
-                source: 'web',
-                kind: 'gift_offer',
-                externalEventId: `gift_offer:${input.cityCode}:${row.number}:${row.offers}`,
-                occurredAt: now,
-                cityCode: input.cityCode,
-                detail: { passenger: row.number, offer: decision.offer, visit: row.visits },
-            },
-        ]);
-    }
+    const row = (await db.passengerGift.update({ where: key(input.cityCode, input.clientId), data: visit }));
+    const decision = giftDecision(row);
     return {
         state: { number: row.number, offer: decision?.offer ?? null, claimed: !!row.phone, uah: exports.GIFT_UAH, rides: exports.GIFT_RIDES },
         row,
-        firstOffer: !!decision?.isNew && row.offers === 1,
     };
 }
-/** «Спершу розклад»: людина відклала подарунок; пропозиція повернеться на третьому візиті */
-async function postponeGift(db, input, now = new Date()) {
+/**
+ * Зарахувати показ, якщо на цьому візиті він новий. Подія бази людей — перша (дубль пропускається), рядок — умовним
+ * записом за старим `offers`: із двох одночасних запитів (дві вкладки) показ зараховує один, другий отримує
+ * `counted: false`.
+ */
+async function countOffer(db, row, now) {
+    const decision = giftDecision(row);
+    if (!decision?.isNew)
+        return { row, counted: false };
+    const offers = row.offers + 1;
+    await (0, store_1.recordPeopleEvents)(db, [
+        {
+            identity: web(row.clientId),
+            source: 'web',
+            kind: 'gift_offer',
+            externalEventId: `gift_offer:${row.cityCode}:${row.number}:${offers}`,
+            occurredAt: now,
+            cityCode: row.cityCode,
+            detail: { passenger: row.number, offer: decision.offer, visit: row.visits },
+        },
+    ]);
+    const { count } = await db.passengerGift.updateMany({
+        where: { cityCode: row.cityCode, clientId: row.clientId, offers: row.offers },
+        data: { offers, lastOfferVisit: row.visits, lastOfferAt: now },
+    });
+    if (count === 0) {
+        const current = (await db.passengerGift.findUnique({ where: key(row.cityCode, row.clientId) }));
+        return { row: current ?? row, counted: false };
+    }
+    return { row: { ...row, offers, lastOfferVisit: row.visits, lastOfferAt: now }, counted: true };
+}
+/**
+ * Сторінка подарунка зʼявилась на екрані. `firstOffer` — це перший показ (повідомлення власнику); повтор на тому
+ * самому візиті (перезавантаження) нічого не змінює. Не пасажир із подарунком — null.
+ */
+async function showGift(db, input, now = new Date()) {
     const row = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
-    if (!row || row.phone)
-        return false;
-    const next = (await db.passengerGift.update({
-        where: key(input.cityCode, input.clientId),
-        data: { declines: row.declines + 1, declinedAt: now },
-    }));
+    if (!row)
+        return null;
+    const shown = await countOffer(db, row, now);
+    return { row: shown.row, firstOffer: shown.counted && shown.row.offers === 1 };
+}
+/**
+ * «Спершу розклад»: людина відклала подарунок; пропозиція повернеться на третьому візиті. Відклав — отже бачив:
+ * якщо підтвердження показу не дійшло, показ рахується тут (`firstOffer` — тоді й повідомлення власнику).
+ * Не пасажир із подарунком або номер уже є — null.
+ */
+async function postponeGift(db, input, now = new Date()) {
+    const found = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
+    if (!found || found.phone)
+        return null;
+    const shown = await countOffer(db, found, now);
+    const row = shown.row;
+    const declines = row.declines + 1;
     await (0, store_1.recordPeopleEvents)(db, [
         {
             identity: web(input.clientId),
             source: 'web',
             kind: 'gift_later',
-            externalEventId: `gift_later:${input.cityCode}:${row.number}:${next.declines}`,
+            externalEventId: `gift_later:${input.cityCode}:${row.number}:${declines}`,
             occurredAt: now,
             cityCode: input.cityCode,
-            detail: { passenger: row.number, offer: row.offers > 1 ? 'again' : 'first' },
+            detail: { passenger: row.number, offer: offerKind(row) },
         },
     ]);
-    return true;
+    const next = (await db.passengerGift.update({
+        where: key(input.cityCode, input.clientId),
+        data: { declines, declinedAt: now },
+    }));
+    return { row: next, firstOffer: shown.counted && row.offers === 1 };
 }
 /** Тіло `POST /transport/passenger-gift/phone`: `{ clientId, phone, meet?, consent: true }`; інше — null (400) */
 function parseGiftClaim(body) {
@@ -148,17 +191,19 @@ function parseGiftClaim(body) {
 /**
  * Людина дала номер для подарунка. `changed: false` — той самий номер і та сама відповідь про зустріч уже збережені
  * (повтор форми): сповіщати вдруге не треба. Не пасажир із подарунком — null.
+ *
+ * Номер у рядок подарунка пишеться останнім: якщо база людей не відповіла, запит падає, рядок лишається без номера,
+ * і повтор форми проходить увесь шлях знову — з повідомленням власнику. Навпаки (спершу рядок) повтор виглядав би
+ * як «уже збережено», і власник про номер не дізнався б.
  */
 async function claimGift(db, input, now = new Date()) {
-    const row = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
-    if (!row)
+    const found = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
+    if (!found)
         return null;
-    if (row.phone === input.phone && row.wantsMeeting === input.meet)
-        return { row, changed: false, previousPhone: row.phone };
-    const next = (await db.passengerGift.update({
-        where: key(input.cityCode, input.clientId),
-        data: { phone: input.phone, phoneAt: now, wantsMeeting: input.meet },
-    }));
+    if (found.phone === input.phone && found.wantsMeeting === input.meet)
+        return { row: found, changed: false, previousPhone: found.phone };
+    // дав номер — отже сторінку бачив (підтвердження показу могло не дійти)
+    const row = (await countOffer(db, found, now)).row;
     // номер — номер цієї людини в базі людей; заблокований (архів) туди не йде, але для подарунка лишається тут
     await (0, store_1.linkPhone)(db, web(input.clientId), input.phone);
     await (0, store_1.recordPeopleEvents)(db, [
@@ -166,13 +211,18 @@ async function claimGift(db, input, now = new Date()) {
             identity: web(input.clientId),
             source: 'web',
             kind: 'gift_phone',
-            externalEventId: `gift_phone:${input.cityCode}:${row.number}:${now.getTime()}`,
+            // сталий для повтору після збою: час попереднього збереження номера (0 — номера ще не було) і відповідь про зустріч
+            externalEventId: `gift_phone:${input.cityCode}:${row.number}:${row.phoneAt ? row.phoneAt.getTime() : 0}:${input.meet ? 1 : 0}`,
             occurredAt: now,
             cityCode: input.cityCode,
-            detail: { passenger: row.number, meet: input.meet, offer: row.offers > 1 ? 'again' : 'first' },
+            detail: { passenger: row.number, meet: input.meet, offer: offerKind(row) },
         },
     ]);
-    return { row: next, changed: true, previousPhone: row.phone };
+    const next = (await db.passengerGift.update({
+        where: key(input.cityCode, input.clientId),
+        data: { phone: input.phone, phoneAt: now, wantsMeeting: input.meet },
+    }));
+    return { row: next, changed: true, previousPhone: found.phone };
 }
 // ---- Сповіщення власнику (адмін-чат бота, HTML)
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -183,21 +233,64 @@ function phoneDisplay(phone) {
     return m ? `+380 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : `+${phone}`;
 }
 const KYIV_DATE = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: 'numeric', month: 'long' });
-/** Що відомо про пасажира з наклейок — для сповіщення: перша зупинка й скільки сканів */
-async function passengerLine(db, row) {
+/**
+ * Новенькі перед пасажиром із подарунком (чиста функція): за скільки вони зʼявились і скільки з них «порожні» —
+ * один скан, без повернень і без досмотреного ролика. `suspicious` — повна вибірка швидше, ніж за `GIFT_CROWD_MIN_MS`:
+ * так номер накручують скриптом, люди із зупинок приходять разів у десять повільніше.
+ */
+function giftCrowd(firstAt, before) {
+    const count = before.length;
+    const oldest = before.reduce((m, p) => (p.firstAt < m ? p.firstAt : m), firstAt);
+    const spanMs = Math.max(0, firstAt.getTime() - oldest.getTime());
+    const bare = before.filter((p) => p.scans <= 1 && p.returns === 0 && !p.teaserAt).length;
+    return { count, spanMs, bare, suspicious: count >= exports.GIFT_CROWD_SAMPLE && spanMs < exports.GIFT_CROWD_MIN_MS };
+}
+/** 754 000 мс → «12 хв»; 11 400 000 → «3 год 10 хв»; понад дві доби — «5 діб» */
+function spanText(ms) {
+    const min = Math.max(1, Math.round(ms / 60000));
+    if (min < 60)
+        return `${min} хв`;
+    const hours = Math.floor(min / 60);
+    if (hours >= 48)
+        return `${Math.round(hours / 24)} діб`;
+    return min % 60 ? `${hours} год ${min % 60} хв` : `${hours} год`;
+}
+/**
+ * Що відомо про пасажира з наклейок — для сповіщення: перша зупинка, скільки сканів, і хто зʼявився перед ним
+ * (із попередженням, коли це схоже на накрутку номера)
+ */
+async function passengerLines(db, row) {
     const person = (await db.stickerPerson.findUnique({ where: { cityCode_clientId: { cityCode: row.cityCode, clientId: row.clientId } } }));
     if (!person)
-        return '';
+        return [];
     const stop = await db.transportStop.findUnique({ where: { cityCode_id: { cityCode: row.cityCode, id: person.firstStopId } }, select: { name: true } });
     const where = stop?.name ? `«${esc(stop.name)}»` : esc(person.firstStopId);
-    return `Перша наклейка: ${where}, ${KYIV_DATE.format(person.firstAt)} · сканів ${person.scans}, зупинок ${person.stopIds.length}`;
+    const lines = [`Перша наклейка: ${where}, ${KYIV_DATE.format(person.firstAt)} · сканів ${person.scans}, зупинок ${person.stopIds.length}`];
+    const before = (await db.stickerPerson.findMany({
+        where: { cityCode: row.cityCode, id: { lt: person.id } },
+        orderBy: { id: 'desc' },
+        take: exports.GIFT_CROWD_SAMPLE,
+        select: { firstAt: true, scans: true, returns: true, teaserAt: true },
+    }));
+    if (!before.length)
+        return lines;
+    const crowd = giftCrowd(person.firstAt, before);
+    lines.push(`Перед ним: останні ${crowd.count} нових пасажирів зʼявились за ${spanText(crowd.spanMs)}; з них ${crowd.bare} — один скан, без повернень і ролика`);
+    if (crowd.suspicious) {
+        lines.push(`⚠️ <b>Схоже на накрутку номера</b>: ${crowd.count} нових «пасажирів» за ${spanText(crowd.spanMs)}. Перевірте, перш ніж поповнювати.`);
+    }
+    return lines;
 }
-/** Пасажир із подарунком уперше побачив пропозицію */
-async function giftOfferAlertHtml(db, row) {
+/**
+ * Пасажир із подарунком уперше побачив пропозицію. `watched` — чи досмотрів він ролик «Тисяча крапок» (каже браузер;
+ * ролика могло не бути — табло відкрили не з наклейки, або він не завантажився); не сказано — про ролик мовчимо.
+ */
+async function giftOfferAlertHtml(db, row, watched) {
+    const video = watched === true ? 'Подивився ролик «Тисяча крапок». ' : watched === false ? 'Ролик «Тисяча крапок» не додивився. ' : '';
     const lines = [
-        `🎉 <b>Пасажир № ${row.number} (${esc(cityName(row.cityCode))}) — щойно на табло</b>`,
-        `Подивився ролик «Тисяча крапок» і бачить пропозицію: ${exports.GIFT_UAH} ₴ на мобільний і зустріч.`,
-        await passengerLine(db, row),
+        `🎉 <b>Пасажир № ${row.number} (${esc(cityName(row.cityCode))}) — бачить сторінку подарунка</b>`,
+        `${video}Пропозиція: ${exports.GIFT_UAH} ₴ на мобільний і зустріч.`,
+        ...(await passengerLines(db, row)),
         'Коли дасть номер — напишу сюди.',
     ];
     return lines.filter(Boolean).join('\n');
@@ -210,8 +303,8 @@ async function giftPhoneAlertHtml(db, row, previousPhone) {
         `Телефон: <code>${esc(phone)}</code>${previousPhone && previousPhone !== row.phone ? ` (замість ${esc(phoneDisplay(previousPhone))})` : ''}`,
         `Поповнити: <b>${exports.GIFT_UAH} ₴</b> (${exports.GIFT_RIDES} поїздок)`,
         row.wantsMeeting ? '🤝 <b>Хоче зустрітися</b> — передати подарунок' : 'Зустріч: поки не хоче',
-        row.offers > 1 ? `Дав номер з повторної пропозиції (візит ${row.visits}, відкладав ${row.declines} р.)` : 'Дав номер одразу після ролика',
-        await passengerLine(db, row),
+        row.offers > 1 ? `Дав номер з повторної пропозиції (візит ${row.visits}, відкладав ${row.declines} р.)` : 'Дав номер одразу після першої пропозиції',
+        ...(await passengerLines(db, row)),
     ];
     return lines.filter(Boolean).join('\n');
 }
