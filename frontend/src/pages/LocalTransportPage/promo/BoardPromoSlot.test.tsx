@@ -4,7 +4,7 @@
  * шле сервер (з хешем номера) — браузер її не шле, лише передає серверу мітки пікселя з кук.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -12,7 +12,7 @@ import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
 import { BoardPromoSlot } from './BoardPromoSlot';
-import { shouldOfferPhone } from './boardPromo';
+import { markPhoneLeft, shouldOfferPhone } from './boardPromo';
 
 const CLIENT = 'aa11bb22-cc33-dd44-ee55-ff6677889900';
 
@@ -45,6 +45,13 @@ describe('BoardPromoSlot', () => {
   afterEach(() => {
     delete (window as Window & { __MALIN_PRERENDER__?: boolean }).__MALIN_PRERENDER__;
     delete window.gtag;
+  });
+
+  it('номер дали деінде (сторінка подарунка, бронювання), поки слот на екрані, — слот ховається одразу', async () => {
+    renderSlot();
+    await screen.findByRole('complementary', { name: 'Акції й нові функції' });
+    act(() => markPhoneLeft());
+    expect(screen.queryByRole('complementary', { name: 'Акції й нові функції' })).not.toBeInTheDocument();
   });
 
   it('рядок із кнопкою → форма → номер на сервер з id браузера, зупинкою і згодою; далі слот не питає', async () => {

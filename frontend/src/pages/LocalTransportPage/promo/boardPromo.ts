@@ -37,9 +37,20 @@ export function shouldOfferPhone(now = Date.now()): boolean {
   return !(typeof s.dismissedAt === 'number' && now - s.dismissedAt < ASK_AGAIN_DAYS * 86400_000);
 }
 
-/** Номер лишили (у слоті або у формі бронювання маршрутки) — слот більше не питає */
+/**
+ * Подія вікна «номер лишили»: слот, що вже на екрані, ховається одразу, а не з наступним відкриттям сайту (номер дали
+ * на сторінці подарунка пасажирові № 1000 чи у формі бронювання поверх табло)
+ */
+export const PHONE_LEFT_EVENT = 'board-promo:phone-left';
+
+/** Номер лишили (у слоті, у формі бронювання маршрутки чи на сторінці подарунка) — слот більше не питає */
 export function markPhoneLeft(): void {
   write({ phone: 'left' });
+  try {
+    window.dispatchEvent(new Event(PHONE_LEFT_EVENT));
+  } catch {
+    /* поза браузером подій нема — слот однаково не спитає наступного разу */
+  }
 }
 
 export function dismissPhoneOffer(now = Date.now()): void {
