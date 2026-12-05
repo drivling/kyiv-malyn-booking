@@ -580,6 +580,51 @@ describe('LocalTransportStopBoardPage: analytics events', () => {
     }
   });
 
+  it('тисячний сканує наклейку на вокзалі Малина — «Тисяча крапок» замість «Вітаємо в Малині»; привітання вже бачив — ролик однаково', async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    vi.stubGlobal('matchMedia', vi.fn((q: string) => ({ matches: q.includes('reduce'), media: q, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const person = { number: 1000, scans: 1, stops: 1, firstStopId: 'st_0019', firstAt: '2026-12-05T08:00:00.000Z', isNew: true };
+    server.use(
+      http.post(`${TEST_API_URL}/transport/sticker-scans`, () => HttpResponse.json({ ok: true, counted: true, person }, { status: 201 })),
+      http.post(`${TEST_API_URL}/transport/passenger-gift`, () => HttpResponse.json({ gift: null })),
+      http.post(`${TEST_API_URL}/ads/events`, () => HttpResponse.json({ ok: true, counted: true }, { status: 201 }))
+    );
+    const url = '/transport/stop/st_0019?utm_source=sticker&utm_medium=qr&utm_campaign=st_0019-a';
+    const thousand = async () => {
+      const dialog = await screen.findByRole('dialog', { name: 'Ролик «Ви — тисячний пасажир» перед розкладом зупинки' });
+      const video = dialog.querySelector('video') as HTMLVideoElement;
+      expect(video.getAttribute('src')).toMatch(/^\/ads\/thousand-[0-9a-f]{8}\.mp4$/);
+      await waitFor(() => expect(play).toHaveBeenCalled());
+      video.dispatchEvent(new Event('playing'));
+      video.dispatchEvent(new Event('ended'));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    };
+    try {
+      // уперше на вокзалі: спершу стоїть привітання, відповідь на скан підміняє його роликом тисячного
+      const first = renderBoard(url);
+      await thousand();
+      expect(localStorage.getItem(AD_SEEN_KEYS.thousand)).not.toBeNull();
+      // привітання не досмотріли — воно ще буде наступного разу
+      expect(localStorage.getItem(WELCOME_SEEN_KEY)).toBeNull();
+      first.unmount();
+
+      // привітання вже бачив, паспорта ще нема: ролика спершу нема, номер із відповіді — ролик тисячного над табло
+      sessionStorage.clear();
+      for (const key of [PASSPORT_KEY, AD_SEEN_KEYS.thousand]) localStorage.removeItem(key);
+      localStorage.setItem(WELCOME_SEEN_KEY, '2026-12-01T00:00:00.000Z');
+      renderBoard(url);
+      await thousand();
+      expect(localStorage.getItem(AD_SEEN_KEYS.thousand)).not.toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      sessionStorage.clear();
+      for (const key of ['sticker-origin', PASSPORT_KEY, ...Object.values(AD_SEEN_KEYS)]) localStorage.removeItem(key);
+    }
+  });
+
   it('пасажир № 1000 відкриває табло — сторінка подарунка; «Спершу розклад» закриває її й каже серверу «відклав»', async () => {
     const calls: string[] = [];
     const gift = { number: 1000, offer: 'first', claimed: false, uah: 250, rides: 10 };
