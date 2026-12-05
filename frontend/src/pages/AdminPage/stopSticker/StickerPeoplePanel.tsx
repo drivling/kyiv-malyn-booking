@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'r
 import { Link } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import { ChipGroup, StatTile, StatTiles } from '../kit';
-import { plural, whoHue } from '@/pages/StickerWallPage/stickerWall';
+import { peopleSearchHref, plural, whoHue } from '@/pages/StickerWallPage/stickerWall';
 import type { StickerPeopleStats, StickerStatsDays } from '@/types';
 import { ScanBars, type ScanBar, type ScanBarsUnit } from './ScanBars';
 import { dailySeries, dayLabels, kyivToday } from './scanStats';
@@ -111,7 +111,7 @@ export function StickerPeoplePanel({ city, stopName }: { city?: string; stopName
                           </span>
                           <Link
                             className="sticker-people-who"
-                            to={`/admin/people?q=${encodeURIComponent(`#${p.who}`)}`}
+                            to={peopleSearchHref(p.who)}
                             title="Знайти в «Люди»"
                           >
                             #{p.who}

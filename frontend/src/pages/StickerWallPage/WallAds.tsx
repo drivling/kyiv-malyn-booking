@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { AdWallSnapshot } from '@/types';
-import { adWhen, pctWidth as pct, plural, whoHue } from './stickerWall';
+import { adWhen, pctWidth as pct, peopleSearchHref, plural, whoHue } from './stickerWall';
 import { WallFeed, WallTile as Tile } from './WallTiles';
 
 /**
@@ -59,9 +59,16 @@ function FeedRow({ v, stopName, now }: { v: View; stopName: (id: string) => stri
       <span className="wall-ads-who">
         {v.device && <span className="wall-ads-extra">{DEVICE[v.device] ?? v.device}</span>}
         {v.who && (
-          <span className="wall-ads-id" style={{ '--h': whoHue(v.who) } as CSSProperties}>
+          <a
+            className="wall-ads-id"
+            style={{ '--h': whoHue(v.who) } as CSSProperties}
+            href={peopleSearchHref(v.who)}
+            target="_blank"
+            rel="noopener"
+            title="Знайти в «Люди»"
+          >
             #{v.who}
-          </span>
+          </a>
         )}
         {v.seenBefore > 0 && (
           <span className="wall-ads-again" title={`уже бачив рекламу: ${v.seenBefore}`}>
