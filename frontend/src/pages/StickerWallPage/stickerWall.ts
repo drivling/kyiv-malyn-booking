@@ -4,7 +4,7 @@
  * тихі години й підписи часу за Києвом.
  */
 import type { TransportDataset } from '@/api/transportDataset';
-import type { AdWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
 import { stickerStopCatalog } from '@/pages/AdminPage/stopSticker/scanStats';
 import { brightestLineColor, prettyStopName } from '@/pages/AdminPage/stopSticker/stickerModel';
 import { currentScheme, textColorOn } from '@/pages/LocalTransportPage/routeColors';
@@ -110,6 +110,7 @@ export function recentHours(hourly: number[], hour: number, count = 8): { hour: 
 
 /**
  * `newcomer` — новий пасажир: уперше відсканував наклейку й досмотрів тизер «Доведе» (тизер — раз на браузер);
+ * у відліку до тисячі (№ 981–1000) — щойно людина зʼявилась, без тизера (freshCountdownPeople);
  * `ticket` — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон
  */
 export type CelebrationKind = 'scan' | 'first' | 'milestone' | 'record' | 'summary' | 'newcomer' | 'ticket';
@@ -146,7 +147,7 @@ export type Celebration = {
   rank: number;
   /** Відкриттів усього сьогодні після цього святкування */
   totalAfter: number;
-  /** Лише `newcomer`: скільки новеньких (досмотріли тизер) сьогодні разом із цим */
+  /** Лише `newcomer`: скільки новеньких (досмотріли тизер; у відліку до тисячі — людей за добу) сьогодні разом із цим */
   newToday?: number;
   /** Лише `newcomer`: номер пасажира в місті (backend sticker-people.ts), якщо сервер його знає */
   passenger?: number | null;
@@ -362,6 +363,56 @@ export function withNewcomers(scans: Celebration[], newcomers: Celebration[]): C
   if (!newcomers.length) return scans;
   const stops = new Set(newcomers.map((c) => c.stopId).filter(Boolean));
   return [...scans.filter((c) => !(c.kind === 'scan' && c.added === 1 && c.stopId && stops.has(c.stopId))), ...newcomers];
+}
+
+type WallPerson = PeopleWallSnapshot['people'][number];
+/** Новенький відліку до тисячі: номер і перша зупинка (null — людини вже немає серед останніх у знімку «Людей») */
+export type CountdownPerson = { number: number; stopId: string | null };
+
+/**
+ * Відлік до тисячі (№ 981–1000) стіна веде за появою людини у знімку «Людей», а не за досмотреним тизером: тисячний
+ * може закрити ролик, не дочекатися його чи сканувати без мережі — святкування однаково буде. `seenTotal` — скільки
+ * людей стіна вже бачила (null — ще жодного знімка: перший — лише точка відліку, як у новеньких із «Реклами»).
+ * Після довгої перерви — лише останні чотири номери: табло перегортається на кожному, тисячний серед них завжди.
+ */
+export function freshCountdownPeople(seenTotal: number | null, people: PeopleWallSnapshot): { fresh: CountdownPerson[]; total: number } {
+  if (seenTotal === null) return { fresh: [], total: people.total };
+  const byNumber = new Map<number, WallPerson>(people.people.map((p) => [p.number, p]));
+  const fresh: CountdownPerson[] = [];
+  for (let n = seenTotal + 1; n <= people.total; n += 1) {
+    if (passengerCountdown(n)) fresh.push({ number: n, stopId: byNumber.get(n)?.firstStopId ?? null });
+  }
+  return { fresh: fresh.slice(-(MAX_NEWCOMERS + 1)), total: Math.max(seenTotal, people.total) };
+}
+
+/** Святкування відліку: те саме, що в новенького з тизером (`newcomer` із номером), «нових сьогодні» — люди за добу */
+export function buildCountdownCelebrations(fresh: CountdownPerson[], people: PeopleWallSnapshot, dir: Map<string, StopInfo>): Celebration[] {
+  return fresh.map((p) => {
+    const info = p.stopId ? dir.get(p.stopId) : undefined;
+    return {
+      key: `new-no-${p.number}`,
+      kind: 'newcomer',
+      headline: newcomerHeadline(p.number).headline,
+      passenger: p.number,
+      stopId: p.stopId,
+      name: info?.name ?? p.stopId ?? 'Табло зупинки',
+      lines: info?.lines ?? [],
+      color: info?.color ?? FALLBACK_COLOR,
+      added: 1,
+      stopToday: 0,
+      rank: 0,
+      totalAfter: 0,
+      newToday: Math.max(1, people.today.new - (people.total - p.number)),
+    };
+  });
+}
+
+/**
+ * Досмотрені тизери без номерів відліку: коли стіна вже має знімок «Людей» (`peopleKnown`), № 981–1000 святкує він
+ * (freshCountdownPeople) — тизер того самого пасажира вдруге табло не перегортає
+ */
+export function withoutCountdownViews(fresh: AdView[], peopleKnown: boolean): AdView[] {
+  return peopleKnown ? fresh.filter((v) => !passengerCountdown(v.number)) : fresh;
 }
 
 /** Колір святкування «квиток» — блакитна крапка «Доведе.» */

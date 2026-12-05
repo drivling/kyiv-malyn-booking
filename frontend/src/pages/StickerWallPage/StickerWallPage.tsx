@@ -23,8 +23,10 @@ import {
   type TabRotation,
   WALL_POLL_MS,
   buildCelebrations,
+  buildCountdownCelebrations,
   buildNewcomerCelebrations,
   buildTicketCelebrations,
+  freshCountdownPeople,
   freshNewcomers,
   freshTickets,
   newcomerHeadline,
@@ -40,6 +42,7 @@ import {
   wallStops,
   wallTicket,
   withNewcomers,
+  withoutCountdownViews,
   type Celebration,
   type WallSettings,
 } from './stickerWall';
@@ -113,6 +116,8 @@ export function StickerWallPage({
   // досмотрені тизери, які стіна вже бачила (null — ще жодного знімка «Реклами»)
   const seenNewcomers = useRef<Set<string> | null>(null);
   const seenTickets = useRef<Set<string> | null>(null);
+  // скільки людей стіна вже бачила у знімку «Людей» (null — ще жодного): відлік до тисячі
+  const seenPeople = useRef<number | null>(null);
   const day = useRef<string | null>(null);
   const startedRef = useRef(false);
   const dir = useMemo(() => stopDirectory(dataset), [dataset]);
@@ -164,10 +169,7 @@ export function StickerWallPage({
     if (!key) return;
     // реклама й люди — окремими запитами паралельно: їхній збій не заважає стіні
     const adsRequest = apiClient.getAdWall(key, city).catch(() => null);
-    void apiClient
-      .getPeopleWall(key, city)
-      .then(setPeople)
-      .catch(() => {});
+    const peopleRequest = apiClient.getPeopleWall(key, city).catch(() => null);
     let scans: Celebration[] = [];
     try {
       const snap = await apiClient.getStickerWall(key, cursor.current ?? 0, city);
@@ -188,7 +190,15 @@ export function StickerWallPage({
     // Квитки — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон
     let newcomers: Celebration[] = [];
     let tickets: Celebration[] = [];
-    const ads = await adsRequest;
+    const [ads, peopleSnap] = await Promise.all([adsRequest, peopleRequest]);
+    // відлік до тисячі (№ 981–1000) — за появою людини, тизера не чекаємо: тисячний може його й не досмотріти
+    let countdown: Celebration[] = [];
+    if (peopleSnap) {
+      setPeople(peopleSnap);
+      const counted = freshCountdownPeople(seenPeople.current, peopleSnap);
+      seenPeople.current = counted.total;
+      if (startedRef.current) countdown = buildCountdownCelebrations(counted.fresh, peopleSnap, dirRef.current);
+    }
     if (ads) {
       setAds(ads);
       const found = freshNewcomers(seenNewcomers.current, ads);
@@ -196,11 +206,11 @@ export function StickerWallPage({
       const punched = freshTickets(seenTickets.current, ads);
       seenTickets.current = punched.seen;
       if (startedRef.current) {
-        newcomers = buildNewcomerCelebrations(found.fresh, ads, dirRef.current);
+        newcomers = buildNewcomerCelebrations(withoutCountdownViews(found.fresh, seenPeople.current !== null), ads, dirRef.current);
         tickets = buildTicketCelebrations(punched.fresh, ads);
       }
     }
-    const items = [...withNewcomers(scans, newcomers), ...tickets];
+    const items = [...withNewcomers(scans, [...countdown, ...newcomers]), ...tickets];
     if (items.length) setQueue((q) => [...q, ...items]);
   }, [key, city]);
 

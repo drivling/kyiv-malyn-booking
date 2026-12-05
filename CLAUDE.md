@@ -828,7 +828,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (colour of the stop's line, Web Audio chime) — a finished «Доведе» teaser (`GET /ads/wall`, shown once per browser,
   so a new person) gets its own white «new passenger» celebration with the teaser's bouncing dot — the last 20 before each
   round thousand (№ 981–1000) get a split-flap counter the dot lands on instead (`passengerCountdown`,
-  `WallFlapCounter.tsx`; 0999 → 1000 carries through all tiles and turns blue) — and a talon punched
+  `WallFlapCounter.tsx`; 0999 → 1000 carries through all tiles and turns blue; these are celebrated as soon as the person
+  appears in the people feed, no finished teaser needed — `freshCountdownPeople`, `withoutCountdownViews`) — and a talon punched
   after the /dovede intro video (`AdEvent` `punched`) gets the site's own talon, punched and stamped; the header shows
   the city of `?city=`; a 4th tab «Люди» shows passengers from stickers; the key is read-only, `HMAC(ADMIN_PASSWORD)` from
   `backend/src/sticker-wall.ts`, issued by `GET /admin/transport/sticker-wall-key`.
