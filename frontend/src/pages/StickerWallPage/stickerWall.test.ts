@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { AdWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
 import {
   adWhen,
   agoLabel,
   buildCelebrations,
+  buildCountdownCelebrations,
   buildNewcomerCelebrations,
   buildTicketCelebrations,
   chooseTabRotation,
   firstTabRotation,
+  freshCountdownPeople,
   freshNewcomers,
   freshTickets,
   newcomerHeadline,
@@ -28,6 +30,7 @@ import {
   wallUrl,
   whoHue,
   withNewcomers,
+  withoutCountdownViews,
   type Celebration,
   type StopInfo,
 } from './stickerWall';
@@ -260,6 +263,91 @@ describe('новий пасажир — досмотрів тизер', () => {
     expect(withNewcomers([scan('st_0015'), scan('st_0019')], newcomers).map((c) => c.key)).toEqual(['st_0019-scan', 'new-v1']);
     expect(withNewcomers([scan('st_0015', 'first')], newcomers).map((c) => c.kind)).toEqual(['first', 'newcomer']);
     expect(withNewcomers([scan('st_0015')], [])).toHaveLength(1);
+  });
+});
+
+describe('відлік до тисячі — за появою людини, без тизера', () => {
+  const person = (number: number, firstStopId = 'st_0015'): PeopleWallSnapshot['people'][number] => ({
+    number,
+    who: 'ab12',
+    firstStopId,
+    lastStopId: firstStopId,
+    stops: 1,
+    scans: 1,
+    scanDays: 1,
+    returns: 0,
+    isNew: true,
+    kind: 'scan',
+    at: '2026-12-06T08:00:00Z',
+    teaser: false,
+  });
+  const people = (total: number, list: PeopleWallSnapshot['people'], newToday = 3): PeopleWallSnapshot => ({
+    now: '2026-12-06T08:00:00Z',
+    day: '2026-12-06',
+    total,
+    today: { new: newToday, returned: 0 },
+    yesterday: { new: 19 },
+    returned7d: 0,
+    d90: { new: 0, returned: 0, multiStop: 0, teaser: 0 },
+    people: list,
+  });
+
+  it('перший знімок — точка відліку; далі кожен новий номер 981–1000 зі своєю першою зупинкою', () => {
+    const first = freshCountdownPeople(null, people(995, [person(995)]));
+    expect(first).toEqual({ fresh: [], total: 995 });
+    const next = freshCountdownPeople(first.total, people(997, [person(997, 'st_0019'), person(996), person(995)]));
+    expect(next).toEqual({ fresh: [{ number: 996, stopId: 'st_0015' }, { number: 997, stopId: 'st_0019' }], total: 997 });
+    // той самий знімок удруге — нікого
+    expect(freshCountdownPeople(next.total, people(997, [person(997)])).fresh).toEqual([]);
+  });
+
+  it('поза відліком — нікого; після перерви — останні чотири номери, тисячний серед них; після тисячі — нікого', () => {
+    // № 979 і 980 — ще не відлік, 981 і 982 — уже
+    expect(freshCountdownPeople(978, people(982, [])).fresh.map((p) => p.number)).toEqual([981, 982]);
+    const long = freshCountdownPeople(990, people(1001, [person(1001), person(1000, 'st_0019')]));
+    expect(long.fresh).toEqual([
+      { number: 997, stopId: null },
+      { number: 998, stopId: null },
+      { number: 999, stopId: null },
+      { number: 1000, stopId: 'st_0019' },
+    ]);
+    expect(long.total).toBe(1001);
+    expect(freshCountdownPeople(1000, people(1003, [person(1003)])).fresh).toEqual([]);
+    // лічильник назад не йде
+    expect(freshCountdownPeople(997, people(996, [])).total).toBe(997);
+  });
+
+  it('святкування: тисячний — із зупинкою з довідника й «нових сьогодні» за людьми доби', () => {
+    const snap = people(1000, [person(1000, 'st_0019'), person(999)], 5);
+    const out = buildCountdownCelebrations(freshCountdownPeople(998, snap).fresh, snap, dir);
+    expect(out.map((c) => [c.key, c.kind, c.headline, c.name, c.passenger, c.newToday])).toEqual([
+      ['new-no-999', 'newcomer', 'Новий пасажир № 999!', 'з-д «Прожектор»', 999, 4],
+      ['new-no-1000', 'newcomer', 'Тисячний пасажир!', 'Залізничний вокзал', 1000, 5],
+    ]);
+    // людини вже немає серед останніх — святкування без зупинки
+    const lost = buildCountdownCelebrations([{ number: 999, stopId: null }], people(1000, [], 0), dir);
+    expect(lost[0]).toMatchObject({ name: 'Табло зупинки', stopId: null, newToday: 1 });
+  });
+
+  it('досмотрений тизер пасажира з відліку вдруге не святкується, коли стіна вже знає людей', () => {
+    const view = (viewId: string, number: number | null): AdWallSnapshot['views'][number] => ({
+      viewId,
+      placement: 'sticker',
+      kind: 'view',
+      stopId: 'st_0015',
+      device: 'ios',
+      who: 'ab12',
+      number,
+      seenBefore: 0,
+      access: null,
+      at: '2026-12-06T08:00:10Z',
+      started: true,
+      completed: true,
+    });
+    const fresh = [view('v1', 1000), view('v2', 37), view('v3', null), view('v4', 1001)];
+    expect(withoutCountdownViews(fresh, true).map((v) => v.viewId)).toEqual(['v2', 'v3', 'v4']);
+    // знімка «Людей» ще не було — як раніше, святкує тизер
+    expect(withoutCountdownViews(fresh, false)).toHaveLength(4);
   });
 });
 

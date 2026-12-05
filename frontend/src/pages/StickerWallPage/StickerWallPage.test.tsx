@@ -180,6 +180,35 @@ describe('StickerWallPage', () => {
     expect(cele).not.toHaveTextContent('Нове відкриття з QR');
   });
 
+  it('тисячний пасажир: людина зʼявилась після старту — табло-лічильник без досмотреного тизера', async () => {
+    const user = userEvent.setup();
+    let total = 999;
+    const peopleNow = (): PeopleWallSnapshot => ({
+      now: new Date().toISOString(),
+      day: '2026-10-06',
+      total,
+      today: { new: total - 990, returned: 0 },
+      yesterday: { new: 5 },
+      returned7d: 0,
+      d90: { new: 0, returned: 0, multiStop: 0, teaser: 0 },
+      people: [
+        { number: total, who: 'ab12', firstStopId: 'st_0015', lastStopId: 'st_0015', stops: 1, scans: 1, scanDays: 1, returns: 0, isNew: true, kind: 'scan', at: new Date().toISOString(), teaser: false },
+      ],
+    });
+    server.use(http.get(`${TEST_API_URL}/transport/sticker-wall/people`, () => HttpResponse.json(peopleNow())));
+    renderWall('/admin/wall?key=k123');
+    await screen.findByTestId('wall-total');
+    await user.click(screen.getByRole('button', { name: 'Почати' }));
+    // скан тисячного: ролика він не досмотрів — «Реклама» мовчить
+    total = 1000;
+    withEvent = true;
+    const cele = await screen.findByRole('status', {}, { timeout: 3000 });
+    expect(cele).toHaveTextContent('Тисячний пасажир!');
+    expect(cele).toHaveTextContent('з-д «Прожектор»');
+    expect(cele).toHaveTextContent('тисяча людей прийшли з наклейок · нових сьогодні 10');
+    expect(cele).not.toHaveTextContent('Нове відкриття з QR');
+  });
+
   it('квиток «Доведе»: ролик на /dovede і прокомпостований талон після старту — святкування з талоном', async () => {
     const user = userEvent.setup();
     const views: AdWallSnapshot['views'] = [];
