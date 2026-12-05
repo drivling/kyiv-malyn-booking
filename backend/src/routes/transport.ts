@@ -17,8 +17,10 @@ import {
   createScanDeduper,
   parseStatsDays,
   parseStickerPrint,
+  createStopHopGuard,
   parseStickerReturn,
   parseStickerScan,
+  scanEventTime,
   stickerScanStats,
 } from '../sticker-scans';
 import { isStickerWallKey, stickerWallKey, stickerWallSnapshot } from '../sticker-wall';
@@ -66,6 +68,8 @@ export function createTransportRouter(deps: {
   // історія людини — за id браузера, а не за IP: двоє людей за одним IP оператора (CGNAT) біля тієї самої наклейки —
   // один скан у лічильнику, але дві людини з власними першими зупинками
   const isRepeatPersonScan = createScanDeduper();
+  // інша зупинка з того самого браузера раніше ніж за 2 хв після попереднього скану — не скан (старі вкладки підряд)
+  const isStopHop = createStopHopGuard();
   // Повернення — раз за сесію на клієнті; сервер ще відсіює повтори того самого id за 30 хв
   const isRepeatReturn = createScanDeduper(30 * 60 * 1000);
   // Той самий звіт про рейс із того самого клієнта за 10 хв — подвійне натискання, не новий факт
@@ -394,8 +398,10 @@ export function createTransportRouter(deps: {
   });
 
   /**
-   * Публічний: відкриття табло з QR-наклейки (src/sticker-scans.ts). Body: { stopId, side: a|b|s, clientId? }.
-   * Невідома зупинка — 404; повтор із того самого клієнта за 2 хв — 200 { counted: false }. З clientId відповідь несе
+   * Публічний: відкриття табло з QR-наклейки (src/sticker-scans.ts). Body: { stopId, side: a|b|s, clientId?, occurredAt? }.
+   * Невідома зупинка — 404; повтор із того самого клієнта за 2 хв — 200 { counted: false }; так само не рахується
+   * інша зупинка з того самого браузера (clientId) раніше ніж за 2 хв після його попереднього скану — час скану з
+   * `occurredAt` (createStopHopGuard): ні в лічильник наклейки, ні в історію людини. З clientId відповідь несе
    * `person` — номер пасажира й коротку історію (src/sticker-people.ts) для паспорта на телефоні; збій обліку людини
    * скан не ламає.
    */
@@ -414,10 +420,11 @@ export function createTransportRouter(deps: {
         res.status(404).json({ error: 'Unknown stop' });
         return;
       }
+      const hop = scan.clientId ? isStopHop(`${cityCode}|${scan.clientId}`, scan.stopId, scanEventTime(req.body, now().getTime())) : false;
       const person = async (): Promise<PassengerSummary | null> => {
         if (!scan.clientId) return null;
         try {
-          return isRepeatPersonScan(`${cityCode}|${scan.clientId}|${scan.stopId}|${scan.side}`)
+          return hop || isRepeatPersonScan(`${cityCode}|${scan.clientId}|${scan.stopId}|${scan.side}`)
             ? await personSummary(prisma, cityCode, scan.clientId)
             : await recordPersonScan(prisma, { cityCode, clientId: scan.clientId, stopId: scan.stopId, side: scan.side });
         } catch (e) {
@@ -425,7 +432,7 @@ export function createTransportRouter(deps: {
           return null;
         }
       };
-      const repeat = isRepeatScan(`${cityCode}|${clientKey(req.headers, req.ip)}|${scan.stopId}|${scan.side}`);
+      const repeat = hop || isRepeatScan(`${cityCode}|${clientKey(req.headers, req.ip)}|${scan.stopId}|${scan.side}`);
       if (!repeat) await prisma.stickerScan.create({ data: { ...scan, cityCode } });
       const p = await person();
       res.status(repeat ? 200 : 201).json({ ok: true, counted: !repeat, ...(p ? { person: p } : {}) });

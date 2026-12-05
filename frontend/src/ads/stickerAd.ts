@@ -15,6 +15,7 @@
 import { readStickerPassport } from '@/pages/LocalTransportPage/stickerPassport';
 import { parseStickerCampaign } from '@/pages/LocalTransportPage/stickerScan';
 import { DEFAULT_TRANSPORT_CITY, siteTransportCity } from '@/site/transportCity';
+import { isFreshPageLoad } from '@/utils/pageLoad';
 import { isPrerendering } from '@/utils/prerender';
 import { isSeen } from './seen';
 
@@ -57,9 +58,12 @@ export function passengerAdFor(number: number | null | undefined): StickerAdVide
   return isSeen(AD_SEEN_KEYS[video]) ? null : video;
 }
 
-/** Зупинка з наклейки й ролик, якщо його треба показати; null — ні (не зі скану, уже бачив, пререндер) */
+/**
+ * Зупинка з наклейки й ролик, якщо його треба показати; null — ні (не зі скану, уже бачив, пререндер, стара вкладка
+ * з міткою наклейки, яку браузер відновив: це не скан — `isFreshPageLoad`).
+ */
 export function stickerAdFor(search: string): { stopId: string; video: StickerAdVideo } | null {
-  if (isPrerendering()) return null;
+  if (isPrerendering() || !isFreshPageLoad()) return null;
   const scan = parseStickerCampaign(search);
   if (!scan) return null;
   // номер із паспорта: тисячний, що не додивився свій ролик, побачить його з наступного скану
