@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { PeopleWallSnapshot } from '@/types';
-import { PASSENGER_MILESTONES, adWhen, nextPassengerMilestone, pctWidth as pct, plural, whoHue } from './stickerWall';
+import { PASSENGER_MILESTONES, adWhen, nextPassengerMilestone, pctWidth as pct, peopleSearchHref, plural, whoHue } from './stickerWall';
 import { WallFeed, WallTile } from './WallTiles';
 
 /**
@@ -38,9 +38,16 @@ function PersonRow({ p, stopName, now }: { p: Person; stopName: (id: string) => 
   const firstElsewhere = p.kind === 'scan' && p.firstStopId !== p.lastStopId;
   return (
     <li className={`wall-ads-item wall-people-item wall-people-item--${st.tone}`} style={{ '--c': st.tone === 'new' ? NEW : BACK } as CSSProperties}>
-      <span className="wall-people-no" style={{ '--h': whoHue(p.who) } as CSSProperties} title={`анонімний браузер #${p.who}`}>
+      <a
+        className="wall-people-no"
+        style={{ '--h': whoHue(p.who) } as CSSProperties}
+        href={peopleSearchHref(p.who)}
+        target="_blank"
+        rel="noopener"
+        title={`анонімний браузер #${p.who} — знайти в «Люди»`}
+      >
         №{p.number}
-      </span>
+      </a>
       <span className="wall-ads-place">
         <b>{place}</b>
         <small className="wall-people-tag">{st.tag}</small>

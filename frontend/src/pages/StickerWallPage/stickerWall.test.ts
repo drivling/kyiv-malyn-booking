@@ -11,6 +11,7 @@ import {
   freshNewcomers,
   freshTickets,
   newcomerHeadline,
+  peopleSearchHref,
   nextPassengerMilestone,
   nextTabRotation,
   TAB_PAUSE_MS,
@@ -333,6 +334,7 @@ describe('номер пасажира: заголовок і рубежі', () =
   it('новенький із номером — «Новий пасажир № 37!», на рубежі — порядковим словом, без номера — просто «новий»', () => {
     expect(newcomerHeadline(null)).toEqual({ headline: 'Новий пасажир!', milestone: false });
     expect(newcomerHeadline(37)).toEqual({ headline: 'Новий пасажир № 37!', milestone: false });
+    expect(peopleSearchHref('cd41')).toBe('/admin/people?q=%23cd41');
     expect(newcomerHeadline(100)).toEqual({ headline: 'Сотий пасажир!', milestone: true });
     expect(newcomerHeadline(25)).toEqual({ headline: 'Двадцять пʼятий пасажир!', milestone: true });
     expect(newcomerHeadline(750)).toEqual({ headline: 'Пасажир № 750!', milestone: true });
