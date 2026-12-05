@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PASSPORT_KEY } from '@/pages/LocalTransportPage/stickerPassport';
+import { mockNavigationType } from '@/test/navigationType';
 import { AD_SEEN_KEYS, HINT_SEEN_KEY, KOROSTEN_WELCOME_SEEN_KEY, WELCOME_SEEN_KEY, passengerAdFor, stickerAdFor, stickerAdVideoFor } from './stickerAd';
 
 const site = vi.hoisted(() => ({ city: 'Malyn' }));
@@ -41,6 +42,15 @@ describe('stickerAd: який ролик показати перед табло 
   it('не зі скану — нічого', () => {
     expect(stickerAdFor('')).toBeNull();
     expect(stickerAdFor('?utm_source=reload&utm_medium=qr&utm_campaign=st_0019-a')).toBeNull();
+  });
+
+  it('стара вкладка з міткою наклейки, яку браузер відновив чи перезавантажив, — не скан: ролика нема', () => {
+    const nav = mockNavigationType('reload');
+    expect(stickerAdFor(scan('st_0004'))).toBeNull();
+    nav.mockImplementation((kind: string) => (kind === 'navigation' ? [{ type: 'back_forward' } as unknown as PerformanceEntry] : []));
+    expect(stickerAdFor(scan('st_0019'))).toBeNull();
+    nav.mockRestore();
+    expect(stickerAdFor(scan('st_0004'))).toEqual({ stopId: 'st_0004', video: 'hint' });
   });
 
   it('у кожного ролика своя позначка «бачив»: тизер не скасовує привітання на вокзалі й навпаки', () => {

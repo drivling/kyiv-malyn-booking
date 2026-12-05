@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createElement, type ReactNode } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -6,8 +6,11 @@ import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { flushOutbox, readOutbox } from '@/pwa/outbox';
+import { mockNavigationType } from '@/test/navigationType';
+import { isFreshPageLoad } from '@/utils/pageLoad';
 import { getKyivDateString } from './kyivTime';
 import { readStickerPassport } from './stickerPassport';
+import { noteStickerVisit, rememberStickerOrigin } from './stickerReturn';
 import { parseStickerCampaign, toReloadMark, useStickerScan } from './stickerScan';
 
 describe('parseStickerCampaign', () => {
@@ -60,8 +63,79 @@ describe('useStickerScan без мережі (Docs/transport-offline-writes-2026
 
     online = true;
     await flushOutbox();
-    expect(posted).toEqual([{ stopId: 'st_0015', side: 'a', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/) }]);
+    // occurredAt — час скану на телефоні, а не час, коли запис нарешті пішов
+    expect(posted).toEqual([
+      { stopId: 'st_0015', side: 'a', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/), occurredAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+    ]);
     expect(readOutbox()).toEqual([]);
+  });
+});
+
+describe('isFreshPageLoad', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('свіжий перехід — так; перезавантаження й відновлена вкладка — ні; тип невідомий — так', () => {
+    expect(isFreshPageLoad()).toBe(true);
+    mockNavigationType('navigate');
+    expect(isFreshPageLoad()).toBe(true);
+    mockNavigationType('reload');
+    expect(isFreshPageLoad()).toBe(false);
+    mockNavigationType('back_forward');
+    expect(isFreshPageLoad()).toBe(false);
+    vi.spyOn(performance, 'getEntriesByType').mockImplementation(() => {
+      throw new Error('no performance timeline');
+    });
+    expect(isFreshPageLoad()).toBe(true);
+  });
+});
+
+describe('useStickerScan — стара вкладка з міткою наклейки (6.12.2026: три зупинки за 20 с з одного браузера)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+  });
+
+  const openBoard = (search: string) => {
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(MemoryRouter, { initialEntries: [`/transport/stop/st_0015?${search}`] }, children);
+    return renderHook(() => useStickerScan(search), { wrapper });
+  };
+
+  it('вкладку відновив чи перезавантажив браузер — не скан: ні запиту, ні паспорта, ні позначки сесії', async () => {
+    sessionStorage.clear();
+    localStorage.clear();
+    const posted: unknown[] = [];
+    server.use(
+      http.post(`${TEST_API_URL}/transport/sticker-scans`, async ({ request }) => {
+        posted.push(await request.json());
+        return HttpResponse.json({ ok: true, counted: true }, { status: 201 });
+      })
+    );
+    const search = 'utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a';
+    for (const type of ['reload', 'back_forward'] as const) {
+      mockNavigationType(type);
+      openBoard(search).unmount();
+    }
+    await new Promise((r) => setTimeout(r, 30));
+    expect(posted).toEqual([]);
+    expect(readOutbox()).toEqual([]);
+    expect(readStickerPassport()).toBeNull();
+    expect(sessionStorage.getItem('sticker-scan:st_0015-a')).toBeNull();
+
+    // та сама адреса свіжим переходом (людина справді сканує наклейку) — рахується
+    mockNavigationType('navigate');
+    openBoard(search);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(readStickerPassport()?.scans).toBe(1);
+  });
+
+  it('відновлена вкладка не чіпає час візиту людини з наклейки — повернення порахує stickerReturn', () => {
+    const hourAgo = Date.now() - 60 * 60 * 1000;
+    rememberStickerOrigin({ stopId: 'st_0019', side: 's' }, hourAgo);
+    mockNavigationType('reload');
+    openBoard('utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a');
+    expect(noteStickerVisit()).toMatchObject({ stopId: 'st_0019', side: 's' });
   });
 });
 

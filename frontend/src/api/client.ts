@@ -1436,7 +1436,7 @@ class ApiClient {
   }
 
   /** Відкриття табло з QR-наклейки (stickerScan.ts шле один раз за сесію при завантаженні табло) */
-  async trackStickerScan(scan: { stopId: string; side: StickerSide; clientId?: string; city?: string }): Promise<StickerScanResult> {
+  async trackStickerScan(scan: { stopId: string; side: StickerSide; clientId?: string; city?: string; occurredAt?: string }): Promise<StickerScanResult> {
     return this.request('/transport/sticker-scans', {
       method: 'POST',
       body: JSON.stringify(scan),

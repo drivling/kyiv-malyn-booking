@@ -10,6 +10,7 @@ import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { flushOutbox, readOutbox } from '@/pwa/outbox';
 import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelProbe';
+import { mockNavigationType } from '@/test/navigationType';
 import { getKyivDateString } from './kyivTime';
 import { RETURN_GAP_MS, noteStickerVisit, rememberStickerOrigin, returnPage, useStickerReturn } from './stickerReturn';
 
@@ -103,6 +104,16 @@ describe('useStickerReturn', () => {
     renderAt('/transport/stop/st_0019?utm_source=sticker&utm_medium=qr&utm_campaign=st_0019-s');
     await new Promise((r) => setTimeout(r, 30));
     expect(posted).toEqual([]);
+  });
+
+  it('a restored tab that still carries utm_source=sticker is a «reload» return, not a scan', async () => {
+    const nav = mockNavigationType('back_forward');
+    rememberStickerOrigin({ stopId: 'st_0015', side: 'a' }, T0 - 2 * 60 * 60 * 1000);
+    renderAt('/transport/stop/st_0019?utm_source=sticker&utm_medium=qr&utm_campaign=st_0019-s');
+    await waitFor(() => expect(posted).toHaveLength(1));
+    // наклейка — та, з якої людина прийшла вперше, а не та, що в адресі старої вкладки
+    expect(posted[0]).toMatchObject({ stopId: 'st_0015', side: 'a', via: 'reload', page: 'transport' });
+    nav.mockRestore();
   });
 
   it('coming back to the open tab after a break — «tab»', async () => {

@@ -815,6 +815,12 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   → `StickerScan` table, `backend/src/sticker-scans.ts`), then rewrites `utm_source=sticker` to
   `utm_source=reload` (router replace with state `{ gaSkip: true }`, which `GoogleAnalyticsTracker` doesn't
   count as a page_view) so a tab the browser restores later is not a new scan but a `reload / qr` source in GA.
+  A scan is counted only on a fresh page load (`isFreshPageLoad`, `src/utils/pageLoad.ts`: navigation type not `reload` /
+  `back_forward`) — an old tab that kept `utm_source=sticker` and is reloaded or restored by the browser sends no scan,
+  plays no video and is a `reload` return instead; and the server answers `{ counted: false }` to another stop from the
+  same `clientId` sooner than 2 min after that browser's previous scan (`createStopHopGuard`, times from the body's
+  `occurredAt`, so a queued offline scan flushed together with a live one is not a hop). One old sticker address opened
+  from history as a fresh navigation still counts. Details: `Docs/stop-stickers.md`, «Стара вкладка — не скан».
   Scans carry an anonymous browser id (`src/analytics/visitorId.ts`, also used by «Факт прибуття»); the
   browser remembers the first sticker and, when that person opens the site again after ≥ 30 min,
   `stickerReturn.ts` posts `POST /transport/sticker-returns` (`StickerReturn`, `via: reload | tab | direct`) —

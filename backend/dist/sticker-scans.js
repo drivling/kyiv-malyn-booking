@@ -1,9 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.STATS_DAYS = exports.RETURN_VIA = exports.STICKER_SIDES = void 0;
+exports.STATS_DAYS = exports.STOP_HOP_MS = exports.RETURN_VIA = exports.STICKER_SIDES = void 0;
 exports.parseStickerScan = parseStickerScan;
 exports.parseStickerReturn = parseStickerReturn;
 exports.createScanDeduper = createScanDeduper;
+exports.scanEventTime = scanEventTime;
+exports.createStopHopGuard = createStopHopGuard;
 exports.parseStatsDays = parseStatsDays;
 exports.kyivDayHour = kyivDayHour;
 exports.stickerScanStats = stickerScanStats;
@@ -75,6 +77,47 @@ function createScanDeduper(windowMs = DEDUPE_MS, max = DEDUPE_MAX) {
         }
         seen.set(key, now);
         return false;
+    };
+}
+/** Інша зупинка з того самого браузера раніше ніж за стільки після попереднього скану — не скан */
+exports.STOP_HOP_MS = 2 * 60 * 1000;
+/** Годинник телефона може поспішати на стільки; далі в майбутнє — беремо час сервера */
+const SCAN_CLOCK_AHEAD_MS = 5 * 60 * 1000;
+/** Скільки скан може чекати в черзі офлайн (frontend src/pwa/outbox.ts, OUTBOX_MAX_AGE_MS) */
+const SCAN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Коли людина відкрила табло з наклейки: `occurredAt` із тіла (час на телефоні, ISO) — щоб скан із черги офлайн,
+ * який пішов на сервер разом зі свіжим, не здавався стрибком між зупинками. Немає поля, зіпсоване, з майбутнього
+ * чи старше за чергу — час сервера.
+ */
+function scanEventTime(body, now = Date.now()) {
+    const raw = body?.occurredAt;
+    const at = typeof raw === 'string' && raw.length <= 40 ? Date.parse(raw) : NaN;
+    return Number.isFinite(at) && at <= now + SCAN_CLOCK_AHEAD_MS && at >= now - SCAN_MAX_AGE_MS ? at : now;
+}
+/**
+ * «Стрибок» між зупинками: той самий браузер (анонімний id) відкрив наклейку ІНШОЇ зупинки раніше ніж за 2 хв після
+ * свого попереднього скану. Людина так не встигне — це старі вкладки чи посилання з історії, відкриті підряд
+ * (6.12.2026: три зупинки за 20 с). Такий скан не рахується. Той самий стовп — не стрибок (повтори відсіює
+ * createScanDeduper). Памʼятаємо останній за часом скан браузера, зарахований чи ні: гортання вкладок раз на хвилину
+ * теж не рахується. Лише в памʼяті процесу, як і решта відсіву.
+ */
+function createStopHopGuard(windowMs = exports.STOP_HOP_MS, max = DEDUPE_MAX) {
+    const last = new Map();
+    return (browser, stopId, at = Date.now()) => {
+        const prev = last.get(browser);
+        const hop = prev !== undefined && prev.stopId !== stopId && Math.abs(at - prev.at) < windowMs;
+        if (!prev && last.size >= max) {
+            for (const [k, v] of last)
+                if (Math.abs(at - v.at) >= windowMs)
+                    last.delete(k);
+            if (last.size >= max)
+                last.clear();
+        }
+        // скан із черги може прийти після свіжішого — лишаємо пізніший
+        if (!prev || at >= prev.at)
+            last.set(browser, { stopId, at });
+        return hop;
     };
 }
 /** 1 — «сьогодні»: київська доба від півночі, а не останні 24 години */
