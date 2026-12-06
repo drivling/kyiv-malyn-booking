@@ -1435,11 +1435,15 @@ class ApiClient {
     return dataset;
   }
 
-  /** Відкриття табло з QR-наклейки (stickerScan.ts шле один раз за сесію при завантаженні табло) */
+  /**
+   * Відкриття табло з QR-наклейки (stickerScan.ts шле один раз за сесію при завантаженні табло). `sentAt` — час
+   * телефона в мить відправки: разом з `occurredAt` каже серверу, скільки скан чекав у черзі офлайн, хоч би як ішов
+   * годинник телефона. Без `occurredAt` воно серверу ні до чого.
+   */
   async trackStickerScan(scan: { stopId: string; side: StickerSide; clientId?: string; city?: string; occurredAt?: string }): Promise<StickerScanResult> {
     return this.request('/transport/sticker-scans', {
       method: 'POST',
-      body: JSON.stringify(scan),
+      body: JSON.stringify(scan.occurredAt ? { ...scan, sentAt: new Date().toISOString() } : scan),
     });
   }
 

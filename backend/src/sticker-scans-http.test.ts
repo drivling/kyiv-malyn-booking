@@ -352,6 +352,21 @@ test('scanEventTime: час скану з телефона; без поля, з�
   assert.equal(scanEventTime({ occurredAt: '2026-11-20T01:17:46Z' }, now), now);
 });
 
+test('scanEventTime: із sentAt рахує, скільки скан чекав, — годинник телефона може йти як завгодно', () => {
+  const now = Date.parse('2026-12-06T01:17:46Z');
+  const hour = 60 * 60 * 1000;
+  // телефон поспішає на добу: скан годину чекав у черзі — на сервері це «годину тому», а свіжий — «зараз»
+  assert.equal(scanEventTime({ occurredAt: '2026-12-07T00:17:46Z', sentAt: '2026-12-07T01:17:46Z' }, now), now - hour);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-07T01:17:46Z', sentAt: '2026-12-07T01:17:46.050Z' }, now), now - 50);
+  // телефон відстає на рік — те саме
+  assert.equal(scanEventTime({ occurredAt: '2025-12-06T00:17:46Z', sentAt: '2025-12-06T01:17:46Z' }, now), now - hour);
+  // годинник перевели між сканом і відправкою (відправка «раніше» скану), чекав довше за чергу, зіпсований sentAt
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T01:17:46Z', sentAt: '2026-12-06T01:00:00Z' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-11-20T01:17:46Z', sentAt: '2026-12-06T01:17:46Z' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T00:17:46Z', sentAt: 'колись' }, now), now - hour);
+  assert.equal(scanEventTime({ sentAt: '2026-12-06T01:17:46Z' }, now), now);
+});
+
 test('createStopHopGuard: інша зупинка раніше ніж за 2 хв після попереднього скану браузера — стрибок', () => {
   const hop = createStopHopGuard();
   const t = Date.parse('2026-12-06T01:17:38Z');
@@ -367,6 +382,32 @@ test('createStopHopGuard: інша зупинка раніше ніж за 2 х�
   assert.equal(hop('Malyn|b', 'st_0063', t + 5_000), false);
   assert.equal(hop('Malyn|c', 'st_0012', t + 6_000), false);
   assert.equal(hop('Korosten|b', 'st_1001', t + 7_000), false);
+});
+
+test('createStopHopGuard: повтор щойно відсіяної зупинки — теж стрибок від першої (А, Б, Б)', () => {
+  const hop = createStopHopGuard();
+  const t = Date.parse('2026-12-06T01:17:38Z');
+  assert.equal(hop('Malyn|a', 'st_0063', t), false);
+  assert.equal(hop('Malyn|a', 'st_0012', t + 8_000), true);
+  // друга стара вкладка тієї самої зупинки (чи інший бік стовпа): попередній скан — той самий стовп, але А була 16 с тому
+  assert.equal(hop('Malyn|a', 'st_0012', t + 16_000), true);
+  assert.equal(hop('Malyn|a', 'st_0063', t + 20_000), true);
+  // за 2 хв після останнього чужого скану — знову рахується
+  assert.equal(hop('Malyn|a', 'st_0012', t + 20_000 + STOP_HOP_MS), false);
+});
+
+test('createStopHopGuard: памʼять чиститься за часом сервера, а не за часом із тіла запиту', () => {
+  const hop = createStopHopGuard(STOP_HOP_MS, 3);
+  const now = Date.parse('2026-12-06T08:00:00Z');
+  const old = now - STOP_HOP_MS - 60_000;
+  assert.equal(hop('Malyn|a', 'st_0063', old, old), false);
+  assert.equal(hop('Malyn|b', 'st_0063', now, now), false);
+  assert.equal(hop('Malyn|c', 'st_0063', now, now), false);
+  // памʼять повна; новий браузер приніс скан тижневої давнини з черги: звільняється лише застарілий за годинником
+  // сервера запис «a», свіжі «b» і «c» лишаються — їхній стрибок на іншу зупинку за 3 с усе ще видно
+  assert.equal(hop('Malyn|d', 'st_0012', now - 6 * 24 * 60 * 60 * 1000, now + 2_000), false);
+  assert.equal(hop('Malyn|b', 'st_0012', now + 3_000, now + 3_000), true);
+  assert.equal(hop('Malyn|c', 'st_0025', now + 3_000, now + 3_000), true);
 });
 
 test('createStopHopGuard: скан із черги офлайн, що прийшов разом зі свіжим, — не стрибок у жодному порядку', () => {
@@ -389,6 +430,10 @@ test('POST /transport/sticker-scans: інша зупинка з того сам�
   await send('203.0.113.20', { stopId: 'st_0015', side: 'a', clientId: 'aaaa-1111-hop' }).expect(201);
   const hop = await send('203.0.113.20', { stopId: 'st_0019', side: 's', clientId: 'aaaa-1111-hop' }).expect(200);
   assert.equal(hop.body.counted, false);
+  assert.equal(hop.body.hop, true);
+  // та сама відсіяна зупинка ще раз (інший бік стовпа, друга стара вкладка) — усе ще стрибок від першої
+  const again = await send('203.0.113.20', { stopId: 'st_0019', side: 'a', clientId: 'aaaa-1111-hop' }).expect(200);
+  assert.equal(again.body.hop, true);
   assert.deepEqual(scans.map((s) => s.stopId), ['st_0015']);
 
   // скан годинної давнини з черги офлайн і свіжий на іншій зупинці — обидва справжні
@@ -396,8 +441,15 @@ test('POST /transport/sticker-scans: інша зупинка з того сам�
   await send('203.0.113.21', { stopId: 'st_0015', side: 'b', clientId: 'bbbb-2222-hop', occurredAt: hourAgo }).expect(201);
   await send('203.0.113.21', { stopId: 'st_0019', side: 's', clientId: 'bbbb-2222-hop', occurredAt: new Date().toISOString() }).expect(201);
 
+  // те саме з телефона, годинник якого поспішає на добу: різниця occurredAt і sentAt — та сама година
+  const day = 24 * 60 * 60 * 1000;
+  const ahead = (ms: number) => new Date(Date.now() + day + ms).toISOString();
+  await send('203.0.113.23', { stopId: 'st_0015', side: 'b', clientId: 'cccc-3333-hop', occurredAt: ahead(-60 * 60 * 1000), sentAt: ahead(0) }).expect(201);
+  const live = await send('203.0.113.23', { stopId: 'st_0019', side: 's', clientId: 'cccc-3333-hop', occurredAt: ahead(0), sentAt: ahead(0) }).expect(201);
+  assert.equal(live.body.hop, undefined);
+
   // без id браузера людей не розрізнити (за одним IP оператора їх багато) — правило не діє
   await send('203.0.113.22', { stopId: 'st_0015', side: 's' }).expect(201);
   await send('203.0.113.22', { stopId: 'st_0019', side: 'a' }).expect(201);
-  assert.equal(scans.length, 5);
+  assert.equal(scans.length, 7);
 });

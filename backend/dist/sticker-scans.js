@@ -81,42 +81,54 @@ function createScanDeduper(windowMs = DEDUPE_MS, max = DEDUPE_MAX) {
 }
 /** Інша зупинка з того самого браузера раніше ніж за стільки після попереднього скану — не скан */
 exports.STOP_HOP_MS = 2 * 60 * 1000;
-/** Годинник телефона може поспішати на стільки; далі в майбутнє — беремо час сервера */
+/** Годинник телефона може поспішати на стільки; далі в майбутнє — беремо час сервера (клієнт без `sentAt`) */
 const SCAN_CLOCK_AHEAD_MS = 5 * 60 * 1000;
 /** Скільки скан може чекати в черзі офлайн (frontend src/pwa/outbox.ts, OUTBOX_MAX_AGE_MS) */
 const SCAN_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Скільки останніх сканів браузера памʼятає createStopHopGuard */
+const HOP_KEEP = 6;
+const isoTime = (raw) => (typeof raw === 'string' && raw.length <= 40 ? Date.parse(raw) : NaN);
 /**
- * Коли людина відкрила табло з наклейки: `occurredAt` із тіла (час на телефоні, ISO) — щоб скан із черги офлайн,
- * який пішов на сервер разом зі свіжим, не здавався стрибком між зупинками. Немає поля, зіпсоване, з майбутнього
- * чи старше за чергу — час сервера.
+ * Коли людина відкрила табло з наклейки, за годинником сервера — щоб скан із черги офлайн, який пішов на сервер
+ * разом зі свіжим, не здавався стрибком між зупинками. Тіло несе `occurredAt` (час на телефоні в мить скану) і
+ * `sentAt` (час на телефоні в мить відправки): їхня різниця — скільки скан чекав, і вона не залежить від того, чи
+ * правильно йде годинник телефона (поспішає на годину — обидва часи поспішають однаково). Старий клієнт без
+ * `sentAt` — `occurredAt` як є, якщо він не з майбутнього. Немає поля, зіпсоване чи старше за чергу — час сервера.
  */
 function scanEventTime(body, now = Date.now()) {
-    const raw = body?.occurredAt;
-    const at = typeof raw === 'string' && raw.length <= 40 ? Date.parse(raw) : NaN;
-    return Number.isFinite(at) && at <= now + SCAN_CLOCK_AHEAD_MS && at >= now - SCAN_MAX_AGE_MS ? at : now;
+    const b = body;
+    const occurred = isoTime(b?.occurredAt);
+    if (!Number.isFinite(occurred))
+        return now;
+    const sent = isoTime(b?.sentAt);
+    if (Number.isFinite(sent)) {
+        const waited = sent - occurred;
+        return waited >= 0 && waited <= SCAN_MAX_AGE_MS ? now - waited : now;
+    }
+    return occurred <= now + SCAN_CLOCK_AHEAD_MS && occurred >= now - SCAN_MAX_AGE_MS ? occurred : now;
 }
 /**
- * «Стрибок» між зупинками: той самий браузер (анонімний id) відкрив наклейку ІНШОЇ зупинки раніше ніж за 2 хв після
- * свого попереднього скану. Людина так не встигне — це старі вкладки чи посилання з історії, відкриті підряд
+ * «Стрибок» між зупинками: той самий браузер (анонімний id) відкрив наклейку ІНШОЇ зупинки раніше ніж за 2 хв від
+ * будь-якого свого недавнього скану. Людина так не встигне — це старі вкладки чи посилання з історії, відкриті підряд
  * (6.12.2026: три зупинки за 20 с). Такий скан не рахується. Той самий стовп — не стрибок (повтори відсіює
- * createScanDeduper). Памʼятаємо останній за часом скан браузера, зарахований чи ні: гортання вкладок раз на хвилину
- * теж не рахується. Лише в памʼяті процесу, як і решта відсіву.
+ * createScanDeduper). Памʼятаємо кілька останніх сканів браузера, зараховані чи ні: гортання вкладок раз на хвилину
+ * теж не рахується, і повтор щойно відсіяної зупинки (А, Б, Б) — так само стрибок від А. `at` — час скану
+ * (scanEventTime), `now` — час сервера: за ним чистимо памʼять, час із тіла запиту на це не впливає. Лише в памʼяті
+ * процесу, як і решта відсіву.
  */
 function createStopHopGuard(windowMs = exports.STOP_HOP_MS, max = DEDUPE_MAX) {
-    const last = new Map();
-    return (browser, stopId, at = Date.now()) => {
-        const prev = last.get(browser);
-        const hop = prev !== undefined && prev.stopId !== stopId && Math.abs(at - prev.at) < windowMs;
-        if (!prev && last.size >= max) {
-            for (const [k, v] of last)
-                if (Math.abs(at - v.at) >= windowMs)
-                    last.delete(k);
-            if (last.size >= max)
-                last.clear();
+    const recent = new Map();
+    return (browser, stopId, at = Date.now(), now = Date.now()) => {
+        const prev = recent.get(browser);
+        const hop = prev !== undefined && prev.scans.some((s) => s.stopId !== stopId && Math.abs(at - s.at) < windowMs);
+        if (!prev && recent.size >= max) {
+            for (const [k, v] of recent)
+                if (now - v.seenAt >= windowMs)
+                    recent.delete(k);
+            if (recent.size >= max)
+                recent.clear();
         }
-        // скан із черги може прийти після свіжішого — лишаємо пізніший
-        if (!prev || at >= prev.at)
-            last.set(browser, { stopId, at });
+        recent.set(browser, { seenAt: now, scans: [...(prev?.scans ?? []), { stopId, at }].slice(-HOP_KEEP) });
         return hop;
     };
 }

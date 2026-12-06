@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PASSPORT_KEY } from '@/pages/LocalTransportPage/stickerPassport';
+import { PASSPORT_KEY, noteStickerScan } from '@/pages/LocalTransportPage/stickerPassport';
 import { mockNavigationType } from '@/test/navigationType';
 import { AD_SEEN_KEYS, HINT_SEEN_KEY, KOROSTEN_WELCOME_SEEN_KEY, WELCOME_SEEN_KEY, passengerAdFor, stickerAdFor, stickerAdVideoFor } from './stickerAd';
 
@@ -13,6 +13,7 @@ const scan = (stopId: string) => `?utm_source=sticker&utm_medium=qr&utm_campaign
 
 describe('stickerAd: який ролик показати перед табло після скану наклейки', () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     for (const key of Object.values(AD_SEEN_KEYS)) localStorage.removeItem(key);
     localStorage.removeItem(PASSPORT_KEY);
     sessionStorage.clear();
@@ -45,12 +46,22 @@ describe('stickerAd: який ролик показати перед табло 
   });
 
   it('стара вкладка з міткою наклейки, яку браузер відновив чи перезавантажив, — не скан: ролика нема', () => {
+    // обидві зупинки людина сканувала вчора
+    const yesterday = Date.now() - 24 * 60 * 60 * 1000;
+    noteStickerScan({ stopId: 'st_0004', side: 'a' }, yesterday);
+    noteStickerScan({ stopId: 'st_0019', side: 'a' }, yesterday);
     const nav = mockNavigationType('reload');
     expect(stickerAdFor(scan('st_0004'))).toBeNull();
-    nav.mockImplementation((kind: string) => (kind === 'navigation' ? [{ type: 'back_forward' } as unknown as PerformanceEntry] : []));
+    mockNavigationType('back_forward');
     expect(stickerAdFor(scan('st_0019'))).toBeNull();
     nav.mockRestore();
     expect(stickerAdFor(scan('st_0004'))).toEqual({ stopId: 'st_0004', video: 'hint' });
+  });
+
+  it('перезавантаження на зупинці, якої паспорт ще не знає, — скан: людина оновила сторінку, що не завантажилась', () => {
+    mockNavigationType('reload');
+    expect(stickerAdFor(scan('st_0004'))).toEqual({ stopId: 'st_0004', video: 'hint' });
+    expect(stickerAdFor(scan('st_0019'))).toEqual({ stopId: 'st_0019', video: 'welcome' });
   });
 
   it('у кожного ролика своя позначка «бачив»: тизер не скасовує привітання на вокзалі й навпаки', () => {

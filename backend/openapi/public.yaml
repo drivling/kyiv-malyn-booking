@@ -349,7 +349,8 @@ paths:
       description: |
         Сайт пише це раз за сесію, коли табло відкрито з `utm_source=sticker`. Без IP і персональних даних.
         Повтор від того самого клієнта за 2 хв — `200 { counted: false }`; так само не рахується інша зупинка з того
-        самого браузера (`clientId`) раніше ніж за 2 хв після його попереднього скану. З `clientId` відповідь несе `person` —
+        самого браузера (`clientId`) раніше ніж за 2 хв після його попереднього скану — `200 { counted: false, hop: true }`.
+        З `clientId` відповідь несе `person` —
         номер пасажира з наклейок у місті й коротку історію цього анонімного браузера (для мітки на телефоні).
       requestBody:
         required: true
@@ -964,6 +965,10 @@ components:
           type: string
           format: date-time
           description: 'Коли відкрито табло (час на телефоні): скан міг чекати мережі в черзі. Без поля — час сервера'
+        sentAt:
+          type: string
+          format: date-time
+          description: 'Час на телефоні в мить відправки: різниця з `occurredAt` — скільки скан чекав, хоч би як ішов годинник телефона'
     StickerReturn:
       type: object
       required: [stopId, side, clientId, via]
@@ -1000,6 +1005,7 @@ components:
       properties:
         ok: { type: boolean }
         counted: { type: boolean, description: 'false — повтор, не зараховано' }
+        hop: { type: boolean, description: 'true — не зараховано: інша зупинка з того самого браузера раніше ніж за 2 хв після попереднього скану' }
         person:
           type: object
           description: Лише коли в запиті є `clientId`

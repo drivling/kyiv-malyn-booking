@@ -6,6 +6,7 @@
  * (`readStickerPassport`). «Очистити дані пристрою» (transportPrefs.ts) його стирає.
  */
 import type { PassengerSummary, StickerSide } from '@/types';
+import { isFreshPageLoad, pageLoadStartedAt } from '@/utils/pageLoad';
 
 export const PASSPORT_KEY = 'sticker-passport:v1';
 /** Перша наклейка, яку памʼятав сайт до паспорта (stickerReturn.ts) — з неї паспорт засівається */
@@ -92,6 +93,30 @@ export function noteStickerScan(scan: { stopId: string; side: StickerSide }, now
   const next = { ...prev, stops, scans: prev.scans + 1, lastAt: now };
   write(next);
   return next;
+}
+
+/**
+ * Сервер не зарахував скан як стрибок між зупинками (`hop` у відповіді, backend `createStopHopGuard`): повернути
+ * паспорт, яким він був до `noteStickerScan(scan, at)`. Номер пасажира лишається свіжішим. Якщо після того скану
+ * паспорт уже дописав новіший — не чіпаємо.
+ */
+export function undoStickerScan(before: StickerPassport | null, at: number): void {
+  const cur = readStickerPassport();
+  if (!before || !cur || cur.lastAt !== at) return;
+  write({ ...before, number: cur.number ?? before.number });
+}
+
+/**
+ * Стара вкладка з міткою наклейки, а не скан: сторінку відкрито не свіжим переходом (`isFreshPageLoad` — браузер
+ * відновив чи перезавантажив вкладку), і цю зупинку паспорт записав ще до цього завантаження сторінки. Друга умова
+ * відрізняє стару вкладку від людини, що оновила сторінку, яка не встигла завантажитись: її скан ще ніде не
+ * записано, і він рахується. Порівнюємо з початком завантаження, а не «чи є зупинка в паспорті»: цей самий скан
+ * дописує її туди, а питають про вкладку ще й після нього (stickerReturn.ts).
+ */
+export function isStaleStickerLoad(stopId: string): boolean {
+  if (isFreshPageLoad()) return false;
+  const stop = readStickerPassport()?.stops.find((s) => s.stopId === stopId);
+  return stop !== undefined && stop.first < pageLoadStartedAt();
 }
 
 /** Відповідь сервера на скан: номер пасажира (той самий для браузера, поки його не стерли) */

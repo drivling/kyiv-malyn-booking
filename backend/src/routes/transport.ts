@@ -398,10 +398,11 @@ export function createTransportRouter(deps: {
   });
 
   /**
-   * Публічний: відкриття табло з QR-наклейки (src/sticker-scans.ts). Body: { stopId, side: a|b|s, clientId?, occurredAt? }.
-   * Невідома зупинка — 404; повтор із того самого клієнта за 2 хв — 200 { counted: false }; так само не рахується
-   * інша зупинка з того самого браузера (clientId) раніше ніж за 2 хв після його попереднього скану — час скану з
-   * `occurredAt` (createStopHopGuard): ні в лічильник наклейки, ні в історію людини. З clientId відповідь несе
+   * Публічний: відкриття табло з QR-наклейки (src/sticker-scans.ts). Body: { stopId, side: a|b|s, clientId?,
+   * occurredAt?, sentAt? }. Невідома зупинка — 404; повтор із того самого клієнта за 2 хв — 200 { counted: false };
+   * так само не рахується інша зупинка з того самого браузера (clientId) раніше ніж за 2 хв після його попереднього
+   * скану — 200 { counted: false, hop: true }, час скану з `occurredAt` і `sentAt` (scanEventTime,
+   * createStopHopGuard): ні в лічильник наклейки, ні в історію людини. З clientId відповідь несе
    * `person` — номер пасажира й коротку історію (src/sticker-people.ts) для паспорта на телефоні; збій обліку людини
    * скан не ламає.
    */
@@ -420,7 +421,8 @@ export function createTransportRouter(deps: {
         res.status(404).json({ error: 'Unknown stop' });
         return;
       }
-      const hop = scan.clientId ? isStopHop(`${cityCode}|${scan.clientId}`, scan.stopId, scanEventTime(req.body, now().getTime())) : false;
+      const at = now().getTime();
+      const hop = scan.clientId ? isStopHop(`${cityCode}|${scan.clientId}`, scan.stopId, scanEventTime(req.body, at), at) : false;
       const person = async (): Promise<PassengerSummary | null> => {
         if (!scan.clientId) return null;
         try {
@@ -435,7 +437,7 @@ export function createTransportRouter(deps: {
       const repeat = hop || isRepeatScan(`${cityCode}|${clientKey(req.headers, req.ip)}|${scan.stopId}|${scan.side}`);
       if (!repeat) await prisma.stickerScan.create({ data: { ...scan, cityCode } });
       const p = await person();
-      res.status(repeat ? 200 : 201).json({ ok: true, counted: !repeat, ...(p ? { person: p } : {}) });
+      res.status(repeat ? 200 : 201).json({ ok: true, counted: !repeat, ...(hop ? { hop: true } : {}), ...(p ? { person: p } : {}) });
     } catch (e) {
       console.error('[POST /transport/sticker-scans]', e);
       res.status(500).json({ error: 'Failed to save sticker scan' });

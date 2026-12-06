@@ -9,7 +9,7 @@ import { flushOutbox, readOutbox } from '@/pwa/outbox';
 import { mockNavigationType } from '@/test/navigationType';
 import { isFreshPageLoad } from '@/utils/pageLoad';
 import { getKyivDateString } from './kyivTime';
-import { readStickerPassport } from './stickerPassport';
+import { isStaleStickerLoad, noteStickerScan, readStickerPassport } from './stickerPassport';
 import { noteStickerVisit, rememberStickerOrigin } from './stickerReturn';
 import { parseStickerCampaign, toReloadMark, useStickerScan } from './stickerScan';
 
@@ -63,10 +63,18 @@ describe('useStickerScan без мережі (Docs/transport-offline-writes-2026
 
     online = true;
     await flushOutbox();
-    // occurredAt — час скану на телефоні, а не час, коли запис нарешті пішов
+    // occurredAt — час скану на телефоні, sentAt — коли запис нарешті пішов: сервер бачить, скільки він чекав
     expect(posted).toEqual([
-      { stopId: 'st_0015', side: 'a', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/), occurredAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) },
+      {
+        stopId: 'st_0015',
+        side: 'a',
+        clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/),
+        occurredAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+        sentAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
+      },
     ]);
+    const [sent] = posted as Array<{ occurredAt: string; sentAt: string }>;
+    expect(Date.parse(sent.sentAt)).toBeGreaterThanOrEqual(Date.parse(sent.occurredAt));
     expect(readOutbox()).toEqual([]);
   });
 });
@@ -102,40 +110,84 @@ describe('useStickerScan — стара вкладка з міткою накл�
     return renderHook(() => useStickerScan(search), { wrapper });
   };
 
-  it('вкладку відновив чи перезавантажив браузер — не скан: ні запиту, ні паспорта, ні позначки сесії', async () => {
-    sessionStorage.clear();
-    localStorage.clear();
+  const DAY = 24 * 60 * 60 * 1000;
+  const catchScans = (reply: Record<string, unknown> = { ok: true, counted: true }, status = 201) => {
     const posted: unknown[] = [];
     server.use(
       http.post(`${TEST_API_URL}/transport/sticker-scans`, async ({ request }) => {
         posted.push(await request.json());
-        return HttpResponse.json({ ok: true, counted: true }, { status: 201 });
+        return HttpResponse.json(reply, { status });
       })
     );
+    return posted;
+  };
+
+  it('вкладку відновив чи перезавантажив браузер, а зупинку паспорт уже знає — не скан: ні запиту, ні паспорта, ні позначки сесії', async () => {
+    sessionStorage.clear();
+    localStorage.clear();
+    const posted = catchScans();
+    // людина сканувала цю наклейку вчора — вкладка лишилась
+    noteStickerScan({ stopId: 'st_0015', side: 'a' }, Date.now() - DAY);
     const search = 'utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a';
     for (const type of ['reload', 'back_forward'] as const) {
       mockNavigationType(type);
+      expect(isStaleStickerLoad('st_0015')).toBe(true);
       openBoard(search).unmount();
     }
     await new Promise((r) => setTimeout(r, 30));
     expect(posted).toEqual([]);
     expect(readOutbox()).toEqual([]);
-    expect(readStickerPassport()).toBeNull();
+    expect(readStickerPassport()?.scans).toBe(1);
     expect(sessionStorage.getItem('sticker-scan:st_0015-a')).toBeNull();
 
     // та сама адреса свіжим переходом (людина справді сканує наклейку) — рахується
     mockNavigationType('navigate');
+    expect(isStaleStickerLoad('st_0015')).toBe(false);
     openBoard(search);
     await waitFor(() => expect(posted).toHaveLength(1));
-    expect(readStickerPassport()?.scans).toBe(1);
+    expect(readStickerPassport()?.scans).toBe(2);
   });
 
-  it('відновлена вкладка не чіпає час візиту людини з наклейки — повернення порахує stickerReturn', () => {
+  it('перезавантаження, коли паспорт зупинки ще не знає, — скан: сторінка не встигла завантажитись першого разу', async () => {
+    sessionStorage.clear();
+    localStorage.clear();
+    const posted = catchScans();
+    mockNavigationType('reload');
+    // нова людина: паспорта ще нема
+    expect(isStaleStickerLoad('st_0015')).toBe(false);
+    openBoard('utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a');
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(readStickerPassport()).toMatchObject({ scans: 1, first: { stopId: 'st_0015', side: 'a' } });
+    // цей самий скан дописав зупинку — вкладка від того не стала «старою» (про неї ще спитає stickerReturn)
+    expect(isStaleStickerLoad('st_0015')).toBe(false);
+
+    // постійний пасажир на новій для нього зупинці — так само
+    noteStickerScan({ stopId: 'st_0019', side: 's' }, Date.now() - DAY);
+    expect(isStaleStickerLoad('st_0019')).toBe(true);
+    expect(isStaleStickerLoad('st_0044')).toBe(false);
+  });
+
+  it('стара вкладка не чіпає час візиту людини з наклейки — повернення порахує stickerReturn', () => {
     const hourAgo = Date.now() - 60 * 60 * 1000;
     rememberStickerOrigin({ stopId: 'st_0019', side: 's' }, hourAgo);
+    noteStickerScan({ stopId: 'st_0015', side: 'a' }, Date.now() - DAY);
     mockNavigationType('reload');
     openBoard('utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a');
     expect(noteStickerVisit()).toMatchObject({ stopId: 'st_0019', side: 's' });
+  });
+
+  it('сервер відсіяв скан як стрибок між зупинками — зупинка з паспорта зникає, номер пасажира лишається', async () => {
+    sessionStorage.clear();
+    localStorage.clear();
+    noteStickerScan({ stopId: 'st_0019', side: 's' }, Date.now() - DAY);
+    const before = readStickerPassport();
+    const posted = catchScans({ ok: true, counted: false, hop: true, person: { number: 346, scans: 20, stops: 3, firstStopId: 'st_0019', firstAt: '2026-10-31T10:00:00.000Z', isNew: false } }, 200);
+    openBoard('utm_source=sticker&utm_medium=qr&utm_campaign=st_0015-a');
+    // до відповіді сервера скан у паспорті є (офлайн він там і лишиться)
+    expect(readStickerPassport()?.stops.map((s) => s.stopId)).toEqual(['st_0019', 'st_0015']);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    await waitFor(() => expect(readStickerPassport()?.number).toBe(346));
+    expect(readStickerPassport()).toEqual({ ...before, number: 346 });
   });
 });
 

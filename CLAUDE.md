@@ -815,12 +815,16 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   → `StickerScan` table, `backend/src/sticker-scans.ts`), then rewrites `utm_source=sticker` to
   `utm_source=reload` (router replace with state `{ gaSkip: true }`, which `GoogleAnalyticsTracker` doesn't
   count as a page_view) so a tab the browser restores later is not a new scan but a `reload / qr` source in GA.
-  A scan is counted only on a fresh page load (`isFreshPageLoad`, `src/utils/pageLoad.ts`: navigation type not `reload` /
-  `back_forward`) — an old tab that kept `utm_source=sticker` and is reloaded or restored by the browser sends no scan,
-  plays no video and is a `reload` return instead; and the server answers `{ counted: false }` to another stop from the
-  same `clientId` sooner than 2 min after that browser's previous scan (`createStopHopGuard`, times from the body's
-  `occurredAt`, so a queued offline scan flushed together with a live one is not a hop). One old sticker address opened
-  from history as a fresh navigation still counts. Details: `Docs/stop-stickers.md`, «Стара вкладка — не скан».
+  An old tab is not a scan (`isStaleStickerLoad`, `stickerPassport.ts`): the page was reloaded or restored by the browser
+  (`isFreshPageLoad`, `src/utils/pageLoad.ts`: navigation type `reload` / `back_forward`) **and** the passport already
+  held that stop before this page load — it sends no scan, plays no video and is a `reload` return instead. A reload on
+  a stop the passport does not know is a scan (the person refreshed a page that had not loaded). The server answers
+  `{ counted: false, hop: true }` to another stop from the same `clientId` sooner than 2 min from any of that browser's
+  recent scans (`createStopHopGuard` keeps the last 6, counted or not, so A, B, B is a hop too); scan time is
+  `scanEventTime`: `sentAt − occurredAt` from the body = how long the scan waited in the outbox, whatever the phone's
+  clock says, so a queued offline scan flushed together with a live one is not a hop. On `hop` the board takes the scan
+  back out of the passport (`undoStickerScan`); the GA / Meta event and the video have already happened. One old sticker
+  address opened from history as a fresh navigation still counts. Details: `Docs/stop-stickers.md`, «Стара вкладка — не скан».
   Scans carry an anonymous browser id (`src/analytics/visitorId.ts`, also used by «Факт прибуття»); the
   browser remembers the first sticker and, when that person opens the site again after ≥ 30 min,
   `stickerReturn.ts` posts `POST /transport/sticker-returns` (`StickerReturn`, `via: reload | tab | direct`) —
