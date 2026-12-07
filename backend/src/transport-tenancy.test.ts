@@ -14,6 +14,8 @@ import { kyivClock } from './arrival-reports';
 import { ensureInitialTransportRevision } from './transport-revisions';
 import { DEFAULT_TRANSPORT_CITY, parseTransportCity } from './transport-city';
 import { TRANSPORT_MODELS, createTransportTestStore, type StoreCall, type StoreRow, type TransportTestStore } from './transport-test-store';
+import { createRidesSettings } from './rides/settings';
+import { createRides } from './rides/store';
 
 const ADMIN = 'tenancy-test-password';
 const auth = { Authorization: adminAuthToken(ADMIN) };
@@ -57,6 +59,8 @@ function korostenRows(): Record<string, StoreRow[]> {
     stickerPerson: [{ cityCode, id: 9001, clientId: 'kkkk-1111-kkkk', firstStopId: 'st_1001', firstSide: 'a', firstAt: new Date(), lastStopId: 'st_1001', lastSide: 'a', lastAt: new Date(), scans: 1, stopIds: ['st_1001'], scanDays: 1, lastScanDay: null, returns: 1, lastReturnAt: null, teaserAt: null }],
     transportArrivalReport: [{ cityCode, id: 9001, kind: 'arrived', routeId: 'k1', tripId: 'k1-01', direction: 'there', stopId: 'st_1001', serviceDate: kyivClock(new Date()).date, scheduledTime: '06:30', actualTime: '06:31', delayMin: 1, waitedMin: null, source: 'route', clientId: null, clientEventId: null, createdAt: new Date() }],
     transportVehiclePosition: [{ cityCode, id: 9001, vehicleId: '863071012345678', plate: 'АМ 2298 ЕК', routeNo: '2Б', at: new Date('2026-11-17T07:59:45Z'), lat: 50.96, lng: 28.65, speed: 0, satellites: 9, createdAt: new Date() }],
+    transportRide: [{ cityCode, id: 9001, clientId: 'kkkk-1111-kkkk', clientRideId: 'ride-9001-kkkk', personId: null, secret: 'c'.repeat(32), routeId: 'k1', routeNo: '1', plan: {}, consentVersion: 'rides-2026-12', status: 'active', phase: 'waiting', startedAt: new Date(), version: 0, fixCount: 1, stopsCounted: 0 }],
+    transportRideFix: [{ cityCode, id: 9001, rideId: 9001, deviceAt: new Date(), lat: 50.95, lng: 28.64, accuracy: 6, sentAt: null, receivedAt: new Date() }],
   };
 }
 
@@ -129,6 +133,24 @@ test('кожен запит до транспортних таблиць нес�
   await request(app).delete(`/admin/transport/arrival-reports/${store.tables.transportArrivalReport[0].id}`).set(auth).expect(200);
   assert.ok(reports);
   await ensureInitialTransportRevision(store.prisma);
+  // «Маячок»: поїздка від старту до завершення, адмінка й сторож
+  await request(app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true } }).expect(200);
+  await request(app).get('/transport/rides/config?clientId=abcd-1234-efgh').expect(200);
+  const started = (await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '2', stopId: 'st_0001', consent: true }).expect(201)).body;
+  const rideKey = { rideId: started.ride.rideId, secret: started.secret };
+  const fixAt = Date.now();
+  await request(app).post('/transport/rides/points').send({ ...rideKey, sentAt: fixAt, fixes: [{ t: fixAt - 2000, lat: 50.77, lng: 29.24, acc: 6 }, { t: fixAt - 1000, lat: 50.7701, lng: 29.2402, acc: 6 }] }).expect(200);
+  await request(app).get(`/admin/transport/rides/${rideKey.rideId}`).set(auth).expect(200);
+  // нова поїздка того самого браузера завершує попередню
+  await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0002-bbbb', routeId: '2', consent: true }).expect(201);
+  const ended = (await request(app).post('/transport/rides/end').send(rideKey).expect(200)).body;
+  assert.equal(ended.ride.status, 'ended');
+  const rideList = (await request(app).get('/admin/transport/rides').set(auth).expect(200)).body;
+  assert.equal(rideList.rides.length, 2);
+  await request(app).get(`/admin/transport/rides/${rideKey.rideId}`).set(auth).expect(200);
+  const rides = createRides({ prisma: store.prisma, settings: createRidesSettings(store.prisma) });
+  await rides.watch(new Date(Date.now() + 3 * 3600_000 + 60_000));
+  assert.ok(store.tables.transportRide.every((row) => row.status === 'ended'));
 
   const transportCalls = store.calls.filter((c) => (TRANSPORT_MODELS as readonly string[]).includes(c.model));
   assert.ok(transportCalls.length > 40, `calls: ${transportCalls.length}`);
@@ -177,6 +199,17 @@ test('рядки іншого міста не видно в Малині й не
 
   // Скан зупинки Коростеня без city — це запит до Малина, там такої зупинки нема
   await request(withKorosten.app).post('/transport/sticker-scans').send({ stopId: 'st_1001', side: 'a' }).expect(404);
+
+  // Поїздка Коростеня: у Малині її не видно, і малинським запитом у неї не дописати
+  assert.deepEqual((await request(withKorosten.app).get('/admin/transport/rides').set(auth).expect(200)).body.rides, []);
+  await request(withKorosten.app).get('/admin/transport/rides/9001').set(auth).expect(404);
+  const foreign = { rideId: 9001, secret: 'c'.repeat(32), fixes: [{ t: Date.now(), lat: 50.95, lng: 28.64 }] };
+  await request(withKorosten.app).post('/transport/rides/points').send(foreign).expect(404);
+  await request(withKorosten.app).post('/transport/rides/end').send(foreign).expect(404);
+  assert.equal(tables.transportRideFix.length, 1);
+  assert.equal(tables.transportRide.find((row) => row.id === 9001)?.status, 'active');
+  // а в самому Коростені — адмін бачить
+  assert.equal((await request(withKorosten.app).get('/admin/transport/rides?city=Korosten').set(auth).expect(200)).body.rides.length, 1);
 });
 
 test('?city=: неопубліковане місто бачить лише адмін; відкриті дані іншого міста закриті', async () => {

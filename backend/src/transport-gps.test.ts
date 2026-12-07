@@ -6,7 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createApp } from './create-app';
 import { adminAuthToken } from './middleware/require-admin';
 import { createTransportTestStore } from './transport-test-store';
-import { kyivLocalToUtc, listGpsPositions, parseGpsFeed, parseGpsRange, recordGpsPositions } from './transport-gps';
+import { kyivLocalToUtc, listGpsPointsSince, listGpsPositions, parseGpsFeed, parseGpsRange, recordGpsPositions } from './transport-gps';
 
 const row = (over: Record<string, unknown> = {}) => ({
   imei: '863071012345678',
@@ -120,4 +120,29 @@ test('listGpsPositions + GET /admin/transport/gps: лише місто запи�
   assert.equal(res.headers['cache-control'], 'private, no-store');
   assert.deepEqual(res.body.positions.map((p: { vehicleId: string }) => p.vehicleId), ['a', 'a']);
   await request(app).get('/admin/transport/gps?city=Korosten&from=x').set({ Authorization: adminAuthToken('gps-test') }).expect(400);
+});
+
+test('точки пасажирів (`source: rider`) не потрапляють у вибірки трекерів і не чистяться циклом фіду', async () => {
+  const at = (iso: string) => new Date(iso);
+  const base = { cityCode: 'Korosten', plate: '', routeNo: '2Б', lat: 50.96, lng: 28.65, speed: 20, satellites: null };
+  const store = createTransportTestStore({
+    transportVehiclePosition: [
+      { ...base, id: 1, vehicleId: 'tracker', plate: 'АМ 2298 ЕК', at: at('2026-11-17T07:00:00Z'), satellites: 9 },
+      { ...base, id: 2, vehicleId: 'ride:7', at: at('2026-11-17T07:00:10Z'), source: 'rider', rideId: 7, accuracy: 8 },
+      // стара точка пасажира: її термін рахує сторож поїздок, а не цикл фіду
+      { ...base, id: 3, vehicleId: 'ride:3', at: at('2026-10-01T07:00:00Z'), source: 'rider', rideId: 3, accuracy: 12 },
+      { ...base, id: 4, vehicleId: 'old-tracker', at: at('2026-10-01T07:00:00Z') },
+    ],
+  });
+  const prisma = store.prisma as unknown as PrismaClient;
+  const range = { from: at('2026-11-17T00:00:00Z'), to: at('2026-11-17T08:00:00Z') };
+  assert.deepEqual((await listGpsPositions(prisma, { cityCode: 'Korosten', ...range })).positions.map((p) => p.vehicleId), ['tracker']);
+  assert.deepEqual((await listGpsPointsSince(prisma, { cityCode: 'Korosten', since: at('2026-09-01T00:00:00Z') })).map((p) => p.vehicleId), ['old-tracker', 'tracker']);
+
+  const now = new Date('2026-11-17T08:01:00Z');
+  const result = await recordGpsPositions(prisma, { fetchText: async () => JSON.stringify([row()]), now: () => now, feeds: [{ cityCode: 'Korosten', url: 'x' }] });
+  assert.deepEqual(result, [{ cityCode: 'Korosten', received: 1, inserted: 1, deleted: 1 }]);
+  const left = store.tables.transportVehiclePosition;
+  assert.deepEqual(left.map((p) => p.vehicleId).sort(), ['863071012345678', 'ride:3', 'ride:7', 'tracker']);
+  assert.equal(left.find((p) => p.vehicleId === '863071012345678')?.source, 'feed');
 });

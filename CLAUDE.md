@@ -636,6 +636,7 @@ manual runs. Details and rules: `RAILWAY_CRON_REMINDERS.md`.
 | Watch external timetable sources (Korosten council page, data.gov.ua sets) → admin-chat alert on change | `TRANSPORT_SOURCE_WATCH_INTERVAL_MIN` (360) | `transport-source-watch.ts` |
 | Copy site events (sticker scans/returns, «Доведе» ad views, arrival reports — rows with the anonymous browser id) into the unified people base `PeopleVisitor/PeopleIdentity/PeopleEvent` by id cursor `PeopleSyncCursor`; the first run backfills history (`Docs/people.md`; LiveShop posts its events to signed `POST /people/events`, `PEOPLE_INGEST_SECRET`) | `PEOPLE_SYNC_INTERVAL_MIN` (1) | `people/sync.ts` |
 | Record city-transport GPS tracks from the Korosten council feed into `TransportVehiclePosition` (30-day retention; admin-only `GET /admin/transport/gps`; run times between stops from those tracks against our segments — pure `transport-gps-times.ts`, `GET /admin/transport/gps/run-times?city=&days=`, card «Час у дорозі за GPS» on `/admin/route-schedule`, read-only) | `TRANSPORT_GPS_INTERVAL_MIN` (1), `TRANSPORT_GPS_RETENTION_DAYS` (30) | `transport-gps.ts` |
+| «Маячок» watchdog: finishes stuck ride finalizations, ends rides with no batches (`silentSec + lateBatchSec`), too long or superseded, deletes raw fixes of rides that are over and rider positions older than `TRANSPORT_GPS_RETENTION_DAYS` | `TRANSPORT_RIDES_WATCH_INTERVAL_MIN` (1) | `rides/store.ts` `watch` |
 | Elektrichkas from the SW Railway timetable (swrailway.gov.ua, line Kyiv – Teteriv – Korosten): one `Schedule` row per train per city pair (Kyiv ↔ Malyn / Korosten, Malyn ↔ Korosten) — adds, updates, removes its own rows, changes → admin chat; manual `POST /schedules/eltrain-sync` (`dryRun`, `force`, `pages`) | `ELTRAIN_SYNC_INTERVAL_MIN` (360) | `eltrain-sync.ts` |
 | Lviv city transport from the owner's GTFS (`LVIV_GTFS_URL`, default track.ua-gis.com): conditional GET, writes the `Lviv` dataset only when its fingerprint changed (journal `source: 'gtfs'`, admin chat), broken archive → nothing written; manual `POST /admin/transport/gtfs-sync { city: 'Lviv', dryRun?, force? }` | `LVIV_GTFS_INTERVAL_MIN` (360) | `lviv-gtfs-sync.ts` |
 | «Доведе» step 8г: Kyiv KPT live vehicle positions (GTFS-RT, `KYIV_GTFS_RT_URL` — Railway only, never committed; own protobuf reader `gtfs-rt.ts`, no plates) → visits near the route's control points (`dovede/kyiv-kpt-passes.ts`, ≤ 150 m, arrival / departure) in `KyivKptPass` (no raw points); report «GPS vs our timetable» between control points (`kyiv-kpt-gps-times.ts`) and the last tick at `GET /admin/dovede/kyiv/gps?days=` | `KYIV_GPS_INTERVAL_MIN` (1), `KYIV_GPS_RETENTION_DAYS` (30) | `dovede/kyiv-kpt-gps.ts` |
@@ -860,7 +861,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phase 1 of 6 built: the pure core, no table, endpoint or page yet** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1 and 2а built: the pure core and the ride server; no page yet, switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -878,6 +879,23 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`transport-chains.ts`, also used by `buildRunTimes`), `kyiv-time.ts` (the one place for Kyiv clock helpers) and
   `service-calendar.ts` (the site's `tripRunsOn` rule on the server). The back slack of the matcher must not be smaller
   than the projection gap (both 40 m): stops are modelled as 9 m pockets off the road axis.
+  The server (phase 2а): `rides/session.ts` (pure: request parsers, `computeRide`, `rideView`), `rides/settings.ts`
+  (setting `transport.rides` in `SiteSetting`, 30 s cache: `enabled` — off by default, `access` `testers` | `phone`,
+  `testers` phones, `cities`, `session`, plus the core thresholds; `GET` / `PUT /admin/transport/rides/settings`, a key the
+  parser would drop → 400), `rides/store.ts` (`createRides`) and `routes/transport-rides.ts`: `GET /transport/rides/config`
+  (also the kill switch), `POST /transport/rides` (idempotent by `clientId + clientRideId`, returns the ride secret),
+  `/transport/rides/points`, `/transport/rides/end` (ride id and secret in the body, never in the path); admin
+  `GET /admin/transport/rides`, `/admin/transport/rides/:id`. **No state in memory:** every batch is appended to
+  `TransportRideFix` (phone time `deviceAt` + the batch's `sentAt` / `receivedAt`, never a corrected time) and the ride is
+  recomputed from all its fixes, then written with `updateMany … WHERE version = …`; the loser re-reads. A batch that brings
+  fixes is judged as of its last fix (`flushing`: buffered points arrive in several batches), an empty one as of now.
+  Finalization is a claim and repeatable: `active` → `finalizing` (frozen summary + thinned track in the row) → rider
+  positions into `TransportVehiclePosition` (`source: 'rider'`, `vehicleId: ride:<id>`) → `ended` → raw fixes deleted; the
+  watchdog (`rides.watch`, job below) finishes stuck ones, ends silent / too long / superseded rides and deletes old rider
+  positions. Raw fixes exist only while the ride lasts; the stored track runs from boarding to the place reached by
+  vehicle. Tracker reads and the feed's cleanup filter `source: 'feed'` (`GPS_SOURCE_FEED`) — keep that filter in any new
+  read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates). Not done yet: people
+  event and reward at finalization, rides in person erase / archive / export (phase 4, before participation opens).
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

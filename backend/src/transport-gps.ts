@@ -15,6 +15,12 @@ export interface GpsFeedDef {
   url: string;
 }
 
+/**
+ * `TransportVehiclePosition.source`: точки фіду трекерів. Поруч у таблиці лежать точки пасажирів (`rider`, «Маячок» —
+ * rides/store.ts); усі читання й чищення тут беруть лише фід, інакше поїздки потрапили б у звіти про автобуси.
+ */
+export const GPS_SOURCE_FEED = 'feed';
+
 export const GPS_FEEDS: GpsFeedDef[] = [{ cityCode: 'Korosten', url: 'https://www.korosten-rada.gov.ua/transport_korosten.json' }];
 
 export interface GpsPosition {
@@ -109,12 +115,13 @@ export async function recordGpsPositions(prisma: PrismaClient, deps: GpsRecordDe
       );
       const created = positions.length
         ? await prisma.transportVehiclePosition.createMany({
-            data: positions.map((p) => ({ cityCode: feed.cityCode, ...p })),
+            data: positions.map((p) => ({ cityCode: feed.cityCode, source: GPS_SOURCE_FEED, ...p })),
             skipDuplicates: true,
           })
         : { count: 0 };
+      // лише точки фіду: точки пасажирів («Маячок») чистить сторож поїздок (rides/store.ts)
       const removed = await prisma.transportVehiclePosition.deleteMany({
-        where: { cityCode: feed.cityCode, at: { lt: new Date(now.getTime() - retentionMs) } },
+        where: { cityCode: feed.cityCode, source: GPS_SOURCE_FEED, at: { lt: new Date(now.getTime() - retentionMs) } },
       });
       results.push({ cityCode: feed.cityCode, received: positions.length, inserted: created.count, deleted: removed.count });
     } catch (e) {
@@ -149,7 +156,7 @@ export async function listGpsPointsSince(
   opts: { cityCode: string; since: Date },
 ): Promise<Array<{ vehicleId: string; routeNo: string; at: Date; lat: number; lng: number; speed: number }>> {
   return prisma.transportVehiclePosition.findMany({
-    where: { cityCode: opts.cityCode, at: { gte: opts.since } },
+    where: { cityCode: opts.cityCode, source: GPS_SOURCE_FEED, at: { gte: opts.since } },
     orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
     take: 300_000,
     select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true },
@@ -168,7 +175,7 @@ export async function listGpsPositions(
   truncated: boolean;
 }> {
   const rows = await prisma.transportVehiclePosition.findMany({
-    where: { cityCode: opts.cityCode, at: { gte: opts.from, lt: opts.to }, ...(opts.routeNo ? { routeNo: opts.routeNo } : {}) },
+    where: { cityCode: opts.cityCode, source: GPS_SOURCE_FEED, at: { gte: opts.from, lt: opts.to }, ...(opts.routeNo ? { routeNo: opts.routeNo } : {}) },
     orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
     take: GPS_EXPORT_LIMIT + 1,
     select: { vehicleId: true, plate: true, routeNo: true, at: true, lat: true, lng: true, speed: true },

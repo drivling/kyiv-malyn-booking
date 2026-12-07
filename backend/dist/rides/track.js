@@ -128,7 +128,7 @@ function prepare(fixes, cfg, until) {
         const last = pts[pts.length - 1];
         if (last && f.t - last.t < cfg.minStepSec * 1000)
             continue;
-        pts.push({ t: f.t, lat: f.lat, lng: f.lng });
+        pts.push({ t: f.t, lat: f.lat, lng: f.lng, acc: f.accuracy != null && Number.isFinite(f.accuracy) ? f.accuracy : null });
     }
     return { pts, silentCut, firstSeen: end ? valid[0].t : null, lastSeen: end ? valid[end - 1].t : null };
 }
@@ -663,7 +663,7 @@ function matchRide(plan, fixes, opts) {
             continue;
         const p = pts[nodes[k].i];
         const speed = speedUntil(view, k, cfg.speedWindowSec, b) ?? speedFrom(view, k, cfg.speedWindowSec) ?? 0;
-        track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h) });
+        track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h), accuracy: p.acc ?? null });
     }
     const tailNode = nodes[e];
     const tailPt = pts[tailNode.i];

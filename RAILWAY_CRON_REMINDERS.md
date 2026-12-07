@@ -241,6 +241,15 @@ Telethon-spawn немає. Курсор — той самий `TelegramFetchStat
 лише логується. Читання — лише адмінка: `GET /admin/transport/gps?city=Korosten&from=&to=&route=`. Навіщо й що з ними
 робимо — `Docs/korosten-gps-tracks-2026-11.md`.
 
+## Сторож поїздок («Маячок»)
+
+`backend/src/rides/store.ts` (`watch`), таймер кожні `TRANSPORT_RIDES_WATCH_INTERVAL_MIN` хв (за замовч. **1**, `0` —
+вимкнено; перший запуск через 45 с після старту). Доробляє завершення поїздок, що застрягли довше 2 хв; завершує
+поїздки, від яких немає пакетів довше за `silentSec + lateBatchSec` (15 хв), задовгі й зайві (у людини лишається
+новіша); видаляє сирі точки поїздок, що вже не тривають, і раз на годину — точки пасажирів у
+`TransportVehiclePosition` (`source = 'rider'`), старші за `TRANSPORT_GPS_RETENTION_DAYS`. Поки поїздки вимкнено
+(`transport.rides`, типово), тік — кілька порожніх запитів. План — `Docs/transport-rides-roadmap.md`.
+
 
 ## Міський транспорт Львова з GTFS
 

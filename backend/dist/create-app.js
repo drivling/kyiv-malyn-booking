@@ -37,6 +37,7 @@ const passenger_gift_1 = require("./routes/passenger-gift");
 const site_settings_1 = require("./routes/site-settings");
 const admin_notification_settings_1 = require("./routes/admin-notification-settings");
 const transport_1 = require("./routes/transport");
+const transport_rides_1 = require("./routes/transport-rides");
 const request_timing_1 = require("./middleware/request-timing");
 const telegram_user_session_1 = require("./telegram-user-session");
 const require_admin_1 = require("./middleware/require-admin");
@@ -84,6 +85,8 @@ function createApp(deps) {
             }
         },
         credentials: true,
+        // відповідь на OPTIONS браузер памʼятає 10 хв: пакет точок «Маячка» щоп'ятнадцять секунд не тягне зайвий запит
+        maxAge: 600,
     };
     app.use((0, request_timing_1.requestTiming)());
     // gzip для JSON (каталоги/оголошення стискаються в 5–10×); маленькі відповіді не чіпаємо
@@ -141,6 +144,8 @@ function createApp(deps) {
         ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
         ...(deps.now ? { now: deps.now } : {}),
     }));
+    // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
+    app.use((0, transport_rides_1.createTransportRidesRouter)({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}) }));
     // Глобальний обробник помилок — завжди повертаємо JSON
     app.use((err, _req, res, _next) => {
         console.error('❌ Unhandled error:', err);

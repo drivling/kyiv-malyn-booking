@@ -6,7 +6,9 @@ exports.recomputeVisitors = recomputeVisitors;
 exports.recordPeopleEvents = recordPeopleEvents;
 exports.linkIdentities = linkIdentities;
 exports.linkPhone = linkPhone;
+exports.phonePersonOf = phonePersonOf;
 const telegram_1 = require("../telegram");
+const telegram_contact_1 = require("../telegram-contact");
 const isUniqueViolation = (e) => e?.code === 'P2002';
 const identityKey = (i) => `${i.source}\u0000${i.externalId}`;
 /** Номер телефону для бази: 380XXXXXXXXX, інакше null (короткі, іноземні й сміття не беремо) */
@@ -201,4 +203,22 @@ async function linkPhone(db, identity, rawPhone, name) {
             console.warn(`👥 Людина ${visitorId}: уже привʼязана до Person ${current.personId}, номер належить Person ${person.id}`);
     }
     return visitorId;
+}
+/**
+ * Людина з номером за анонімним id браузера сайту — лише читання (нічого не створює й не зливає): ідентифікатор
+ * `web` → людина бази → її Person. null — браузер невідомий, номера не лишав, номер заблоковано (архів) або він
+ * технічний. Для доступу до «Маячка» (rides/store.ts): у поїздці зберігається саме `personId`, бо номер людини
+ * бази (PeopleVisitor.id) міняється при злитті.
+ */
+async function phonePersonOf(db, clientId) {
+    const identity = await db.peopleIdentity.findUnique({ where: { source_externalId: { source: 'web', externalId: clientId } }, select: { visitorId: true } });
+    if (!identity)
+        return null;
+    const visitor = await db.peopleVisitor.findUnique({ where: { id: identity.visitorId }, select: { personId: true } });
+    if (visitor?.personId == null)
+        return null;
+    const person = await db.person.findUnique({ where: { id: visitor.personId }, select: { id: true, phoneNormalized: true, phoneBlockedAt: true } });
+    if (!person || person.phoneBlockedAt || !/^380\d{9}$/.test(person.phoneNormalized) || (0, telegram_contact_1.isTechnicalPlaceholderPhone)(person.phoneNormalized))
+        return null;
+    return { personId: person.id, phone: person.phoneNormalized };
 }

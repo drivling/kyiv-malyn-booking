@@ -1,12 +1,15 @@
 "use strict";
 /**
- * «Маячок» (Docs/transport-rides-roadmap.md): типові пороги ядра й розбір майбутнього налаштування `transport.rides`
- * (`SiteSetting`, фаза 2а). Чистий модуль: нічого не читає й не пише. Усе, чого в налаштуванні немає або що поза
- * межами, лишається типовим — зіпсований запис не може зламати розрахунок.
+ * «Маячок» (Docs/transport-rides-roadmap.md): типові пороги ядра й розбір налаштування `transport.rides`
+ * (`SiteSetting`, читає й пише `rides/settings.ts`). Чистий модуль: нічого не читає й не пише. Усе, чого в налаштуванні
+ * немає або що поза межами, лишається типовим — зіпсований запис не може зламати розрахунок. `checkRidesSetting` —
+ * перевірка перед записом з адмінки: каже, які ключі не пройшли б розбір.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
+exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.RIDE_CITIES_MAX = exports.RIDE_TESTERS_MAX = exports.DEFAULT_SESSION = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
+exports.testerPhone = testerPhone;
 exports.parseRidesConfig = parseRidesConfig;
+exports.checkRidesSetting = checkRidesSetting;
 exports.DEFAULT_MATCH = {
     maxAccuracyM: 60,
     offLineM: 60,
@@ -61,8 +64,20 @@ exports.DEFAULT_REWARD = {
     dailyLimit: 2,
     monthlyBudget: null,
 };
+exports.DEFAULT_SESSION = {
+    sendEverySec: 15,
+    maxRideSec: 3 * 3600,
+    maxFixes: 3000,
+    lateBatchSec: 600,
+};
+exports.RIDE_TESTERS_MAX = 50;
+exports.RIDE_CITIES_MAX = 20;
 exports.DEFAULT_RIDES_CONFIG = {
     enabled: false,
+    access: 'testers',
+    testers: [],
+    cities: ['Malyn'],
+    session: exports.DEFAULT_SESSION,
     publicDelays: false,
     publicUnscheduled: false,
     unscheduledConfidence: 'two_stops',
@@ -118,6 +133,12 @@ const ESTIMATE_LIMITS = {
     liveSec: [15, 600],
     recentSec: [60, 3600],
 };
+const SESSION_LIMITS = {
+    sendEverySec: [5, 120],
+    maxRideSec: [600, 12 * 3600],
+    maxFixes: [200, 20000],
+    lateBatchSec: [0, 3600],
+};
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 function numbers(defaults, limits, raw) {
     const src = obj(raw);
@@ -171,6 +192,42 @@ function reward(raw) {
     }
     return out;
 }
+/** Номер тестера: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
+function testerPhone(raw) {
+    if (typeof raw !== 'string' && typeof raw !== 'number')
+        return null;
+    const d = String(raw).replace(/\D/g, '');
+    if (/^0\d{9}$/.test(d))
+        return `38${d}`;
+    return /^380\d{9}$/.test(d) ? d : null;
+}
+function testers(raw) {
+    if (!Array.isArray(raw) || raw.length > exports.RIDE_TESTERS_MAX)
+        return null;
+    const out = [];
+    for (const item of raw) {
+        const phone = testerPhone(item);
+        if (!phone)
+            return null;
+        if (!out.includes(phone))
+            out.push(phone);
+    }
+    return out;
+}
+function cities(raw) {
+    if (!Array.isArray(raw) || raw.length > exports.RIDE_CITIES_MAX)
+        return null;
+    const out = [];
+    for (const item of raw) {
+        if (typeof item !== 'string' || !/^[A-Za-z]{2,30}$/.test(item))
+            return null;
+        if (!out.includes(item))
+            out.push(item);
+    }
+    return out;
+}
+const isAccess = (v) => v === 'testers' || v === 'phone';
+const isConfidence = (v) => v === 'off' || v === 'two_stops' || v === 'immediate';
 /** Значення налаштування `transport.rides` (будь-що, і зіпсоване теж) → повна конфігурація */
 function parseRidesConfig(raw) {
     const src = obj(raw);
@@ -187,12 +244,96 @@ function parseRidesConfig(raw) {
         estimate.recentSec = estimate.liveSec;
     return {
         enabled: src.enabled === true,
+        access: isAccess(src.access) ? src.access : exports.DEFAULT_RIDES_CONFIG.access,
+        testers: testers(src.testers) ?? [...exports.DEFAULT_RIDES_CONFIG.testers],
+        cities: cities(src.cities) ?? [...exports.DEFAULT_RIDES_CONFIG.cities],
+        session: numbers(exports.DEFAULT_SESSION, SESSION_LIMITS, src.session),
         publicDelays: src.publicDelays === true,
         publicUnscheduled: src.publicUnscheduled === true,
-        unscheduledConfidence: confidence === 'off' || confidence === 'two_stops' || confidence === 'immediate' ? confidence : exports.DEFAULT_RIDES_CONFIG.unscheduledConfidence,
+        unscheduledConfidence: isConfidence(confidence) ? confidence : exports.DEFAULT_RIDES_CONFIG.unscheduledConfidence,
         match,
         bind,
         estimate,
         reward: reward(src.reward),
     };
+}
+/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами) */
+function badNumbers(group, limits, raw) {
+    if (raw === undefined)
+        return [];
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return [group];
+    const bad = [];
+    for (const [key, value] of Object.entries(raw)) {
+        const range = limits[key];
+        if (!range || typeof value !== 'number' || !Number.isFinite(value) || value < range[0] || value > range[1])
+            bad.push(`${group}.${key}`);
+    }
+    return bad;
+}
+/**
+ * Перевірка значення `transport.rides` перед записом з адмінки: шляхи ключів, які розбір мовчки відкинув би.
+ * Порожній список — значення можна зберігати як є (чого в ньому немає, те типове).
+ */
+function checkRidesSetting(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return ['(значення має бути обʼєктом)'];
+    const src = raw;
+    const bad = [];
+    for (const key of Object.keys(src)) {
+        const value = src[key];
+        if (key === 'enabled' || key === 'publicDelays' || key === 'publicUnscheduled') {
+            if (typeof value !== 'boolean')
+                bad.push(key);
+        }
+        else if (key === 'access') {
+            if (!isAccess(value))
+                bad.push(key);
+        }
+        else if (key === 'unscheduledConfidence') {
+            if (!isConfidence(value))
+                bad.push(key);
+        }
+        else if (key === 'testers') {
+            if (!testers(value))
+                bad.push(key);
+        }
+        else if (key === 'cities') {
+            if (!cities(value))
+                bad.push(key);
+        }
+        else if (key === 'session')
+            bad.push(...badNumbers(key, SESSION_LIMITS, value));
+        else if (key === 'match')
+            bad.push(...badNumbers(key, MATCH_LIMITS, value));
+        else if (key === 'bind')
+            bad.push(...badNumbers(key, BIND_LIMITS, value));
+        else if (key === 'estimate')
+            bad.push(...badNumbers(key, ESTIMATE_LIMITS, value));
+        else if (key === 'reward') {
+            const r = obj(value);
+            if (!value || typeof value !== 'object' || Array.isArray(value))
+                bad.push(key);
+            for (const sub of Object.keys(r)) {
+                if (sub === 'tiers') {
+                    if (!rewardTiers(r.tiers))
+                        bad.push('reward.tiers');
+                }
+                else if (sub === 'dailyLimit') {
+                    if (typeof r.dailyLimit !== 'number' || !Number.isInteger(r.dailyLimit) || r.dailyLimit < 0 || r.dailyLimit > 50)
+                        bad.push('reward.dailyLimit');
+                }
+                else if (sub === 'monthlyBudget') {
+                    const m = r.monthlyBudget;
+                    if (m !== null && (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 1000000))
+                        bad.push('reward.monthlyBudget');
+                }
+                else
+                    bad.push(`reward.${sub}`);
+            }
+        }
+        else
+            bad.push(key);
+    }
+    return bad;
 }

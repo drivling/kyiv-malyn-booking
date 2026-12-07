@@ -38,6 +38,9 @@ import { createSiteSettingsRouter } from './routes/site-settings';
 import type { DovedeAccessConfig } from './dovede/access';
 import { createAdminNotificationSettingsRouter } from './routes/admin-notification-settings';
 import { createTransportRouter } from './routes/transport';
+import { createTransportRidesRouter } from './routes/transport-rides';
+import type { Rides } from './rides/store';
+import type { RidesSettings } from './rides/settings';
 import type { SourceWatchDeps } from './transport-source-watch';
 import type { LvivGtfsSync } from './lviv-gtfs-sync';
 import { requestTiming } from './middleware/request-timing';
@@ -84,6 +87,8 @@ export type CreateAppDeps = {
   metaSend?: MetaSender | null;
   /** Повідомлення власнику про подарунок пасажирові № 1000 (routes/passenger-gift.ts); не задано — адмін-чат бота. Тести підставляють свій */
   notifyPassengerGift?: (html: string) => Promise<boolean>;
+  /** «Маячок» (rides/store.ts, rides/settings.ts): ті самі обʼєкти, що в сторожа поїздок (index.ts); немає — роутер створить свої */
+  rides?: { rides: Rides; settings: RidesSettings };
 };
 
 // Маркер версії коду — змінити при оновленні, щоб у логах Railway було видно новий деплой
@@ -132,6 +137,8 @@ const corsOptions: cors.CorsOptions = {
     }
   },
   credentials: true,
+  // відповідь на OPTIONS браузер памʼятає 10 хв: пакет точок «Маячка» щоп'ятнадцять секунд не тягне зайвий запит
+  maxAge: 600,
 };
 app.use(requestTiming());
 // gzip для JSON (каталоги/оголошення стискаються в 5–10×); маленькі відповіді не чіпаємо
@@ -200,6 +207,9 @@ app.use(
     ...(deps.now ? { now: deps.now } : {}),
   }),
 );
+
+// «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
+app.use(createTransportRidesRouter({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}) }));
 
 // Глобальний обробник помилок — завжди повертаємо JSON
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

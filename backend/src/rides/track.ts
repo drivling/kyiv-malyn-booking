@@ -147,6 +147,8 @@ export interface KeptFix {
   speedKmh: number;
   chain: number;
   s: number;
+  /** точність GPS цієї точки, м; null — телефон не сказав */
+  accuracy: number | null;
 }
 
 export interface RideMatch {
@@ -180,6 +182,7 @@ interface Pt {
   t: number;
   lat: number;
   lng: number;
+  acc?: number | null;
 }
 
 interface Node {
@@ -235,7 +238,7 @@ function prepare(fixes: RideFix[], cfg: RideMatchConfig, until: number): Prepare
     if (f.accuracy != null && f.accuracy > cfg.maxAccuracyM) continue;
     const last = pts[pts.length - 1];
     if (last && f.t - last.t < cfg.minStepSec * 1000) continue;
-    pts.push({ t: f.t, lat: f.lat, lng: f.lng });
+    pts.push({ t: f.t, lat: f.lat, lng: f.lng, acc: f.accuracy != null && Number.isFinite(f.accuracy) ? f.accuracy : null });
   }
   return { pts, silentCut, firstSeen: end ? valid[0].t : null, lastSeen: end ? valid[end - 1].t : null };
 }
@@ -783,7 +786,7 @@ export function matchRide(plan: RidePlan, fixes: RideFix[], opts: MatchRideOptio
     if (lastKept && k !== vEnd && T[k] - lastKept.t < cfg.keepEverySec * 1000) continue;
     const p = pts[nodes[k].i];
     const speed = speedUntil(view, k, cfg.speedWindowSec, b) ?? speedFrom(view, k, cfg.speedWindowSec) ?? 0;
-    track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h) });
+    track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h), accuracy: p.acc ?? null });
   }
 
   const tailNode = nodes[e];

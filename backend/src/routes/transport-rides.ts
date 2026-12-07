@@ -1,0 +1,232 @@
+/**
+ * «Маячок» (Docs/transport-rides-roadmap.md, фаза 2а): поїздка пасажира з GPS телефона — `src/rides/store.ts`.
+ * Місто — `?city=` у GET і `city` в тілі POST, як у решти транспорту; без нього — Малин.
+ *
+ * Публічні (хто може їхати, вирішує сервер за анонімним id браузера; номер і секрет поїздки — лише в тілі, бо
+ * шляхи пишуться в лог):
+ * - GET  /transport/rides/config?clientId= — `{ enabled, allowed, reason, consentVersion, sendEverySec, minStops }`.
+ *   Він же аварійний вимикач: кнопка «Я їду цим» зʼявляється, лише коли `enabled`. `reason`, коли не `allowed`:
+ *   `off` — вимкнено (або не в цьому місті), `phone` — браузер не лишав номера, `testers` — номер не у списку.
+ * - POST /transport/rides `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true }` → 201
+ *   `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка. 403 — немає доступу, 404 — маршрут.
+ * - POST /transport/rides/points `{ rideId, secret, sentAt, fixes: [{ t, lat, lng, acc? }] }` → `{ ride }`.
+ *   Завершена поїздка відповідає підсумком (`ride.status: 'ended'`) і нічого не пише. 404 — не та поїздка чи секрет.
+ * - POST /transport/rides/end `{ rideId, secret, pressedAt?, sentAt?, fixes? }` → `{ ride }` — «Завершити поїздку».
+ *
+ * Адмін:
+ * - GET /admin/transport/rides?status=&limit= — останні поїздки міста; GET /admin/transport/rides/:id — одна, з
+ *   планом і треком.
+ * - GET / PUT /admin/transport/rides/settings — налаштування `transport.rides` (`{ value }`, `null` — типові);
+ *   ключ, якого розбір не прийняв би, — 400 зі списком.
+ */
+import { Router, type Request } from 'express';
+import type { PrismaClient } from '@prisma/client';
+import { isAdminRequest, requireAdmin } from '../middleware/require-admin';
+import { phonePersonOf } from '../people/store';
+import { createAttemptLimiter, siteClientId } from '../people/site-phone';
+import { clientKey } from '../sticker-scans';
+import { parseTransportCity, resolveTransportCity } from '../transport-city';
+import { RIDE_CONSENT_VERSION, parseRideBatch, parseRideKey, parseRideStart, pressedAtMs, rideView } from '../rides/session';
+import { RidesSettingError, createRidesSettings, type RidesSettings } from '../rides/settings';
+import { createRides, type Rides } from '../rides/store';
+
+export type TransportRidesRouterDeps = {
+  prisma: PrismaClient;
+  /** ті самі обʼєкти, що в сторожа (index.ts); немає — роутер створить свої */
+  rides?: Rides;
+  settings?: RidesSettings;
+  now?: () => Date;
+};
+
+export type RideDenied = 'off' | 'phone' | 'testers';
+
+export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Router {
+  const r = Router();
+  const { prisma } = deps;
+  const now = deps.now ?? (() => new Date());
+  const settings = deps.settings ?? createRidesSettings(prisma);
+  const rides = deps.rides ?? createRides({ prisma, settings });
+  const startsPerAddress = createAttemptLimiter(60, 3600_000, () => now().getTime());
+  const startsPerBrowser = createAttemptLimiter(30, 24 * 3600_000, () => now().getTime());
+
+  /** Чи може цей браузер почати поїздку в цьому місті; `personId` — людина з номером (у власника з адмін-токеном може не бути) */
+  async function accessOf(req: Request, cityCode: string, clientId: string | null): Promise<{ allowed: true; personId: number | null } | { allowed: false; reason: RideDenied }> {
+    const cfg = await settings.get();
+    if (!cfg.enabled || !cfg.cities.includes(cityCode)) return { allowed: false, reason: 'off' };
+    const person = clientId ? await phonePersonOf(prisma, clientId) : null;
+    if (isAdminRequest(req)) return { allowed: true, personId: person?.personId ?? null };
+    if (!person) return { allowed: false, reason: 'phone' };
+    if (cfg.access === 'testers' && !cfg.testers.includes(person.phone)) return { allowed: false, reason: 'testers' };
+    return { allowed: true, personId: person.personId };
+  }
+
+  r.get('/transport/rides/config', async (req, res) => {
+    try {
+      const city = await resolveTransportCity(prisma, req, req.query.city);
+      const cfg = await settings.get();
+      const access = city ? await accessOf(req, city.cityCode, siteClientId(req.query.clientId)) : ({ allowed: false, reason: 'off' } as const);
+      res.set('Cache-Control', 'private, no-store');
+      res.json({
+        enabled: !!city && cfg.enabled && cfg.cities.includes(city.cityCode),
+        allowed: access.allowed,
+        reason: access.allowed ? null : access.reason,
+        consentVersion: RIDE_CONSENT_VERSION,
+        sendEverySec: cfg.session.sendEverySec,
+        minStops: cfg.reward.tiers[0]?.minStops ?? 0,
+      });
+    } catch (e) {
+      console.error('[GET /transport/rides/config]', e instanceof Error ? e.message : e);
+      // вимикач: коли бекенд не може відповісти, кнопки немає
+      res.status(500).json({ enabled: false, allowed: false, reason: 'off' });
+    }
+  });
+
+  r.post('/transport/rides', async (req, res) => {
+    const input = parseRideStart(req.body);
+    if (!input) {
+      res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    try {
+      const city = await resolveTransportCity(prisma, req, req.body?.city);
+      if (!city) {
+        res.status(404).json({ error: 'Unknown city' });
+        return;
+      }
+      const access = await accessOf(req, city.cityCode, input.clientId);
+      if (!access.allowed) {
+        res.status(403).json({ error: 'Rides are not available', reason: access.reason });
+        return;
+      }
+      if (!startsPerAddress.take(clientKey(req.headers, req.ip)) || !startsPerBrowser.take(input.clientId)) {
+        res.status(429).json({ error: 'Забагато спроб. Спробуйте пізніше.' });
+        return;
+      }
+      const started = await rides.start({ ...input, cityCode: city.cityCode, personId: access.personId }, now());
+      if ('error' in started) {
+        res.status(404).json({ error: 'Unknown route' });
+        return;
+      }
+      const cfg = await settings.get();
+      res.status(started.created ? 201 : 200).json({ ride: rideView(started.ride, cfg), secret: started.ride.secret });
+    } catch (e) {
+      console.error('[POST /transport/rides]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to start a ride' });
+    }
+  });
+
+  r.post('/transport/rides/points', async (req, res) => {
+    const key = parseRideKey(req.body);
+    const batch = parseRideBatch(req.body);
+    const cityCode = parseTransportCity(req.body?.city);
+    if (!key || !batch || !cityCode) {
+      res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    try {
+      const ride = await rides.addPoints(cityCode, key, batch, now());
+      if (!ride) {
+        res.status(404).json({ error: 'Unknown ride' });
+        return;
+      }
+      res.json({ ride: rideView(ride, await settings.get()) });
+    } catch (e) {
+      // без тексту помилки бази в логах не обійтись, але тіла запиту (координат) там немає
+      console.error('[POST /transport/rides/points]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to save points' });
+    }
+  });
+
+  r.post('/transport/rides/end', async (req, res) => {
+    const key = parseRideKey(req.body);
+    const batch = parseRideBatch(req.body);
+    const cityCode = parseTransportCity(req.body?.city);
+    if (!key || !batch || !cityCode) {
+      res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    try {
+      const at = now();
+      const ride = await rides.end(cityCode, key, pressedAtMs(req.body, at.getTime()), batch.fixes.length ? batch : null, at);
+      if (!ride) {
+        res.status(404).json({ error: 'Unknown ride' });
+        return;
+      }
+      res.json({ ride: rideView(ride, await settings.get()) });
+    } catch (e) {
+      console.error('[POST /transport/rides/end]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to end the ride' });
+    }
+  });
+
+  r.get('/admin/transport/rides/settings', requireAdmin, async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    res.json(await settings.view(true));
+  });
+
+  r.put('/admin/transport/rides/settings', requireAdmin, async (req, res) => {
+    const body = (req.body ?? {}) as { value?: unknown };
+    if (!('value' in body)) {
+      res.status(400).json({ error: 'Потрібне поле value (обʼєкт або null)' });
+      return;
+    }
+    try {
+      res.json(await settings.set(body.value ?? null));
+    } catch (e) {
+      if (e instanceof RidesSettingError) {
+        res.status(400).json({ error: e.message, rejected: e.rejected });
+        return;
+      }
+      console.error('[PUT /admin/transport/rides/settings]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to save settings' });
+    }
+  });
+
+  r.get('/admin/transport/rides', requireAdmin, async (req, res) => {
+    const cityCode = parseTransportCity(req.query.city);
+    if (!cityCode) {
+      res.status(404).json({ error: 'Unknown city' });
+      return;
+    }
+    const status = req.query.status;
+    if (status !== undefined && status !== 'active' && status !== 'finalizing' && status !== 'ended') {
+      res.status(400).json({ error: 'status: active | finalizing | ended' });
+      return;
+    }
+    const limit = req.query.limit === undefined ? undefined : Number(req.query.limit);
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 200)) {
+      res.status(400).json({ error: 'limit: ціле від 1 до 200' });
+      return;
+    }
+    try {
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, rides: await rides.list(cityCode, { ...(status ? { status } : {}), ...(limit ? { limit } : {}) }) });
+    } catch (e) {
+      console.error('[GET /admin/transport/rides]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load rides' });
+    }
+  });
+
+  r.get('/admin/transport/rides/:id', requireAdmin, async (req, res) => {
+    const cityCode = parseTransportCity(req.query.city);
+    const id = Number(req.params.id);
+    if (!cityCode || !Number.isInteger(id) || id < 1) {
+      res.status(404).json({ error: 'Unknown ride' });
+      return;
+    }
+    try {
+      const found = await rides.detail(cityCode, id, now());
+      if (!found) {
+        res.status(404).json({ error: 'Unknown ride' });
+        return;
+      }
+      res.set('Cache-Control', 'private, no-store');
+      res.json(found);
+    } catch (e) {
+      console.error('[GET /admin/transport/rides/:id]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load the ride' });
+    }
+  });
+
+  return r;
+}
