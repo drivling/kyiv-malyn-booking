@@ -2,7 +2,7 @@
  * Віджет на стіну: без ключа — підказка; з ключем — табло з сьогоднішніми лічильниками, «Почати»,
  * нове відкриття після старту — святкування з назвою зупинки; налаштування з дотику; застарілий ключ.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -325,6 +325,39 @@ describe('StickerWallPage', () => {
     expect(rows[2]).toHaveTextContent('Залізничний вокзал');
     expect(rows[2]).toHaveTextContent('↻ на сайті');
     expect(region).toHaveTextContent('90 днів нових 40 · повертались 10 (25 %) · на ≥ 2 зупинках 6 · досмотріли тизер 21');
+  });
+
+  it('сторінку закрито, поки відповідь про людей ще йшла: опитування стану вже не чіпає', async () => {
+    // Так падав CI: тест скінчився, jsdom прибрано, а відповідь дійшла — `setPeople` без `window` кидав помилку
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered = false;
+    server.use(
+      http.get(`${TEST_API_URL}/transport/sticker-wall/people`, async () => {
+        await gate;
+        answered = true;
+        return HttpResponse.json({ now: new Date().toISOString(), day: '2026-10-06', total: 1, today: { new: 1, returned: 0 }, yesterday: { new: 0 }, returned7d: 0, d90: { new: 1, returned: 0, multiStop: 0, teaser: 0 }, people: [] });
+      })
+    );
+    const rejections: unknown[] = [];
+    const onRejection = (e: unknown) => rejections.push(e);
+    process.on('unhandledRejection', onRejection);
+    const { unmount } = renderWall('/admin/wall?key=k123');
+    expect(await screen.findByTestId('wall-total')).toHaveTextContent('5');
+    unmount();
+    // те, що лишається після тесту: вікна вже немає
+    vi.stubGlobal('window', undefined);
+    try {
+      release();
+      await vi.waitFor(() => expect(answered).toBe(true));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      vi.unstubAllGlobals();
+      process.off('unhandledRejection', onRejection);
+    }
+    expect(rejections).toEqual([]);
   });
 
   it('застарілий ключ — повідомлення, як отримати нове посилання', async () => {

@@ -120,6 +120,14 @@ export function StickerWallPage({
   const seenPeople = useRef<number | null>(null);
   const day = useRef<string | null>(null);
   const startedRef = useRef(false);
+  // опитування триває кілька запитів; сторінку могли закрити, поки відповідь ішла, — тоді стан уже не чіпаємо
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const dir = useMemo(() => stopDirectory(dataset), [dataset]);
   const dirRef = useRef(dir);
   dirRef.current = dir;
@@ -173,6 +181,7 @@ export function StickerWallPage({
     let scans: Celebration[] = [];
     try {
       const snap = await apiClient.getStickerWall(key, cursor.current ?? 0, city);
+      if (!mounted.current) return;
       setOffline(false);
       setKeyProblem('');
       const fresh = cursor.current === null || day.current !== snap.day;
@@ -181,6 +190,7 @@ export function StickerWallPage({
       day.current = snap.day;
       setSnapshot(snap);
     } catch (e) {
+      if (!mounted.current) return;
       const status = (e as { status?: number }).status;
       if (status === 403 || /403|Invalid wall key/i.test(String((e as Error).message))) {
         setKeyProblem('Посилання застаріло — відкрийте нове в адмінці («Наклейки зупинок» → «Віджет на стіну»).');
@@ -191,6 +201,7 @@ export function StickerWallPage({
     let newcomers: Celebration[] = [];
     let tickets: Celebration[] = [];
     const [ads, peopleSnap] = await Promise.all([adsRequest, peopleRequest]);
+    if (!mounted.current) return;
     // відлік до тисячі (№ 981–1000) — за появою людини, тизера не чекаємо: тисячний може його й не досмотріти
     let countdown: Celebration[] = [];
     if (peopleSnap) {
