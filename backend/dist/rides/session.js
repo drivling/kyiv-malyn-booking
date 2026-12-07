@@ -113,11 +113,16 @@ function fixBatches(rows) {
 }
 /** Стан поїздки з усіх її сирих точок: поправка годинника → розбір треку → привʼязка відрізків до рейсів */
 function computeRide(plan, rows, opts) {
-    const fixes = (0, track_1.correctRideTimes)(fixBatches(rows));
+    const batches = fixBatches(rows);
+    const offset = (0, track_1.clockOffsetMs)(batches);
+    const timed = batches.flatMap((batch) => (0, track_1.correctFixTimes)(batch, offset).map((fix) => ({ fix, receivedAt: batch.receivedAt })));
+    const fixes = timed.map((x) => x.fix);
     const lastFixAt = fixes.reduce((max, f) => (f.t > max ? f.t : max), opts.startedAt);
+    const heardAt = timed.reduce((max, x) => (x.receivedAt > max ? x.receivedAt : max), 0);
+    const online = !!opts.flushing && fixes.length > 0 && opts.now - heardAt < opts.cfg.match.silentSec * 1000;
     const match = (0, track_1.matchRide)(plan, fixes, {
         boardStopId: opts.boardStopId,
-        now: opts.flushing && fixes.length ? Math.min(opts.now, lastFixAt) : opts.now,
+        now: online ? Math.min(opts.now, lastFixAt) : opts.now,
         startedAt: opts.startedAt,
         endedAt: opts.endedAt,
         cfg: opts.cfg.match,
@@ -138,8 +143,13 @@ function computeRide(plan, rows, opts) {
     const lastLeg = match.legs[match.legs.length - 1];
     const lastStop = lastLeg ? (0, estimate_1.lastStopOf)(lastLeg) : null;
     const ahead = match.last ? (0, plan_1.chainStops)(plan, match.last.chain).find((stop) => stop.s > match.last.s) : undefined;
+    // після «Завершити» (і рішення сервера завершити) дірку вже не чекають: поїздка скінчилась у названу мить
+    const cutAt = match.phase === 'ended' && opts.endedAt === null ? (0, track_1.silentCutAt)(fixes, opts.cfg.match.silentSec) : null;
+    const beyond = cutAt === null ? [] : timed.filter((x) => x.fix.t > cutAt);
+    const hole = cutAt !== null && beyond.length ? { at: cutAt, heardAt: beyond.reduce((min, x) => (x.receivedAt < min ? x.receivedAt : min), Infinity) } : null;
     return {
         match,
+        hole,
         summary: {
             v: exports.RIDE_SUMMARY_VERSION,
             phase: match.phase,

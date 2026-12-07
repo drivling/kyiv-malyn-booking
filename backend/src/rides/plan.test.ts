@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TransportDataset } from '../local-transport';
 import { kyivClock } from '../kyiv-time';
-import { RIDE_PLAN_VERSION, buildRidePlan, chainLength, chainStops, findPlanTrip, linkedChains, planLines, tripSecAt, tripSpan, tripTimeAt, tripTimeAtStop } from './plan';
+import { RIDE_PLAN_VERSION, buildRidePlan, readRidePlan, chainLength, chainStops, findPlanTrip, linkedChains, planLines, tripSecAt, tripSpan, tripTimeAt, tripTimeAtStop } from './plan';
 import { matchRide } from './track';
 import { RideSim, chainIndex, kyiv, malynDataset, planOf, scheduledAt, stopS } from './testkit';
 
@@ -198,5 +198,20 @@ describe('план — простий JSON', () => {
     expect(stored).toEqual(plan);
     expect(matchRide(stored, sim.fixes(), { now: sim.t + 5_000 })).toEqual(matchRide(plan, sim.fixes(), { now: sim.t + 5_000 }));
     expect(JSON.stringify(plan).length).toBeLessThan(40_000);
+  });
+});
+
+describe('readRidePlan: план із рядка поїздки', () => {
+  it('план цієї версії читається, і після JSON теж', () => {
+    const plan = planOf('11', '2026-12-08 08:00');
+    expect(readRidePlan(plan)).toBe(plan);
+    expect(readRidePlan(JSON.parse(JSON.stringify(plan)))).toEqual(plan);
+  });
+
+  it('інша версія, не обʼєкт, без ланцюжків чи з ланцюжком без координат — null', () => {
+    const plan = planOf('11', '2026-12-08 08:00');
+    for (const bad of [null, undefined, 'plan', [], {}, { v: 0 }, { ...plan, v: RIDE_PLAN_VERSION + 1 }, { ...plan, chains: [] }, { ...plan, trips: null }, { ...plan, chains: [{ ...plan.chains[0], lat: [] }] }]) {
+      expect(readRidePlan(bad)).toBeNull();
+    }
   });
 });

@@ -8,7 +8,8 @@
  *   Він же аварійний вимикач: кнопка «Я їду цим» зʼявляється, лише коли `enabled`. `reason`, коли не `allowed`:
  *   `off` — вимкнено (або не в цьому місті), `phone` — браузер не лишав номера, `testers` — номер не у списку.
  * - POST /transport/rides `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true }` → 201
- *   `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка. 403 — немає доступу, 404 — маршрут.
+ *   `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка (ліміту стартів не витрачає).
+ *   403 — немає доступу, 404 — маршрут, 429 — забагато нових стартів.
  * - POST /transport/rides/points `{ rideId, secret, sentAt, fixes: [{ t, lat, lng, acc? }] }` → `{ ride }`.
  *   Завершена поїздка відповідає підсумком (`ride.status: 'ended'`) і нічого не пише. 404 — не та поїздка чи секрет.
  * - POST /transport/rides/end `{ rideId, secret, pressedAt?, sentAt?, fixes? }` → `{ ride }` — «Завершити поїздку».
@@ -98,6 +99,13 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
         res.status(403).json({ error: 'Rides are not available', reason: access.reason });
         return;
       }
+      const cfg = await settings.get();
+      // сторінка після перезавантаження повертає свою поїздку тим самим запитом: це не новий старт і ліміту не витрачає
+      const known = await rides.findStarted(city.cityCode, input.clientId, input.clientRideId);
+      if (known) {
+        res.json({ ride: rideView(known, cfg), secret: known.secret });
+        return;
+      }
       if (!startsPerAddress.take(clientKey(req.headers, req.ip)) || !startsPerBrowser.take(input.clientId)) {
         res.status(429).json({ error: 'Забагато спроб. Спробуйте пізніше.' });
         return;
@@ -107,7 +115,6 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
         res.status(404).json({ error: 'Unknown route' });
         return;
       }
-      const cfg = await settings.get();
       res.status(started.created ? 201 : 200).json({ ride: rideView(started.ride, cfg), secret: started.ride.secret });
     } catch (e) {
       console.error('[POST /transport/rides]', e instanceof Error ? e.message : e);

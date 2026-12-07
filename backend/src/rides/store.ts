@@ -8,6 +8,13 @@
  * за `version`. Хто програв (інший контейнер під час деплою, повтор запиту) — читає наново й рахує ще раз, тож
  * запис ніколи не затирає новіший стан старішим, а порядок і повтори пакетів результату не міняють.
  *
+ * **Дірка в треку.** Пакети, що копились без мережі, можуть прийти не по порядку: новіший — раніше за старший.
+ * Тоді в треку на мить зʼявляється розрив, довший за `silentSec`, і розбір каже «кінець». Такий кінець не
+ * остаточний, поки точкам з-за дірки менше `HOLE_GRACE_MS` на сервері: старший пакет ще може її закрити.
+ *
+ * **Поїздка, яку не розібрати** (план іншої версії після деплою, зіпсований рядок, помилка розбору) не лишається
+ * активною назавжди: вона завершується як `expired` з тим, що вже зараховано, без треку.
+ *
  * **Завершення** — із захопленням і повторюване: `active` → `finalizing` тим самим умовним записом (разом із
  * замороженим підсумком і прорідженим треком) → точки пасажира в `TransportVehiclePosition` (повтор пропускається)
  * → `ended` → видалення сирих точок. Що б не впало посередині, сторож (`watch`) доробить із того самого рядка.
@@ -23,15 +30,17 @@ import { loadTransportDataset, type TransportDataset } from '../local-transport'
 import { safeEqual } from '../middleware/require-admin';
 import { SITES } from '../site-domains';
 import type { RidesConfig } from './config';
-import { buildRidePlan, type RidePlan } from './plan';
+import { buildRidePlan, readRidePlan } from './plan';
 import {
   RIDE_BATCH_MAX,
   RIDE_CONSENT_VERSION,
   compactTrack,
   computeRide,
   finalReason,
+  isServerEndCause,
   type RawFix,
   type RideBatchInput,
+  type RideFinalReason,
   type RideKey,
   type RideStartInput,
   type RideSummary,
@@ -39,7 +48,6 @@ import {
   type TrackPoint,
 } from './session';
 import type { RidesSettings } from './settings';
-import type { RideMatch } from './track';
 
 export type RideRow = TransportRide;
 
@@ -49,6 +57,8 @@ const RECOMPUTE_TRIES = 4;
 export const FINALIZING_STALE_MS = 2 * 60_000;
 /** чищення старих точок пасажирів — не частіше за це, мс */
 const RETENTION_EVERY_MS = 60 * 60_000;
+/** стільки сервер чекає пакет, що запізнився й закрив би дірку в треку, перш ніж завершити поїздку на ній, мс */
+export const HOLE_GRACE_MS = 2 * 60_000;
 
 export interface RidesDeps {
   prisma: PrismaClient;
@@ -79,9 +89,23 @@ export interface WatchResult {
   purgedFixes: number;
   /** старих точок пасажирів видалено */
   expiredPositions: number;
+  /** кроків, що впали з помилкою (поїздка чи місто); решту сторож доробив */
+  failed: number;
+}
+
+/** Один крок сторожа: що б у ньому не впало, наступні кроки виконуються; false — крок упав */
+type WatchStep = (what: string, run: () => Promise<void>) => Promise<boolean>;
+
+/** Чим завершується поїздка: розбір треку дав підсумок (`result`) або розібрати її не вдалося */
+interface RideFinal {
+  endReason: RideFinalReason;
+  endedAt: number;
+  fixCount: number;
+  result: { stopsCounted: number; summary: RideSummary; track: TrackPoint[] } | null;
 }
 
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === 'P2002';
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const json = (v: unknown) => v as unknown as Prisma.InputJsonValue;
 const transportCities = () => Object.values(SITES).filter((s) => s.transport).map((s) => s.cityCode);
 
@@ -149,23 +173,21 @@ export function createRides(deps: RidesDeps) {
   }
 
   /**
-   * Захопити завершення: поїздка стає `finalizing` разом із замороженим підсумком і треком. false — запис
-   * випередили (інший контейнер уже дописав стан або сам завершив) — той, хто викликав, читає наново.
+   * Захопити завершення: поїздка стає `finalizing` разом із замороженим підсумком і треком. Поїздка, яку не
+   * розібрати (`final.result` немає), лишає вже зараховане й треку не має. false — запис випередили (інший
+   * контейнер уже дописав стан або сам завершив) — той, хто викликав, читає наново.
    */
-  async function claimFinalizing(row: RideRow, match: RideMatch, summary: RideSummary, fixCount: number, now: Date): Promise<boolean> {
-    const endedAt = new Date(match.endedAt ?? row.endRequestedAt?.getTime() ?? now.getTime());
+  async function claimFinalizing(row: RideRow, final: RideFinal, now: Date): Promise<boolean> {
     const { count } = await prisma.transportRide.updateMany({
       where: { cityCode: row.cityCode, id: row.id, status: 'active', version: row.version },
       data: {
         status: 'finalizing',
         finalizingAt: now,
         phase: 'ended',
-        endReason: finalReason(match.endReason, row.endReason),
-        endedAt,
-        stopsCounted: match.stopsCounted,
-        summary: json(summary),
-        track: json(compactTrack(match.track)),
-        fixCount,
+        endReason: final.endReason,
+        endedAt: new Date(final.endedAt),
+        ...(final.result ? { stopsCounted: final.result.stopsCounted, summary: json(final.result.summary), track: json(final.result.track) } : {}),
+        fixCount: final.fixCount,
         version: row.version + 1,
       },
     });
@@ -208,6 +230,32 @@ export function createRides(deps: RidesDeps) {
   }
 
   /**
+   * Розбір поїздки з її сирих точок. null — розібрати її не можна: плану цієї версії в рядку немає (`readRidePlan`)
+   * або розбір упав. Розбір — чиста функція від плану й точок, тож упаде й наступного разу; у лог іде лише номер
+   * поїздки й текст помилки, без координат.
+   */
+  function compute(row: RideRow, rows: RawFix[], now: Date, cfg: RidesConfig, flushing?: boolean) {
+    const plan = readRidePlan(row.plan);
+    if (!plan) {
+      console.error(`❌ Маячок: у поїздки ${row.cityCode}/${row.id} немає плану, який читає розбір`);
+      return null;
+    }
+    try {
+      return computeRide(plan, rows, {
+        boardStopId: row.boardStopId,
+        now: now.getTime(),
+        startedAt: row.startedAt.getTime(),
+        endedAt: row.endRequestedAt ? row.endRequestedAt.getTime() : null,
+        flushing,
+        cfg,
+      });
+    } catch (e) {
+      console.error(`❌ Маячок: поїздку ${row.cityCode}/${row.id} не розібрано:`, errorText(e));
+      return null;
+    }
+  }
+
+  /**
    * Перерахувати поїздку з усіх її точок і записати стан; якщо розбір каже «кінець» — завершити. `batchAt` — мить
    * пакета, що щойно прийшов; `flushing` — у ньому були точки (`ComputeRideOptions.flushing`). Повертає рядок після
    * запису (або чужого запису, якщо нас випередили).
@@ -222,29 +270,41 @@ export function createRides(deps: RidesDeps) {
         continue;
       }
       const rows = await loadFixes(cityCode, id, cfg);
-      const { match, summary } = computeRide(row.plan as unknown as RidePlan, rows, {
-        boardStopId: row.boardStopId,
-        now: now.getTime(),
-        startedAt: row.startedAt.getTime(),
-        endedAt: row.endRequestedAt ? row.endRequestedAt.getTime() : null,
-        flushing: batch.flushing,
-        cfg,
-      });
-      if (match.phase === 'ended') {
-        if (await claimFinalizing(row, match, summary, rows.length, now)) return finishFinalizing(cityCode, id, now);
+      const computed = compute(row, rows, now, cfg, batch.flushing);
+      if (!computed) {
+        // розбір цієї поїздки не читає й не прочитає: вона завершується з тим, що вже зараховано
+        const final: RideFinal = {
+          endReason: isServerEndCause(row.endReason) ? row.endReason : 'expired',
+          endedAt: (row.endRequestedAt ?? now).getTime(),
+          fixCount: rows.length,
+          result: null,
+        };
+        if (await claimFinalizing(row, final, now)) return finishFinalizing(cityCode, id, now);
+        continue;
+      }
+      const { match, summary, hole } = computed;
+      // кінець через дірку в треку, яку ще може закрити пакет, що запізнився, — поки не остаточний
+      const held = match.phase === 'ended' && hole !== null && now.getTime() - hole.heardAt < HOLE_GRACE_MS;
+      if (match.phase === 'ended' && !held) {
+        const final: RideFinal = {
+          endReason: finalReason(match.endReason, row.endReason),
+          endedAt: match.endedAt ?? row.endRequestedAt?.getTime() ?? now.getTime(),
+          fixCount: rows.length,
+          result: { stopsCounted: match.stopsCounted, summary, track: compactTrack(match.track) },
+        };
+        if (await claimFinalizing(row, final, now)) return finishFinalizing(cityCode, id, now);
         continue;
       }
       const data = {
-        phase: match.phase,
-        stopsCounted: match.stopsCounted,
-        summary: json(summary),
+        // поки чекаємо на дірку, людина бачить те, що було зараховано до неї
+        ...(held ? {} : { phase: match.phase, stopsCounted: match.stopsCounted, summary: json(summary) }),
         fixCount: rows.length,
         version: row.version + 1,
         // пакети двох контейнерів можуть записатись не в тому порядку, в якому прийшли: час останнього не йде назад
         ...(batch.batchAt ? { lastBatchAt: row.lastBatchAt && row.lastBatchAt > batch.batchAt ? row.lastBatchAt : batch.batchAt } : {}),
       };
       const { count } = await prisma.transportRide.updateMany({ where: { cityCode, id, status: 'active', version: row.version }, data });
-      if (count) return { ...row, ...data, summary: summary as unknown as Prisma.JsonValue };
+      if (count) return { ...row, ...data, summary: held ? row.summary : (summary as unknown as Prisma.JsonValue) };
     }
     return findRide(cityCode, id);
   }
@@ -262,13 +322,18 @@ export function createRides(deps: RidesDeps) {
     }
   }
 
+  /** Поїздка, яку цей браузер уже почав під цим `clientRideId` (сторінка після перезавантаження питає саме так) */
+  function findStarted(cityCode: string, clientId: string, clientRideId: string): Promise<RideRow | null> {
+    return prisma.transportRide.findFirst({ where: { cityCode, clientId, clientRideId } });
+  }
+
   /**
    * Почати поїздку. Ідемпотентно за `(місто, браузер, clientRideId)`: повтор запиту повертає ту саму поїздку з тим
    * самим секретом. `route` — маршруту немає або в нього немає лінії з координатами.
    */
   async function start(args: RideStartArgs, now: Date): Promise<{ ride: RideRow; created: boolean } | { error: 'route' }> {
     const where = { cityCode: args.cityCode, clientId: args.clientId, clientRideId: args.clientRideId };
-    const known = await prisma.transportRide.findFirst({ where });
+    const known = await findStarted(args.cityCode, args.clientId, args.clientRideId);
     if (known) return { ride: known, created: false };
     const dataset = await loadDataset(args.cityCode);
     const route = dataset.routes.find((r) => r.id === args.routeId);
@@ -334,56 +399,87 @@ export function createRides(deps: RidesDeps) {
 
   /**
    * Сторож (щохвилини, `index.ts`): доробляє застряглі завершення; перераховує поїздки, від яких давно немає
-   * пакетів (тиша, «так і не сів») або які задовгі; лишає людині й браузеру одну активну поїздку; прибирає сирі
-   * точки поїздок, що вже не тривають, і точки пасажирів, старші за термін зберігання.
+   * пакетів (тиша, «так і не сів»), які задовгі або які попросили завершити, а перерахунок тоді впав; лишає людині
+   * й браузеру одну активну поїздку; прибирає сирі точки поїздок, що вже не тривають, і точки пасажирів, старші за
+   * термін зберігання. Помилка на одній поїздці чи в одному місті решту не зупиняє (`failed`).
    */
   async function watch(now: Date): Promise<WatchResult> {
     const cfg = await settings.get();
-    const result: WatchResult = { recomputed: 0, ended: 0, finished: 0, purgedFixes: 0, expiredPositions: 0 };
-    const quietMs = (cfg.match.silentSec + cfg.session.lateBatchSec) * 1000;
+    const result: WatchResult = { recomputed: 0, ended: 0, finished: 0, purgedFixes: 0, expiredPositions: 0, failed: 0 };
     const sweepRetention = now.getTime() - retentionAt >= RETENTION_EVERY_MS;
+    let retentionDone = sweepRetention;
+    const step: WatchStep = async (what, run) => {
+      try {
+        await run();
+        return true;
+      } catch (e) {
+        result.failed += 1;
+        console.error(`❌ Маячок, сторож (${what}):`, errorText(e));
+        return false;
+      }
+    };
     for (const cityCode of cities()) {
-      const open = await prisma.transportRide.findMany({
-        where: { cityCode, status: { in: ['active', 'finalizing'] } },
-        orderBy: { id: 'asc' },
-        select: { id: true, status: true, clientId: true, personId: true, startedAt: true, lastBatchAt: true, finalizingAt: true },
-      });
-      for (const ride of open) {
-        if (ride.status !== 'finalizing') continue;
-        if (now.getTime() - (ride.finalizingAt ?? ride.startedAt).getTime() < FINALIZING_STALE_MS) continue;
+      await step(`місто ${cityCode}`, () => watchCity(cityCode, now, cfg, result, step));
+      if (sweepRetention) {
+        const swept = await step(`старі точки, ${cityCode}`, async () => {
+          const gone = await prisma.transportVehiclePosition.deleteMany({ where: { cityCode, source: 'rider', at: { lt: new Date(now.getTime() - retentionMs) } } });
+          result.expiredPositions += gone.count;
+        });
+        if (!swept) retentionDone = false;
+      }
+    }
+    // чищення, що впало хоч в одному місті, повториться наступного разу, а не за годину
+    if (retentionDone) retentionAt = now.getTime();
+    return result;
+  }
+
+  async function watchCity(cityCode: string, now: Date, cfg: RidesConfig, result: WatchResult, step: WatchStep): Promise<void> {
+    const quietMs = (cfg.match.silentSec + cfg.session.lateBatchSec) * 1000;
+    const open = await prisma.transportRide.findMany({
+      where: { cityCode, status: { in: ['active', 'finalizing'] } },
+      orderBy: { id: 'asc' },
+      select: { id: true, status: true, clientId: true, personId: true, startedAt: true, lastBatchAt: true, finalizingAt: true, endRequestedAt: true },
+    });
+    for (const ride of open) {
+      if (ride.status !== 'finalizing') continue;
+      if (now.getTime() - (ride.finalizingAt ?? ride.startedAt).getTime() < FINALIZING_STALE_MS) continue;
+      await step(`завершення ${cityCode}/${ride.id}`, async () => {
         await finishFinalizing(cityCode, ride.id, now);
         result.finished += 1;
-      }
-      const active = open.filter((r) => r.status === 'active');
-      // новіша поїздка тієї самої людини чи браузера — давніша зайва
-      const newest = new Map<string, number>();
-      for (const ride of active) {
-        newest.set(`c:${ride.clientId}`, ride.id);
-        if (ride.personId != null) newest.set(`p:${ride.personId}`, ride.id);
-      }
-      for (const ride of active) {
-        const replaced = newest.get(`c:${ride.clientId}`) !== ride.id || (ride.personId != null && newest.get(`p:${ride.personId}`) !== ride.id);
-        const quiet = now.getTime() - (ride.lastBatchAt ?? ride.startedAt).getTime() >= quietMs;
-        const tooLong = now.getTime() - ride.startedAt.getTime() >= cfg.session.maxRideSec * 1000;
-        if (!replaced && !quiet && !tooLong) continue;
+      });
+    }
+    const active = open.filter((r) => r.status === 'active');
+    // новіша поїздка тієї самої людини чи браузера — давніша зайва
+    const newest = new Map<string, number>();
+    for (const ride of active) {
+      newest.set(`c:${ride.clientId}`, ride.id);
+      if (ride.personId != null) newest.set(`p:${ride.personId}`, ride.id);
+    }
+    for (const ride of active) {
+      const replaced = newest.get(`c:${ride.clientId}`) !== ride.id || (ride.personId != null && newest.get(`p:${ride.personId}`) !== ride.id);
+      const quiet = now.getTime() - (ride.lastBatchAt ?? ride.startedAt).getTime() >= quietMs;
+      const tooLong = now.getTime() - ride.startedAt.getTime() >= cfg.session.maxRideSec * 1000;
+      // завершити вже попросили («Завершити», рішення сервера), а поїздка досі активна: перерахунок тоді не дійшов кінця
+      const asked = ride.endRequestedAt != null;
+      if (!replaced && !quiet && !tooLong && !asked) continue;
+      await step(`поїздка ${cityCode}/${ride.id}`, async () => {
         if (replaced) await requestEnd({ cityCode, id: ride.id }, now, 'replaced');
         const after = await recompute(cityCode, ride.id, now);
         result.recomputed += 1;
         if (after && after.status !== 'active') result.ended += 1;
-      }
-      // сирі точки є лише в поїздок, що тривають: решта — слід пакета, який дописався після завершення
-      const withRaw = await prisma.transportRideFix.groupBy({ by: ['rideId'], where: { cityCode }, _count: { _all: true } });
-      if (withRaw.length) {
-        const live = new Set((await prisma.transportRide.findMany({ where: { cityCode, status: { in: ['active', 'finalizing'] } }, select: { id: true } })).map((r) => r.id));
-        for (const group of withRaw) if (!live.has(group.rideId)) result.purgedFixes += await purgeRaw(cityCode, group.rideId, now);
-      }
-      if (sweepRetention) {
-        const gone = await prisma.transportVehiclePosition.deleteMany({ where: { cityCode, source: 'rider', at: { lt: new Date(now.getTime() - retentionMs) } } });
-        result.expiredPositions += gone.count;
+      });
+    }
+    // сирі точки є лише в поїздок, що тривають: решта — слід пакета, який дописався після завершення
+    const withRaw = await prisma.transportRideFix.groupBy({ by: ['rideId'], where: { cityCode }, _count: { _all: true } });
+    if (withRaw.length) {
+      const live = new Set((await prisma.transportRide.findMany({ where: { cityCode, status: { in: ['active', 'finalizing'] } }, select: { id: true } })).map((r) => r.id));
+      for (const group of withRaw) {
+        if (live.has(group.rideId)) continue;
+        await step(`сирі точки ${cityCode}/${group.rideId}`, async () => {
+          result.purgedFixes += await purgeRaw(cityCode, group.rideId, now);
+        });
       }
     }
-    if (sweepRetention) retentionAt = now.getTime();
-    return result;
   }
 
   /** Адмінка: останні поїздки міста, без плану, треку й секрету */
@@ -399,7 +495,8 @@ export function createRides(deps: RidesDeps) {
 
   /**
    * Адмінка: одна поїздка з планом (лінії, якими рахував розбір) і треком. Трек завершеної — її точки серед точок
-   * автобусів (поки не минув термін зберігання); активної — рахується із сирих точок і нікуди не пишеться.
+   * автобусів (поки не минув термін зберігання); активної — рахується із сирих точок і нікуди не пишеться; тієї, чиє
+   * завершення ще не дороблено (`finalizing`), — заморожений трек із рядка: серед точок автобусів його ще може не бути.
    */
   async function detail(cityCode: string, id: number, now: Date) {
     const row = await findRide(cityCode, id);
@@ -407,14 +504,11 @@ export function createRides(deps: RidesDeps) {
     let track: Array<{ at: string; lat: number; lng: number; speed: number; accuracy: number | null }>;
     if (row.status === 'active') {
       const cfg = await settings.get();
-      const { match } = computeRide(row.plan as unknown as RidePlan, await loadFixes(cityCode, id, cfg), {
-        boardStopId: row.boardStopId,
-        now: now.getTime(),
-        startedAt: row.startedAt.getTime(),
-        endedAt: row.endRequestedAt ? row.endRequestedAt.getTime() : null,
-        cfg,
-      });
-      track = match.track.map((p) => ({ at: new Date(p.t).toISOString(), lat: p.lat, lng: p.lng, speed: p.speedKmh, accuracy: p.accuracy }));
+      const computed = compute(row, await loadFixes(cityCode, id, cfg), now, cfg);
+      track = (computed?.match.track ?? []).map((p) => ({ at: new Date(p.t).toISOString(), lat: p.lat, lng: p.lng, speed: p.speedKmh, accuracy: p.accuracy }));
+    } else if (row.status === 'finalizing') {
+      const frozen = Array.isArray(row.track) ? (row.track as unknown as TrackPoint[]) : [];
+      track = frozen.map(([t, lat, lng, speed, accuracy]) => ({ at: new Date(t).toISOString(), lat, lng, speed, accuracy }));
     } else {
       const points = await prisma.transportVehiclePosition.findMany({
         where: { cityCode, rideId: id, source: 'rider' },
@@ -426,7 +520,7 @@ export function createRides(deps: RidesDeps) {
     return { ride: rideAdminRow(row), summary: row.summary, plan: row.plan, track };
   }
 
-  return { start, addPoints, end, recompute, watch, list, detail, finishFinalizing };
+  return { start, findStarted, addPoints, end, recompute, watch, list, detail, finishFinalizing };
 }
 
 export type Rides = ReturnType<typeof createRides>;

@@ -217,21 +217,36 @@ interface Prepared {
   lastSeen: number | null;
 }
 
-function prepare(fixes: RideFix[], cfg: RideMatchConfig, until: number): Prepared {
-  const valid = fixes
+/** Точки, які розбір узагалі бере до уваги (і неточні теж), за часом, не пізніші за `until` */
+function validFixes(fixes: RideFix[], until: number): RideFix[] {
+  return fixes
     .filter((f) => Number.isFinite(f.t) && Number.isFinite(f.lat) && Number.isFinite(f.lng) && Math.abs(f.lat) <= 90 && Math.abs(f.lng) <= 180)
     .filter((f) => f.t <= until)
     .sort((a, b) => a.t - b.t);
+}
+
+/** Номер першої точки після розриву, не коротшого за `silentSec`; розриву немає — довжина масиву */
+function silentCutIndex(valid: RideFix[], silentSec: number): number {
+  for (let i = 1; i < valid.length; i++) if (valid[i].t - valid[i - 1].t >= silentSec * 1000) return i;
+  return valid.length;
+}
+
+/**
+ * Мить останньої точки перед першим розривом у треку, не коротшим за `silentSec`: далі розбір точок не слухає
+ * (`prepare`). null — розриву немає. Сервер питає про це, щоб не завершити поїздку через дірку, яку ще може
+ * закрити пакет, що запізнився (`rides/store.ts`).
+ */
+export function silentCutAt(fixes: RideFix[], silentSec: number, until = Infinity): number | null {
+  const valid = validFixes(fixes, until);
+  const end = silentCutIndex(valid, silentSec);
+  return end < valid.length ? valid[end - 1].t : null;
+}
+
+function prepare(fixes: RideFix[], cfg: RideMatchConfig, until: number): Prepared {
+  const valid = validFixes(fixes, until);
   // тиша — це коли точок немає зовсім: неточна точка (у приміщенні, під навісом) каже, що телефон на звʼязку
-  let silentCut = false;
-  let end = valid.length;
-  for (let i = 1; i < valid.length; i++) {
-    if (valid[i].t - valid[i - 1].t >= cfg.silentSec * 1000) {
-      end = i;
-      silentCut = true;
-      break;
-    }
-  }
+  const end = silentCutIndex(valid, cfg.silentSec);
+  const silentCut = end < valid.length;
   const pts: Pt[] = [];
   for (let i = 0; i < end; i++) {
     const f = valid[i];

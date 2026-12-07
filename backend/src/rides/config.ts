@@ -4,6 +4,7 @@
  * немає або що поза межами, лишається типовим — зіпсований запис не може зламати розрахунок. `checkRidesSetting` —
  * перевірка перед записом з адмінки: каже, які ключі не пройшли б розбір.
  */
+import { SITES } from '../site-domains';
 
 /** Розбір треку поїздки (`track.ts`) */
 export interface RideMatchConfig {
@@ -237,7 +238,13 @@ export const DEFAULT_RIDES_CONFIG: RidesConfig = {
   reward: DEFAULT_REWARD,
 };
 
-type Limits<T> = { [K in keyof T]?: [number, number] };
+/** [від, до]; третє `'int'` — лише ціле (лічильник точок: дробове число база як `take` не прийме) */
+type Limit = [number, number] | [number, number, 'int'];
+type Limits<T> = { [K in keyof T]?: Limit };
+
+/** Число підходить ключу: скінченне, в межах, а де треба — ціле */
+const fits = (value: unknown, limit: Limit): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= limit[0] && value <= limit[1] && (limit[2] !== 'int' || Number.isInteger(value));
 
 /** Межі чисел, які можна міняти з адмінки; ключа немає в таблиці — він не міняється */
 const MATCH_LIMITS: Limits<RideMatchConfig> = {
@@ -247,7 +254,7 @@ const MATCH_LIMITS: Limits<RideMatchConfig> = {
   backSlackM: [5, 100],
   forwardSlackM: [10, 300],
   vmaxKmh: [40, 130],
-  offRouteFixes: [2, 20],
+  offRouteFixes: [2, 20, 'int'],
   offRouteSec: [10, 300],
   vehicleKmh: [8, 40],
   vehicleMaxAvgKmh: [40, 130],
@@ -292,7 +299,7 @@ const ESTIMATE_LIMITS: Limits<RideEstimateConfig> = {
 const SESSION_LIMITS: Limits<RideSessionConfig> = {
   sendEverySec: [5, 120],
   maxRideSec: [600, 12 * 3600],
-  maxFixes: [200, 20_000],
+  maxFixes: [200, 20_000, 'int'],
   lateBatchSec: [0, 3600],
 };
 
@@ -304,8 +311,7 @@ function numbers<T extends object>(defaults: T, limits: Limits<T>, raw: unknown)
   for (const key of Object.keys(limits) as Array<keyof T & string>) {
     const range = limits[key];
     const value = src[key];
-    if (!range || typeof value !== 'number' || !Number.isFinite(value)) continue;
-    if (value < range[0] || value > range[1]) continue;
+    if (!range || !fits(value, range)) continue;
     (out as Record<string, unknown>)[key] = value;
   }
   return out;
@@ -364,12 +370,24 @@ function testers(raw: unknown): string[] | null {
   return out;
 }
 
+/** Код міста з транспортом (site-domains.ts), як його пишуть транспортні таблиці: «malyn» → «Malyn»; інше — null */
+function transportCityCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const wanted = raw.trim().toLowerCase();
+  return Object.values(SITES).find((site) => site.transport && site.cityCode.toLowerCase() === wanted)?.cityCode ?? null;
+}
+
+/**
+ * Міста поїздок. Місто, якого немає серед міст із транспортом, — увесь список не приймається: інакше «malyn» чи
+ * «Kyiv» мовчки вимкнули б поїздки (порівняння далі — з точним кодом).
+ */
 function cities(raw: unknown): string[] | null {
   if (!Array.isArray(raw) || raw.length > RIDE_CITIES_MAX) return null;
   const out: string[] = [];
   for (const item of raw) {
-    if (typeof item !== 'string' || !/^[A-Za-z]{2,30}$/.test(item)) return null;
-    if (!out.includes(item)) out.push(item);
+    const code = transportCityCode(item);
+    if (!code) return null;
+    if (!out.includes(code)) out.push(code);
   }
   return out;
 }
@@ -404,14 +422,14 @@ export function parseRidesConfig(raw: unknown): RidesConfig {
   };
 }
 
-/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами) */
+/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами, дробове там, де треба ціле) */
 function badNumbers<T extends object>(group: string, limits: Limits<T>, raw: unknown): string[] {
   if (raw === undefined) return [];
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [group];
   const bad: string[] = [];
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    const range = (limits as Record<string, [number, number] | undefined>)[key];
-    if (!range || typeof value !== 'number' || !Number.isFinite(value) || value < range[0] || value > range[1]) bad.push(`${group}.${key}`);
+    const range = (limits as Record<string, Limit | undefined>)[key];
+    if (!range || !fits(value, range)) bad.push(`${group}.${key}`);
   }
   return bad;
 }

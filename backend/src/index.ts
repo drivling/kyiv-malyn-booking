@@ -208,8 +208,8 @@ function main(): void {
         'transport-rides',
         async () => {
           const w = await rides.watch(new Date());
-          if (w.ended || w.finished || w.purgedFixes || w.expiredPositions) {
-            console.log(`🚌 Маячок: завершено ${w.ended}, дороблено ${w.finished}, сирих точок прибрано ${w.purgedFixes}, старих точок ${w.expiredPositions}`);
+          if (w.ended || w.finished || w.purgedFixes || w.expiredPositions || w.failed) {
+            console.log(`🚌 Маячок: завершено ${w.ended}, дороблено ${w.finished}, сирих точок прибрано ${w.purgedFixes}, старих точок ${w.expiredPositions}, кроків з помилкою ${w.failed}`);
           }
         },
         { intervalMin: Number(process.env.TRANSPORT_RIDES_WATCH_INTERVAL_MIN ?? 1), firstDelayMs: 45_000 },

@@ -8,7 +8,7 @@ import { bindLeg, type BindStatus } from './bind';
 import type { RidesConfig } from './config';
 import { lastStopOf } from './estimate';
 import { chainStops, type RidePlan } from './plan';
-import { FIX_MAX_WAIT_MS, correctRideTimes, matchRide, type FixBatch, type KeptFix, type RideEndReason, type RideLeg, type RideMatch, type RidePhase } from './track';
+import { FIX_MAX_WAIT_MS, clockOffsetMs, correctFixTimes, matchRide, silentCutAt, type FixBatch, type KeptFix, type RideEndReason, type RideLeg, type RideMatch, type RidePhase } from './track';
 
 /** Версія тексту згоди на поїздку (екран згоди — фаза 2б); новий текст — нова версія */
 export const RIDE_CONSENT_VERSION = 'rides-2026-12';
@@ -182,22 +182,38 @@ export interface ComputeRideOptions {
   /** мить «Завершити» (або рішення сервера завершити), мс; null — поїздка триває */
   endedAt: number | null;
   /**
-   * Пакет щойно приніс точки — телефон на звʼязку, тож трек оцінюється станом на його останню точку, а не на «зараз».
-   * Точки, що копились без мережі, приходять кількома пакетами (у пакеті їх не більше `RIDE_BATCH_MAX`), і найстарший
-   * не має завершити поїздку «тишею». Розрив усередині треку (`silentSec`) рахується як і раніше; коли пакетів немає
-   * зовсім, тишу бачить сторож.
+   * У пакеті, що щойно прийшов, були точки — телефон на звʼязку, тож трек оцінюється станом на його останню точку, а
+   * не на «зараз». Точки, що копились без мережі, приходять кількома пакетами (у пакеті їх не більше
+   * `RIDE_BATCH_MAX`), і найстарший не має завершити поїздку «тишею». Діє, лише поки сервер чув від телефона **нову**
+   * точку менш ніж `silentSec` тому: пакети з самих повторів (сторінка шле те саме, а GPS мовчить) поїздку не тримають,
+   * а повтор пакета, перша спроба якого дійшла, — ще «на звʼязку». Коли пакетів немає зовсім, тишу бачить сторож.
    */
   flushing?: boolean;
   cfg: Pick<RidesConfig, 'match' | 'bind'>;
 }
 
+/**
+ * Дірка в треку: розрив, не коротший за `silentSec`, після якого точки є. Розбір далі дірки не слухає, тож поїздка
+ * для нього скінчилась на `at`; `heardAt` — коли сервер уперше отримав точку з-за дірки. Якщо накопичені без мережі
+ * пакети прийшли не по порядку, дірку за мить закриє старший пакет — сервер чекає його (`rides/store.ts`).
+ */
+export interface RideHole {
+  at: number;
+  heardAt: number;
+}
+
 /** Стан поїздки з усіх її сирих точок: поправка годинника → розбір треку → привʼязка відрізків до рейсів */
-export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOptions): { match: RideMatch; summary: RideSummary } {
-  const fixes = correctRideTimes(fixBatches(rows));
+export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOptions): { match: RideMatch; summary: RideSummary; hole: RideHole | null } {
+  const batches = fixBatches(rows);
+  const offset = clockOffsetMs(batches);
+  const timed = batches.flatMap((batch) => correctFixTimes(batch, offset).map((fix) => ({ fix, receivedAt: batch.receivedAt })));
+  const fixes = timed.map((x) => x.fix);
   const lastFixAt = fixes.reduce((max, f) => (f.t > max ? f.t : max), opts.startedAt);
+  const heardAt = timed.reduce((max, x) => (x.receivedAt > max ? x.receivedAt : max), 0);
+  const online = !!opts.flushing && fixes.length > 0 && opts.now - heardAt < opts.cfg.match.silentSec * 1000;
   const match = matchRide(plan, fixes, {
     boardStopId: opts.boardStopId,
-    now: opts.flushing && fixes.length ? Math.min(opts.now, lastFixAt) : opts.now,
+    now: online ? Math.min(opts.now, lastFixAt) : opts.now,
     startedAt: opts.startedAt,
     endedAt: opts.endedAt,
     cfg: opts.cfg.match,
@@ -218,8 +234,13 @@ export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOpt
   const lastLeg = match.legs[match.legs.length - 1];
   const lastStop = lastLeg ? lastStopOf(lastLeg) : null;
   const ahead = match.last ? chainStops(plan, match.last.chain).find((stop) => stop.s > match.last!.s) : undefined;
+  // після «Завершити» (і рішення сервера завершити) дірку вже не чекають: поїздка скінчилась у названу мить
+  const cutAt = match.phase === 'ended' && opts.endedAt === null ? silentCutAt(fixes, opts.cfg.match.silentSec) : null;
+  const beyond = cutAt === null ? [] : timed.filter((x) => x.fix.t > cutAt);
+  const hole: RideHole | null = cutAt !== null && beyond.length ? { at: cutAt, heardAt: beyond.reduce((min, x) => (x.receivedAt < min ? x.receivedAt : min), Infinity) } : null;
   return {
     match,
+    hole,
     summary: {
       v: RIDE_SUMMARY_VERSION,
       phase: match.phase,

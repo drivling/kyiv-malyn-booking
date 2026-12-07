@@ -1,15 +1,16 @@
 "use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.RIDE_CITIES_MAX = exports.RIDE_TESTERS_MAX = exports.DEFAULT_SESSION = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
+exports.testerPhone = testerPhone;
+exports.parseRidesConfig = parseRidesConfig;
+exports.checkRidesSetting = checkRidesSetting;
 /**
  * «Маячок» (Docs/transport-rides-roadmap.md): типові пороги ядра й розбір налаштування `transport.rides`
  * (`SiteSetting`, читає й пише `rides/settings.ts`). Чистий модуль: нічого не читає й не пише. Усе, чого в налаштуванні
  * немає або що поза межами, лишається типовим — зіпсований запис не може зламати розрахунок. `checkRidesSetting` —
  * перевірка перед записом з адмінки: каже, які ключі не пройшли б розбір.
  */
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.RIDE_CITIES_MAX = exports.RIDE_TESTERS_MAX = exports.DEFAULT_SESSION = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
-exports.testerPhone = testerPhone;
-exports.parseRidesConfig = parseRidesConfig;
-exports.checkRidesSetting = checkRidesSetting;
+const site_domains_1 = require("../site-domains");
 exports.DEFAULT_MATCH = {
     maxAccuracyM: 60,
     offLineM: 60,
@@ -86,6 +87,8 @@ exports.DEFAULT_RIDES_CONFIG = {
     estimate: exports.DEFAULT_ESTIMATE,
     reward: exports.DEFAULT_REWARD,
 };
+/** Число підходить ключу: скінченне, в межах, а де треба — ціле */
+const fits = (value, limit) => typeof value === 'number' && Number.isFinite(value) && value >= limit[0] && value <= limit[1] && (limit[2] !== 'int' || Number.isInteger(value));
 /** Межі чисел, які можна міняти з адмінки; ключа немає в таблиці — він не міняється */
 const MATCH_LIMITS = {
     maxAccuracyM: [10, 500],
@@ -94,7 +97,7 @@ const MATCH_LIMITS = {
     backSlackM: [5, 100],
     forwardSlackM: [10, 300],
     vmaxKmh: [40, 130],
-    offRouteFixes: [2, 20],
+    offRouteFixes: [2, 20, 'int'],
     offRouteSec: [10, 300],
     vehicleKmh: [8, 40],
     vehicleMaxAvgKmh: [40, 130],
@@ -136,7 +139,7 @@ const ESTIMATE_LIMITS = {
 const SESSION_LIMITS = {
     sendEverySec: [5, 120],
     maxRideSec: [600, 12 * 3600],
-    maxFixes: [200, 20000],
+    maxFixes: [200, 20000, 'int'],
     lateBatchSec: [0, 3600],
 };
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -146,9 +149,7 @@ function numbers(defaults, limits, raw) {
     for (const key of Object.keys(limits)) {
         const range = limits[key];
         const value = src[key];
-        if (!range || typeof value !== 'number' || !Number.isFinite(value))
-            continue;
-        if (value < range[0] || value > range[1])
+        if (!range || !fits(value, range))
             continue;
         out[key] = value;
     }
@@ -214,15 +215,27 @@ function testers(raw) {
     }
     return out;
 }
+/** Код міста з транспортом (site-domains.ts), як його пишуть транспортні таблиці: «malyn» → «Malyn»; інше — null */
+function transportCityCode(raw) {
+    if (typeof raw !== 'string')
+        return null;
+    const wanted = raw.trim().toLowerCase();
+    return Object.values(site_domains_1.SITES).find((site) => site.transport && site.cityCode.toLowerCase() === wanted)?.cityCode ?? null;
+}
+/**
+ * Міста поїздок. Місто, якого немає серед міст із транспортом, — увесь список не приймається: інакше «malyn» чи
+ * «Kyiv» мовчки вимкнули б поїздки (порівняння далі — з точним кодом).
+ */
 function cities(raw) {
     if (!Array.isArray(raw) || raw.length > exports.RIDE_CITIES_MAX)
         return null;
     const out = [];
     for (const item of raw) {
-        if (typeof item !== 'string' || !/^[A-Za-z]{2,30}$/.test(item))
+        const code = transportCityCode(item);
+        if (!code)
             return null;
-        if (!out.includes(item))
-            out.push(item);
+        if (!out.includes(code))
+            out.push(code);
     }
     return out;
 }
@@ -257,7 +270,7 @@ function parseRidesConfig(raw) {
         reward: reward(src.reward),
     };
 }
-/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами) */
+/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами, дробове там, де треба ціле) */
 function badNumbers(group, limits, raw) {
     if (raw === undefined)
         return [];
@@ -266,7 +279,7 @@ function badNumbers(group, limits, raw) {
     const bad = [];
     for (const [key, value] of Object.entries(raw)) {
         const range = limits[key];
-        if (!range || typeof value !== 'number' || !Number.isFinite(value) || value < range[0] || value > range[1])
+        if (!range || !fits(value, range))
             bad.push(`${group}.${key}`);
     }
     return bad;

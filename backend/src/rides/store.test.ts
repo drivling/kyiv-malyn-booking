@@ -12,7 +12,7 @@ import { adminAuthToken } from '../middleware/require-admin';
 import { createTransportTestStore, type StoreRow, type TransportTestStore } from '../transport-test-store';
 import type { RideSummary, RideView } from './session';
 import { createRidesSettings, type RidesSettings } from './settings';
-import { createRides, rideVehicleId, type Rides } from './store';
+import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides } from './store';
 import { RideSim, kyiv, malynDataset, planOf, scheduledAt } from './testkit';
 import type { RideFix } from './track';
 
@@ -650,7 +650,7 @@ describe('збій посеред завершення', () => {
     expect(w.positions().length).toBe(trackLength);
     expect(w.fixes()).toHaveLength(0);
     // наступний обхід уже нічого не робить
-    expect(await other.rides.watch(new Date(w.clock + MIN))).toEqual({ recomputed: 0, ended: 0, finished: 0, purgedFixes: 0, expiredPositions: 0 });
+    expect(await other.rides.watch(new Date(w.clock + MIN))).toEqual({ recomputed: 0, ended: 0, finished: 0, purgedFixes: 0, expiredPositions: 0, failed: 0 });
   });
 
   it('точки записано, а `ended` — ні: повтор не дублює точок', async () => {
@@ -730,7 +730,7 @@ describe('сторож', () => {
     w.clock = lastBatchAt + 14 * MIN;
     expect(await c.rides.watch(new Date(w.clock))).toMatchObject({ recomputed: 0 });
     w.clock = lastBatchAt + 15 * MIN + 1000;
-    expect(await c.rides.watch(new Date(w.clock))).toEqual({ recomputed: 1, ended: 1, finished: 0, purgedFixes: 0, expiredPositions: 0 });
+    expect(await c.rides.watch(new Date(w.clock))).toEqual({ recomputed: 1, ended: 1, finished: 0, purgedFixes: 0, expiredPositions: 0, failed: 0 });
     const row = w.rows()[0];
     expect(row).toMatchObject({ status: 'ended', endReason: 'silent', stopsCounted: 3 });
     expect((row.endedAt as Date).getTime()).toBeLessThan(lastBatchAt);
@@ -891,6 +891,9 @@ describe('адмінка', () => {
 
     const bad = await request(c.app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: 'так', match: { silentSec: 5, magic: 1 }, surprise: true } }).expect(400);
     expect(bad.body.rejected).toEqual(['enabled', 'match.silentSec', 'match.magic', 'surprise']);
+    // місто, якого немає серед міст із транспортом, вимкнуло б поїздки мовчки; дробова кількість точок зламала б запит до бази
+    const quiet = await request(c.app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true, cities: ['Kyiv'], session: { maxFixes: 2500.5 } } }).expect(400);
+    expect(quiet.body.rejected).toEqual(['cities', 'session.maxFixes']);
     await request(c.app).put('/admin/transport/rides/settings').set(auth).send({}).expect(400);
     expect((await request(c.app).get('/admin/transport/rides/settings').set(auth).expect(200)).body.value).toEqual(got.value);
 
@@ -905,5 +908,213 @@ describe('адмінка', () => {
     expect(reset.value).toEqual({});
     expect(reset.config.enabled).toBe(false);
     expect((await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body).toMatchObject({ enabled: false, reason: 'off' });
+  });
+});
+
+describe('накопичені без мережі пакети не по порядку', () => {
+  const ping = async (w: World, c: Container, ride: Started) =>
+    (await request(c.app).post('/transport/rides/points').send({ rideId: ride.rideId, secret: ride.secret, sentAt: w.clock, fixes: [] }).expect(200)).body.ride as RideView;
+
+  /** Хвилина на звʼязку, далі без мережі: 9 хв на зупинці, уся поїздка й дорога від зупинки. Накопичене — два пакети */
+  async function offline(w: World, c: Container) {
+    const plan = planOf('11', '2026-12-08 08:00');
+    const busAt = scheduledAt(plan, '11-07', 'st_0043');
+    const sim = new RideSim(plan, { start: busAt - 10 * MIN, seed: 1, everySec: 3 });
+    sim.at('there', 'st_0043').wait(600).ride('st_0024').wait(20).walkAway(150, 90);
+    const fixes = sim.fixes();
+    w.clock = busAt - 10 * MIN;
+    const ride = await start(c);
+    for (const batch of batchesOf(fixes.filter((f) => f.t < busAt - 9 * MIN))) await send(w, c, ride, batch);
+    const buffered = fixes.filter((f) => f.t >= busAt - 9 * MIN);
+    expect(buffered.length).toBeGreaterThan(240);
+    expect(buffered.length).toBeLessThanOrEqual(480);
+    w.clock = sim.t + 5000;
+    return { ride, older: buffered.slice(0, 240), newer: buffered.slice(240) };
+  }
+
+  it('новіший пакет прийшов першим: дірка в треку — ще не кінець; старший її закриває, і поїздку дораховано', async () => {
+    const w = world();
+    const c = await w.container();
+    const { ride, older, newer } = await offline(w, c);
+    const at = w.clock;
+    expect(await send(w, c, ride, newer, { at: at + 400 })).toMatchObject({ status: 'active', stopsCounted: 0 });
+    expect(w.rows()[0]).toMatchObject({ status: 'active', fixCount: w.fixes().length });
+    expect(w.positions()).toHaveLength(0);
+    expect(await send(w, c, ride, older, { at: at + 800 })).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
+    expect(countedStops(w.rows()[0])).toEqual(STOPS);
+    expect(w.fixes()).toHaveLength(0);
+  });
+
+  it('старший пакет так і не прийшов: за `HOLE_GRACE_MS` поїздка завершується на дірці (`silent`)', async () => {
+    const w = world();
+    const c = await w.container();
+    const { ride, newer } = await offline(w, c);
+    const at = w.clock;
+    await send(w, c, ride, newer, { at });
+    w.clock = at + HOLE_GRACE_MS - 1000;
+    expect(await ping(w, c, ride)).toMatchObject({ status: 'active' });
+    w.clock = at + HOLE_GRACE_MS;
+    expect(await ping(w, c, ride)).toMatchObject({ status: 'ended', endReason: 'silent', stopsCounted: 0 });
+    expect(w.fixes()).toHaveLength(0);
+    expect(w.positions()).toHaveLength(0);
+  });
+
+  it('пакет із самих повторів поїздку не тримає: `silentSec` без нової точки — тиша', async () => {
+    const w = world();
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const batches = batchesOf(t.fixes);
+    let k = 0;
+    let view: RideView | null = null;
+    while ((view?.stopsCounted ?? 0) < 2) view = await send(w, c, ride, batches[k++]);
+    const last = batches[k - 1];
+    const lastFixAt = last[last.length - 1].t;
+    // GPS замовк, а сторінка шле той самий пакет далі
+    expect(await send(w, c, ride, last, { at: lastFixAt + 2 * MIN })).toMatchObject({ status: 'active', phase: 'riding' });
+    expect(await send(w, c, ride, last, { at: lastFixAt + 6 * MIN })).toMatchObject({ status: 'ended', endReason: 'silent', stopsCounted: view!.stopsCounted });
+  });
+
+  it('…а повтор накопиченого пакета, перша спроба якого дійшла до сервера, — ще не тиша', async () => {
+    const w = world();
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const batches = batchesOf(t.fixes);
+    let k = 0;
+    let view: RideView | null = null;
+    while ((view?.stopsCounted ?? 0) < 2) view = await send(w, c, ride, batches[k++]);
+    const lastFixAt = batches[k - 1][batches[k - 1].length - 1].t;
+    w.clock = t.sim.t + 2 * MIN;
+    const oldest = t.fixes.filter((f) => f.t > lastFixAt).slice(0, 40);
+    expect(w.clock - oldest[39].t).toBeGreaterThan(5 * MIN);
+    expect(await send(w, c, ride, oldest, { at: w.clock + 300 })).toMatchObject({ status: 'active', phase: 'riding' });
+    const fixCount = w.fixes().length;
+    // відповідь на першу спробу загубилась — сторінка шле той самий пакет удруге
+    expect(await send(w, c, ride, oldest, { at: w.clock + 5000 })).toMatchObject({ status: 'active', phase: 'riding' });
+    expect(w.fixes()).toHaveLength(fixCount);
+  });
+});
+
+describe('поїздка, яку розбір не читає', () => {
+  it('план іншої версії (поїздку почали до деплою): пакет не падає, поїздка завершується як `expired` з уже зарахованим', async () => {
+    const w = world();
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const batches = batchesOf(t.fixes);
+    let k = 0;
+    let view: RideView | null = null;
+    while ((view?.stopsCounted ?? 0) < 2) view = await send(w, c, ride, batches[k++]);
+    const row = w.rows()[0];
+    row.plan = { ...(row.plan as StoreRow), v: 0 };
+    // адмінка таку поїздку відкриває, просто без треку
+    const detail = (await request(c.app).get(`/admin/transport/rides/${ride.rideId}`).set(auth).expect(200)).body;
+    expect(detail.track).toEqual([]);
+    const after = await send(w, c, ride, batches[k]);
+    expect(after).toMatchObject({ status: 'ended', endReason: 'expired', stopsCounted: view!.stopsCounted });
+    expect(w.rows()[0]).toMatchObject({ status: 'ended', endReason: 'expired' });
+    expect(Array.isArray(w.rows()[0].track)).toBe(false);
+    expect(w.rows()[0].rawPurgedAt).not.toBeNull();
+    expect(w.fixes()).toHaveLength(0);
+    expect(w.positions()).toHaveLength(0);
+    // «Завершити» й наступний пакет отримують той самий підсумок
+    const again = await request(c.app).post('/transport/rides/end').send({ rideId: ride.rideId, secret: ride.secret }).expect(200);
+    expect(again.body.ride).toMatchObject({ status: 'ended', endReason: 'expired' });
+  });
+
+  it('зіпсований план у поїздки, що мовчить: сторож завершує її й не падає', async () => {
+    const w = world();
+    const c = await w.container();
+    await start(c);
+    w.rows()[0].plan = {};
+    w.clock += 16 * MIN;
+    expect(await c.rides.watch(new Date(w.clock))).toEqual({ recomputed: 1, ended: 1, finished: 0, purgedFixes: 0, expiredPositions: 0, failed: 0 });
+    expect(w.rows()[0]).toMatchObject({ status: 'ended', endReason: 'expired', stopsCounted: 0 });
+  });
+});
+
+describe('сторож: збій на одній поїздці', () => {
+  it('решту поїздок завершено, сирі точки прибрано; поїздку, що впала, доробляє наступний обхід', async () => {
+    const w = world({ access: 'phone' });
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const first = await start(c, { clientId: OTHER.clientId, clientRideId: 'ride-0002-bbbb' });
+    const batches = batchesOf(t.fixes);
+    let k = 0;
+    let view: RideView | null = null;
+    while ((view?.stopsCounted ?? 0) < 2) view = await send(w, c, first, batches[k++]);
+    const second = await start(c);
+    expect(w.rows().map((r) => r.status)).toEqual(['active', 'active']);
+    // слід пакета, що дописався після завершення якоїсь давньої поїздки
+    w.store.tables.transportRideFix.push({ cityCode: 'Malyn', id: 9999, rideId: 777, deviceAt: new Date(w.clock), lat: 50.77, lng: 29.24, accuracy: 5, sentAt: null, receivedAt: new Date(w.clock) });
+    w.clock += 16 * MIN;
+    // запис точок першої поїздки падає — вона найстарша, тож сторож бере її першою
+    c.hooks.failPositions = 1;
+    expect(await c.rides.watch(new Date(w.clock))).toEqual({ recomputed: 1, ended: 1, finished: 0, purgedFixes: 1, expiredPositions: 0, failed: 1 });
+    const [a, b] = w.rows();
+    expect(a).toMatchObject({ id: first.rideId, status: 'finalizing', endReason: 'silent' });
+    expect(b).toMatchObject({ id: second.rideId, status: 'ended', endReason: 'silent' });
+    expect(w.fixes().some((f) => f.rideId === 777)).toBe(false);
+    // завершення ще не дороблено: серед точок автобусів треку немає, адмінка показує заморожений із рядка
+    expect(w.positions()).toHaveLength(0);
+    const detail = (await request(c.app).get(`/admin/transport/rides/${first.rideId}`).set(auth).expect(200)).body;
+    expect(detail.ride.status).toBe('finalizing');
+    expect(detail.track.length).toBeGreaterThan(5);
+    expect(detail.track[0]).toMatchObject({ at: expect.any(String), lat: expect.any(Number), lng: expect.any(Number), speed: expect.any(Number) });
+    w.clock += 3 * MIN;
+    expect(await c.rides.watch(new Date(w.clock))).toMatchObject({ finished: 1, failed: 0 });
+    expect(w.rows()[0]).toMatchObject({ status: 'ended', endReason: 'silent' });
+    expect(Array.isArray(w.rows()[0].track)).toBe(false);
+    expect(w.positions()).toHaveLength(detail.track.length);
+    expect(w.fixes()).toHaveLength(0);
+  });
+
+  it('«Завершити» записано, а перерахунок упав: сторож доробляє, не чекаючи тиші', async () => {
+    const w = world();
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const batches = batchesOf(t.fixes);
+    let k = 0;
+    let view: RideView | null = null;
+    while ((view?.stopsCounted ?? 0) < 2) view = await send(w, c, ride, batches[k++]);
+    w.clock += 5000;
+    c.hooks.beforeRideWrite = async () => {
+      throw new Error('db down (state)');
+    };
+    await request(c.app).post('/transport/rides/end').send({ rideId: ride.rideId, secret: ride.secret, pressedAt: w.clock, sentAt: w.clock }).expect(500);
+    expect(w.rows()[0].status).toBe('active');
+    expect(w.rows()[0].endRequestedAt).not.toBeNull();
+    // сторінку закрито, повтору не буде; до «тиші» ще чверть години
+    w.clock += MIN;
+    expect(await c.rides.watch(new Date(w.clock))).toEqual({ recomputed: 1, ended: 1, finished: 0, purgedFixes: 0, expiredPositions: 0, failed: 0 });
+    expect(w.rows()[0]).toMatchObject({ status: 'ended', endReason: 'user', stopsCounted: view!.stopsCounted });
+    expect(w.fixes()).toHaveLength(0);
+  });
+});
+
+describe('ліміт стартів', () => {
+  it('повтор того самого старту ліміту не витрачає; нових стартів з браузера — не більше 30 на добу', async () => {
+    const w = world();
+    const c = await w.container();
+    const body = (clientRideId: string) => ({ clientId: TESTER.clientId, clientRideId, routeId: '11', tripId: '11-07', stopId: 'st_0043', consent: true });
+    const first = await request(c.app).post('/transport/rides').send(body('ride-0001-aaaa')).expect(201);
+    // сторінка після перезавантаження повертає свою поїздку тим самим запитом — хоч сорок разів
+    for (let i = 0; i < 40; i++) {
+      const again = await request(c.app).post('/transport/rides').send(body('ride-0001-aaaa')).expect(200);
+      expect(again.body).toMatchObject({ secret: first.body.secret, ride: { rideId: first.body.ride.rideId } });
+    }
+    for (let i = 2; i <= 30; i++) await request(c.app).post('/transport/rides').send(body(`ride-${String(i).padStart(4, '0')}-next`)).expect(201);
+    await request(c.app).post('/transport/rides').send(body('ride-0031-next')).expect(429);
+    expect(w.rows()).toHaveLength(30);
+    // а свою поїздку людина повертає й після цього
+    const last = await request(c.app).post('/transport/rides').send(body('ride-0030-next')).expect(200);
+    expect(last.body.ride).toMatchObject({ status: 'active' });
   });
 });

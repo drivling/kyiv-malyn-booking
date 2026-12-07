@@ -7,7 +7,7 @@ import { projectAllOnChain } from '../transport-gps-times';
 import { bindLeg } from './bind';
 import { accuracySamples, liveExtra } from './estimate';
 import { chainStops, findPlanTrip, planLines, type RidePlan } from './plan';
-import { clockOffsetMs, correctFixTimes, correctRideTimes, matchRide, type FixBatch, type RideFix, type RideMatch } from './track';
+import { clockOffsetMs, correctFixTimes, correctRideTimes, matchRide, silentCutAt, type FixBatch, type RideFix, type RideMatch } from './track';
 import { RideSim, chainIndex, kyiv, planOf, scheduledAt, stopS } from './testkit';
 
 const MIN = 60_000;
@@ -650,5 +650,23 @@ describe('неточні точки — не тиша', () => {
     sim.at('there', 'st_0068').wait(7 * 60).ride('st_0063').wait(10).walkAway(100, 0);
     sim.drop(busAt - 6.5 * MIN, busAt - 30_000);
     expect(matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0068' })).toMatchObject({ phase: 'ended', endReason: 'silent' });
+  });
+});
+
+describe('silentCutAt: де розбір перестає слухати точки', () => {
+  const at = (...secs: number[]): RideFix[] => secs.map((s) => ({ t: 1_000_000 + s * 1000, lat: 50.77, lng: 29.24 }));
+
+  it('розрив, не коротший за `silentSec`, — мить останньої точки перед ним; порядок точок не важить', () => {
+    expect(silentCutAt(at(0, 10, 20, 320, 330), 300)).toBe(1_020_000);
+    expect(silentCutAt(at(330, 20, 0, 320, 10), 300)).toBe(1_020_000);
+    // перший розрив, а не останній
+    expect(silentCutAt(at(0, 400, 410, 900), 300)).toBe(1_000_000);
+  });
+
+  it('розриву немає, точок немає або розрив пізніший за `until` — null', () => {
+    expect(silentCutAt(at(0, 10, 20, 319), 300)).toBeNull();
+    expect(silentCutAt([], 300)).toBeNull();
+    expect(silentCutAt(at(5), 300)).toBeNull();
+    expect(silentCutAt(at(0, 10, 20, 320), 300, 1_030_000)).toBeNull();
   });
 });

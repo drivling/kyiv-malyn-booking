@@ -146,6 +146,11 @@ describe('computeRide: `flushing`', () => {
     expect(compactTrack(match.track).every((p) => p.length === 5 && p[0] <= lastT)).toBe(true);
   });
 
+  it('пакет із самих повторів: нової точки сервер не чув довше за `silentSec` — «на звʼязку» вже не рахується', () => {
+    expect(computeRide(plan, rows, { ...opts, now: receivedAt + 60_000, flushing: true }).match.phase).toBe('riding');
+    expect(computeRide(plan, rows, { ...opts, now: receivedAt + 6 * 60_000, flushing: true }).match).toMatchObject({ phase: 'ended', endReason: 'silent', stopsCounted: 3 });
+  });
+
   it('точок немає — «зараз» лишається «зараз»', () => {
     expect(computeRide(plan, [], { ...opts, now: kyiv('2026-12-08 08:02'), startedAt: kyiv('2026-12-08 08:00'), flushing: true }).match.phase).toBe('waiting');
     expect(computeRide(plan, [], { ...opts, now: kyiv('2026-12-08 08:06'), startedAt: kyiv('2026-12-08 08:00'), flushing: true }).match).toMatchObject({ phase: 'ended', endReason: 'silent' });
@@ -181,5 +186,39 @@ describe('rideView', () => {
     expect(rideView({ ...row, status: 'ended', endReason: null }, DEFAULT_RIDES_CONFIG).endReason).toBe('user');
     // у рядку активної поїздки може лежати рішення сервера, яке ще не виконано, — браузеру його рано бачити
     expect(rideView({ ...row, endReason: 'replaced' }, DEFAULT_RIDES_CONFIG)).toMatchObject({ status: 'active', endReason: null });
+  });
+});
+
+describe('computeRide: дірка в треку', () => {
+  const plan = planOf('11', '2026-12-08 08:00');
+  const startAt = scheduledAt(plan, '11-07', 'st_0043') - 8 * 60_000;
+  const sim = new RideSim(plan, { start: startAt, seed: 1 });
+  sim.at('there', 'st_0043').wait(480).ride('st_0007').wait(20);
+  const all = sim.fixes();
+  const early = all.filter((f) => f.t < startAt + 60_000);
+  const middle = all.filter((f) => f.t >= startAt + 60_000 && f.t < startAt + 7 * 60_000);
+  const late = all.filter((f) => f.t >= startAt + 7 * 60_000);
+  const heardEarly = startAt + 61_000;
+  const heardLate = Math.round(sim.t) + 1000;
+  const raw = (fixes: typeof all, receivedAt: number): RawFix[] => fixes.map((f) => ({ deviceAt: new Date(f.t), lat: f.lat, lng: f.lng, accuracy: f.accuracy ?? null, sentAt: new Date(receivedAt), receivedAt: new Date(receivedAt) }));
+  const opts = { boardStopId: 'st_0043', now: heardLate, startedAt: startAt, endedAt: null, flushing: true, cfg: DEFAULT_RIDES_CONFIG };
+
+  it('новіший пакет прийшов раніше за старший: розбір бачить кінець, але каже, де дірка й коли сервер почув точки за нею', () => {
+    const { match, hole } = computeRide(plan, [...raw(early, heardEarly), ...raw(late, heardLate)], opts);
+    expect(match).toMatchObject({ phase: 'ended', endReason: 'silent', stopsCounted: 0 });
+    expect(hole).toEqual({ at: early[early.length - 1].t, heardAt: heardLate });
+  });
+
+  it('старший пакет дірку закрив — її немає, поїздка триває', () => {
+    const { match, hole } = computeRide(plan, [...raw(early, heardEarly), ...raw(late, heardLate), ...raw(middle, heardLate + 400)], { ...opts, now: heardLate + 400 });
+    expect(match).toMatchObject({ phase: 'riding', stopsCounted: 3 });
+    expect(hole).toBeNull();
+  });
+
+  it('після «Завершити» дірку вже не чекають; тиша наприкінці треку — не дірка', () => {
+    expect(computeRide(plan, [...raw(early, heardEarly), ...raw(late, heardLate)], { ...opts, endedAt: heardLate }).hole).toBeNull();
+    const silent = computeRide(plan, raw(early, heardEarly), { ...opts, now: heardEarly + 6 * 60_000, flushing: false });
+    expect(silent.match).toMatchObject({ phase: 'ended', endReason: 'silent' });
+    expect(silent.hole).toBeNull();
   });
 });

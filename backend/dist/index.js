@@ -180,8 +180,8 @@ function main() {
             // TRANSPORT_RIDES_WATCH_INTERVAL_MIN (за замовч. 1, 0 = вимкнено)
             ridesWatchJob = (0, interval_job_1.startIntervalJob)('transport-rides', async () => {
                 const w = await rides.watch(new Date());
-                if (w.ended || w.finished || w.purgedFixes || w.expiredPositions) {
-                    console.log(`🚌 Маячок: завершено ${w.ended}, дороблено ${w.finished}, сирих точок прибрано ${w.purgedFixes}, старих точок ${w.expiredPositions}`);
+                if (w.ended || w.finished || w.purgedFixes || w.expiredPositions || w.failed) {
+                    console.log(`🚌 Маячок: завершено ${w.ended}, дороблено ${w.finished}, сирих точок прибрано ${w.purgedFixes}, старих точок ${w.expiredPositions}, кроків з помилкою ${w.failed}`);
                 }
             }, { intervalMin: Number(process.env.TRANSPORT_RIDES_WATCH_INTERVAL_MIN ?? 1), firstDelayMs: 45000 });
             // «Доведе»: хвилини за GPS (крок 8д, далі раз на 6 год) і графи вивченого (крок 9, далі раз на 30 хв) — одразу

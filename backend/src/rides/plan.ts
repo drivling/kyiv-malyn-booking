@@ -65,6 +65,19 @@ export interface RidePlan {
   picked: { tripId: string; serviceDate: string } | null;
 }
 
+/**
+ * План із рядка поїздки. null — плану цієї версії там немає: поїздку почали до деплою з іншим форматом плану або
+ * рядок зіпсовано. Розбір такого плану не читає, тож сервер завершує поїздку з тим, що вже зараховано.
+ */
+export function readRidePlan(raw: unknown): RidePlan | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const plan = raw as Partial<RidePlan>;
+  if (plan.v !== RIDE_PLAN_VERSION) return null;
+  if (!Array.isArray(plan.chains) || !plan.chains.length || !Array.isArray(plan.links) || !Array.isArray(plan.trips)) return null;
+  const chainsOk = plan.chains.every((c) => c && Array.isArray(c.ids) && Array.isArray(c.technical) && Array.isArray(c.lat) && Array.isArray(c.lng) && c.ids.length === c.lat.length && c.ids.length === c.lng.length);
+  return chainsOk ? (plan as RidePlan) : null;
+}
+
 export interface BuildRidePlanOptions {
   routeId: string;
   /** мить старту поїздки */

@@ -888,11 +888,19 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `GET /admin/transport/rides`, `/admin/transport/rides/:id`. **No state in memory:** every batch is appended to
   `TransportRideFix` (phone time `deviceAt` + the batch's `sentAt` / `receivedAt`, never a corrected time) and the ride is
   recomputed from all its fixes, then written with `updateMany … WHERE version = …`; the loser re-reads. A batch that brings
-  fixes is judged as of its last fix (`flushing`: buffered points arrive in several batches), an empty one as of now.
+  fixes is judged as of its last fix (`flushing`: buffered points arrive in several batches), an empty one as of now —
+  and so is a batch of repeats once the server has heard no new fix for `silentSec`. Buffered batches may arrive newest
+  first: an end at a hole in the track (gap ≥ `silentSec` with fixes after it) is not final until those fixes have been on
+  the server for `HOLE_GRACE_MS` (2 min), so the older batch can still close it. A ride the matcher cannot read (plan of
+  another `RIDE_PLAN_VERSION` after a deploy — `readRidePlan`, a damaged row, a throwing matcher) ends as `expired` with
+  what was already counted; a new plan format = a new version, never a silent change of the old shape.
   Finalization is a claim and repeatable: `active` → `finalizing` (frozen summary + thinned track in the row) → rider
   positions into `TransportVehiclePosition` (`source: 'rider'`, `vehicleId: ride:<id>`) → `ended` → raw fixes deleted; the
-  watchdog (`rides.watch`, job below) finishes stuck ones, ends silent / too long / superseded rides and deletes old rider
-  positions. Raw fixes exist only while the ride lasts; the stored track runs from boarding to the place reached by
+  watchdog (`rides.watch`, job below) finishes stuck ones, ends silent / too long / superseded rides and those whose end
+  was requested but not carried out, and deletes old rider positions; a failure on one ride or city is logged and counted
+  (`failed`), the rest still runs. A repeated start with the same `clientRideId` does not spend the start limit (30 new
+  starts per browser a day). `cities` holds only transport city codes and point counters only integers
+  (`checkRidesSetting`). Raw fixes exist only while the ride lasts; the stored track runs from boarding to the place reached by
   vehicle. Tracker reads and the feed's cleanup filter `source: 'feed'` (`GPS_SOURCE_FEED`) — keep that filter in any new
   read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates). Not done yet: people
   event and reward at finalization, rides in person erase / archive / export (phase 4, before participation opens).

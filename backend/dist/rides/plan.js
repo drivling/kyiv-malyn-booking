@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SERVICE_DAY_CARRY_MIN = exports.RIDE_PLAN_VERSION = void 0;
+exports.readRidePlan = readRidePlan;
 exports.buildRidePlan = buildRidePlan;
 exports.planLines = planLines;
 exports.chainLength = chainLength;
@@ -22,6 +23,21 @@ exports.RIDE_PLAN_VERSION = 1;
 exports.SERVICE_DAY_CARRY_MIN = 180;
 /** учорашній рейс — кандидат, якщо за розкладом закінчився не раніше ніж за стільки до старту, хв */
 const CARRY_ENDED_AGO_MIN = 60;
+/**
+ * План із рядка поїздки. null — плану цієї версії там немає: поїздку почали до деплою з іншим форматом плану або
+ * рядок зіпсовано. Розбір такого плану не читає, тож сервер завершує поїздку з тим, що вже зараховано.
+ */
+function readRidePlan(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return null;
+    const plan = raw;
+    if (plan.v !== exports.RIDE_PLAN_VERSION)
+        return null;
+    if (!Array.isArray(plan.chains) || !plan.chains.length || !Array.isArray(plan.links) || !Array.isArray(plan.trips))
+        return null;
+    const chainsOk = plan.chains.every((c) => c && Array.isArray(c.ids) && Array.isArray(c.technical) && Array.isArray(c.lat) && Array.isArray(c.lng) && c.ids.length === c.lat.length && c.ids.length === c.lng.length);
+    return chainsOk ? plan : null;
+}
 /** План поїздки маршрутом; null — маршруту немає або в нього немає жодної лінії з координатами */
 function buildRidePlan(dataset, opts) {
     const route = dataset.routes.find((r) => r.id === opts.routeId);

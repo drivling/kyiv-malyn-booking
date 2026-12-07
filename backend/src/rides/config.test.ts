@@ -107,6 +107,24 @@ describe('доступ і сесія (фаза 2а)', () => {
     expect(bad.session).toEqual(DEFAULT_SESSION);
     expect(parseRidesConfig({ cities: [] }).cities).toEqual([]);
   });
+
+  it('місто — лише з транспортом, у записі транспортних таблиць; невідоме — список не приймається', () => {
+    expect(parseRidesConfig({ cities: ['malyn', 'KOROSTEN', ' Malyn '] }).cities).toEqual(['Malyn', 'Korosten']);
+    expect(parseRidesConfig({ cities: ['Malyn', 'Kyiv'] }).cities).toEqual(['Malyn']);
+    expect(parseRidesConfig({ cities: ['Atlantis'] }).cities).toEqual(['Malyn']);
+    expect(checkRidesSetting({ cities: ['malyn', 'Korosten'] })).toEqual([]);
+    expect(checkRidesSetting({ cities: ['Kyiv'] })).toEqual(['cities']);
+    expect(checkRidesSetting({ cities: ['Malyn', 'Atlantis'] })).toEqual(['cities']);
+  });
+
+  it('лічильники точок — лише цілі: дробове лишає типове й не проходить перевірку', () => {
+    expect(parseRidesConfig({ session: { maxFixes: 2500.5 } }).session.maxFixes).toBe(DEFAULT_SESSION.maxFixes);
+    expect(parseRidesConfig({ match: { offRouteFixes: 3.5 } }).match.offRouteFixes).toBe(DEFAULT_MATCH.offRouteFixes);
+    expect(parseRidesConfig({ session: { maxFixes: 2500 }, match: { offRouteFixes: 4 } })).toMatchObject({ session: { maxFixes: 2500 }, match: { offRouteFixes: 4 } });
+    expect(checkRidesSetting({ session: { maxFixes: 2500.5 }, match: { offRouteFixes: 3.5 } })).toEqual(['session.maxFixes', 'match.offRouteFixes']);
+    // секунди й метри дробовими бути можуть
+    expect(checkRidesSetting({ session: { sendEverySec: 7.5 }, match: { passRadiusM: 22.5 } })).toEqual([]);
+  });
 });
 
 describe('checkRidesSetting', () => {
