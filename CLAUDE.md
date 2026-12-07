@@ -854,7 +854,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   the promo slot on the board (phone for future promos — «Phone from the site» below).
   **Gift to passenger № 1000** (`Docs/stop-stickers.md`, «Подарунок тисячному»): after «Тисяча крапок» the board shows
   `gift/PassengerGiftSheet.tsx` (250 ₴ top-up = 10 rides, optional meeting; «Спершу розклад» closes at once); postponed →
-  shown once more on the 3rd board visit after the offer. The server alone decides who is № 1000
+  shown again on each of the next two board visits, then on every other visit twice more (`GIFT_REOFFER_GAPS`; a visit =
+  a stop-board opening ≥ 30 min after the last one), plus once anywhere else on the site (`where: 'site'`,
+  `gift/SiteGiftOffer.tsx`, column `siteOfferAt`). The server alone decides who is № 1000
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).

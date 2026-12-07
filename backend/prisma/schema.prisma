@@ -1143,6 +1143,8 @@ model PassengerGift {
   phone          String?
   phoneAt        DateTime?
   wantsMeeting   Boolean?
+  /// Додатковий показ поза табло (людина просто відкрила сайт) — один раз, коли показали
+  siteOfferAt    DateTime?
 
   @@id([cityCode, number])
   @@unique([cityCode, clientId])

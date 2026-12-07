@@ -15,9 +15,11 @@ import { enableMetaPixel, metaEvents, resetMetaPixel } from '@/test/metaPixelPro
 import type { PassengerGiftState } from '@/types';
 import { shouldOfferPhone } from '../promo/boardPromo';
 import PassengerGiftSheet from './PassengerGiftSheet';
+import { MemoryRouter } from 'react-router-dom';
+import { SiteGiftOffer } from './SiteGiftOffer';
 import { AD_SEEN_KEYS } from '@/ads/stickerAd';
 import { PASSPORT_KEY } from '../stickerPassport';
-import { GIFT_CLAIMED_KEY, askPassengerGift, giftIntroFor, shouldAskGift } from './passengerGift';
+import { GIFT_CLAIMED_KEY, askPassengerGift, giftIntroFor, shouldAskGift, siteGiftPath } from './passengerGift';
 
 const CLIENT = 'aa11bb22-cc33-dd44-ee55-ff6677889900';
 const GIFT: PassengerGiftState = { number: 1000, offer: 'first', claimed: false, uah: 250, rides: 10 };
@@ -176,5 +178,38 @@ describe('подарунок пасажирові № 1000', () => {
       document.cookie = '_fbp=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT';
       window.history.replaceState(null, '', '/');
     }
+  });
+
+  it('просто відкрив сайт (не табло) — одразу сторінка подарунка; сервер дізнається, що це сайт; на табло й в адмінці сайт не питає', async () => {
+    expect(siteGiftPath('/')).toBe(true);
+    expect(siteGiftPath('/transport')).toBe(true);
+    expect(siteGiftPath('/mizhgorodski')).toBe(true);
+    expect(siteGiftPath('/transport/stop/st_0019')).toBe(false);
+    expect(siteGiftPath('/transport/stop')).toBe(false);
+    expect(siteGiftPath('/admin/wall')).toBe(false);
+    expect(siteGiftPath('/dovede')).toBe(false);
+
+    const calls = mockGift();
+    localStorage.setItem(PASSPORT_KEY, JSON.stringify({ v: 1, number: 1000, first: { stopId: 'st_0019', side: 'a', at: 1 }, stops: [], scans: 1, lastAt: 1 }));
+    const board = render(
+      <MemoryRouter initialEntries={['/transport/stop/st_0019']}>
+        <SiteGiftOffer />
+      </MemoryRouter>,
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toEqual([]);
+    board.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <SiteGiftOffer />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('dialog', { name: 'Тисячний пасажир — це ви!' })).toBeInTheDocument();
+    expect(calls[0]).toEqual({ path: '/transport/passenger-gift', body: { clientId: CLIENT, where: 'site' } });
+    await waitFor(() => expect(calls[1]).toEqual({ path: '/transport/passenger-gift/shown', body: { clientId: CLIENT, watched: false, where: 'site' } }));
+    await userEvent.click(screen.getByRole('button', { name: 'Спершу розклад' }));
+    await waitFor(() => expect(calls[calls.length - 1]).toEqual({ path: '/transport/passenger-gift/later', body: { clientId: CLIENT, where: 'site' } }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

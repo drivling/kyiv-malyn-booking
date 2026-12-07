@@ -356,6 +356,8 @@ function detailPart(key: string, v: unknown): string | null {
       return `пасажир № ${s}`;
     case 'offer':
       return s === 'again' ? 'повторна пропозиція' : 'після ролика';
+    case 'where':
+      return s === 'site' ? 'на сайті, не на табло' : 'на табло';
     case 'meet':
       return v === true ? 'хоче зустрітися' : 'без зустрічі';
     case 'visit':
@@ -409,7 +411,7 @@ function detailPart(key: string, v: unknown): string | null {
 }
 
 /** Порядок відомих дрібниць у рядку: спершу що й де сталося, наприкінці пристрій і доступ (JSONB порядку ключів не тримає) */
-const DETAIL_ORDER = ['passenger', 'offer', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
+const DETAIL_ORDER = ['passenger', 'offer', 'where', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
 const detailRank = (k: string) => {
   const i = DETAIL_ORDER.indexOf(k);
   return i < 0 ? DETAIL_ORDER.length : i;

@@ -4,7 +4,9 @@ exports.createPassengerGiftRouter = createPassengerGiftRouter;
 /**
  * Подарунок пасажирові з наклейок із круглим номером (src/passenger-gift.ts). Публічні, без адмін-токена — хто
  * пасажир, вирішує сервер за анонімним id браузера; іншим браузерам відповідь `{ gift: null }`, нічого не видаючи.
- * - POST /transport/passenger-gift `{ clientId, city? }` — візит на табло: `{ gift: { number, offer, claimed, uah, rides } | null }`.
+ * Перші три приймають `where: 'site'` — людина відкрила не табло, а будь-яку іншу сторінку сайту: візит не рахується,
+ *   пропозицію покажемо там лише раз (src/passenger-gift.ts `siteGiftDecision`).
+ * - POST /transport/passenger-gift `{ clientId, city?, where? }` — візит на табло: `{ gift: { number, offer, claimed, uah, rides } | null }`.
  *   Показ тут не рахується: відповідь могла не дійти до браузера.
  * - POST /transport/passenger-gift/shown `{ clientId, city?, watched? }` — сторінка подарунка зʼявилась на екрані: показ
  *   зараховано (раз на візит). Перший показ — повідомлення власнику в адмін-чат; `watched` — чи досмотрено ролик.
@@ -42,7 +44,7 @@ function createPassengerGiftRouter(deps) {
             return;
         }
         try {
-            const found = await (0, passenger_gift_1.checkGift)(prisma, { cityCode, clientId }, now());
+            const found = await (0, passenger_gift_1.checkGift)(prisma, { cityCode, clientId, where: (0, passenger_gift_1.parseGiftWhere)(req.body?.where) }, now());
             res.json({ gift: found?.state ?? null });
         }
         catch (e) {
@@ -59,7 +61,7 @@ function createPassengerGiftRouter(deps) {
         }
         const watched = typeof req.body?.watched === 'boolean' ? req.body.watched : undefined;
         try {
-            const shown = await (0, passenger_gift_1.showGift)(prisma, { cityCode, clientId }, now());
+            const shown = await (0, passenger_gift_1.showGift)(prisma, { cityCode, clientId, where: (0, passenger_gift_1.parseGiftWhere)(req.body?.where) }, now());
             res.json({ ok: !!shown });
             if (shown?.firstOffer)
                 notify(() => (0, passenger_gift_1.giftOfferAlertHtml)(prisma, shown.row, watched));
@@ -77,7 +79,7 @@ function createPassengerGiftRouter(deps) {
             return;
         }
         try {
-            const later = await (0, passenger_gift_1.postponeGift)(prisma, { cityCode, clientId }, now());
+            const later = await (0, passenger_gift_1.postponeGift)(prisma, { cityCode, clientId, where: (0, passenger_gift_1.parseGiftWhere)(req.body?.where) }, now());
             res.json({ ok: !!later });
             // підтвердження показу не дійшло, а людина вже відклала — власник дізнається про показ звідси
             if (later?.firstOffer)
