@@ -10,6 +10,7 @@
  * згладженими: число надійне для ділянки завдовжки з проїзд (1–2 км), а не для кожних 300 м окремо.
  */
 import type { TransportDataset } from './local-transport';
+import { chainLinesForRoute } from './transport-chains';
 
 export interface GpsPoint {
   vehicleId: string;
@@ -83,10 +84,17 @@ export const CONFIDENCE_FEW = 3;
 const R = 6_371_000;
 const rad = (deg: number) => (deg * Math.PI) / 180;
 
-type XY = [number, number];
+export type XY = [number, number];
 
-function toXY(lat: number, lng: number, lat0: number): XY {
+/** Широта й довгота → метри на площині біля широти `lat0` (x — на схід, y — на північ) */
+export function toXY(lat: number, lng: number, lat0: number): XY {
   return [rad(lng) * R * Math.cos(rad(lat0)), rad(lat) * R];
+}
+
+/** Обернене до `toXY`: метри на площині → широта й довгота */
+export function fromXY(xy: XY, lat0: number): { lat: number; lng: number } {
+  const deg = (v: number) => (v * 180) / Math.PI;
+  return { lat: deg(xy[1] / R), lng: deg(xy[0] / (R * Math.cos(rad(lat0)))) };
 }
 
 /** «2-Б», «2 б», «2Б» → «2Б»: так номер із фіду збігається з номером чи id маршруту */
@@ -139,6 +147,58 @@ export function projectOnChain(line: ChainLine, lat: number, lng: number, maxOff
   }
   if (cur) out.push(cur);
   return out;
+}
+
+/** місця однієї точки, між якими лінією менше цього, — одне місце, м */
+export const PROJECTION_GAP_M = 40;
+
+/**
+ * Усі місця лінії, що проходять ближче `maxOff` від точки: по одному на кожен підхід лінії до точки. `projectOnChain`
+ * ділить лінію на суцільні ділянки «ближче maxOff» і дає одне місце на ділянку — вулиця «туди й назад» біля
+ * розвороту для нього одне місце. Тут кандидат — найближча точка кожного перегону, а зайві прибираються так:
+ * кандидат, притиснутий до кінця перегону, зникає, якщо сусідній перегін (той, що починається в цій вершині)
+ * підходить до точки не гірше — це те саме місце; з решти лишаються найближчі до точки, а кандидат, від якого до
+ * вже взятого лінією менше `gapM`, відкидається (поворот чи кишеня зупинки дають два місця за крок одне від
+ * одного). Тож обидва боки вулиці «туди й назад» — окремі місця аж до `gapM / 2` від розвороту, а на прямій дорозі
+ * місце одне. Хто йде шляхом «лише вперед», має дозволяти крок назад не менший за `gapM`: відкинуте місце могло
+ * бути справжнім. Результат — за зростанням `s`.
+ */
+export function projectAllOnChain(
+  line: ChainLine,
+  lat: number,
+  lng: number,
+  maxOff = GPS_OFF_LINE_M,
+  gapM = PROJECTION_GAP_M
+): Array<{ s: number; off: number }> {
+  const [px, py] = toXY(lat, lng, line.lat0);
+  const n = line.xy.length;
+  const cands: Array<{ s: number; off: number; atStart: boolean; atEnd: boolean } | null> = [null];
+  for (let i = 1; i < n; i++) {
+    const [ax, ay] = line.xy[i - 1];
+    const [bx, by] = line.xy[i];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+    const off = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+    cands.push(off <= maxOff ? { s: line.at[i - 1] + t * Math.sqrt(len2), off, atStart: t === 0, atEnd: t === 1 || len2 === 0 } : null);
+  }
+  const found: Array<{ s: number; off: number }> = [];
+  for (let i = 1; i < n; i++) {
+    const c = cands[i];
+    if (!c) continue;
+    const before = cands[i - 1];
+    const after = i + 1 < n ? cands[i + 1] : null;
+    if (c.atStart && before && before.off <= c.off) continue;
+    if (c.atEnd && after && after.off < c.off) continue;
+    found.push({ s: c.s, off: c.off });
+  }
+  found.sort((a, b) => a.off - b.off || a.s - b.s);
+  const out: Array<{ s: number; off: number }> = [];
+  for (const c of found) {
+    if (!out.some((kept) => Math.abs(kept.s - c.s) < gapM)) out.push(c);
+  }
+  return out.sort((a, b) => a.s - b.s);
 }
 
 interface Pass {
@@ -249,14 +309,10 @@ export function buildRunTimes(dataset: TransportDataset, points: GpsPoint[]): Ru
     const rows = dataset.routeStops.filter((x) => x.routeId === r.id);
     const routePoints = pointsByRoute.get(r.id) ?? [];
     const directions: RunDirection[] = [];
-    for (const direction of ['there', 'back'] as const) {
-      const key = direction === 'there' ? 'orderThere' : 'orderBack';
-      const chain = rows
-        .filter((x) => (x[key] ?? -1) > 0 && stops.has(x.stopId))
-        .sort((a, b) => (a[key] ?? 0) - (b[key] ?? 0))
-        .map((x) => ({ id: x.stopId, lat: stops.get(x.stopId)!.lat, lng: stops.get(x.stopId)!.lng, technical: x.mapOnly === true }));
-      if (chain.length < 2) continue;
-      const line = buildChainLine(chain);
+    // звіт — лише за основними ланцюжками напрямків; варіанти шляху йому не потрібні
+    for (const chain of chainLinesForRoute(rows, null, stops)) {
+      const direction = chain.direction;
+      const line = buildChainLine(chain.points);
       const passes = findPasses(line, routePoints);
 
       const spans: RunSpan[] = [];

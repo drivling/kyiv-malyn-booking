@@ -1,7 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GPS_EXPORT_LIMIT = exports.RUN_TIMES_DAYS_MAX = exports.RUN_TIMES_DAYS_DEFAULT = exports.GPS_FEEDS = void 0;
-exports.kyivLocalToUtc = kyivLocalToUtc;
+exports.GPS_EXPORT_LIMIT = exports.RUN_TIMES_DAYS_MAX = exports.RUN_TIMES_DAYS_DEFAULT = exports.kyivLocalToUtc = exports.GPS_FEEDS = void 0;
 exports.parseGpsFeed = parseGpsFeed;
 exports.fetchGpsFeedText = fetchGpsFeedText;
 exports.recordGpsPositions = recordGpsPositions;
@@ -9,33 +8,11 @@ exports.parseGpsRange = parseGpsRange;
 exports.parseRunTimesDays = parseRunTimesDays;
 exports.listGpsPointsSince = listGpsPointsSince;
 exports.listGpsPositions = listGpsPositions;
+const kyiv_time_1 = require("./kyiv-time");
 exports.GPS_FEEDS = [{ cityCode: 'Korosten', url: 'https://www.korosten-rada.gov.ua/transport_korosten.json' }];
-const KYIV_TZ = 'Europe/Kyiv';
-function kyivOffsetMinutes(at) {
-    const parts = new Intl.DateTimeFormat('en-US', {
-        timeZone: KYIV_TZ,
-        hourCycle: 'h23',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-    }).formatToParts(at);
-    const get = (type) => Number(parts.find((p) => p.type === type)?.value ?? '0');
-    const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-    return Math.round((asUtc - at.getTime()) / 60000);
-}
-/** «2026-11-17 09:59:44» за Києвом → UTC-момент (літній / зимовий час); не той формат → null */
-function kyivLocalToUtc(value) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(String(value ?? '').trim());
-    if (!m)
-        return null;
-    const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-    let guess = naive - kyivOffsetMinutes(new Date(naive)) * 60000;
-    guess = naive - kyivOffsetMinutes(new Date(guess)) * 60000;
-    return Number.isFinite(guess) ? new Date(guess) : null;
-}
+// Київський час — у спільному модулі; звідси лише реекспорт для старих імпортів
+var kyiv_time_2 = require("./kyiv-time");
+Object.defineProperty(exports, "kyivLocalToUtc", { enumerable: true, get: function () { return kyiv_time_2.kyivLocalToUtc; } });
 /**
  * Тіло фіду → точки. Фід буває з BOM і буває JSON-рядком, усередині якого JSON-масив. Рядок без imei, часу чи
  * координат (або з нулями) пропускаємо.
@@ -52,7 +29,7 @@ function parseGpsFeed(body) {
             continue;
         const x = raw;
         const vehicleId = String(x.imei ?? '').trim();
-        const at = kyivLocalToUtc(String(x.time ?? ''));
+        const at = (0, kyiv_time_1.kyivLocalToUtc)(String(x.time ?? ''));
         const lat = Number(x.latitude);
         const lng = Number(x.longitude);
         if (!vehicleId || !at || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0))

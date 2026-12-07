@@ -1,0 +1,108 @@
+/**
+ * Налаштування «Маячка» (майбутній ключ `transport.rides`) і бали за поїздку.
+ */
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_BIND, DEFAULT_ESTIMATE, DEFAULT_MATCH, DEFAULT_REWARD, DEFAULT_RIDES_CONFIG, parseRidesConfig } from './config';
+import { ridePoints } from './reward';
+
+describe('parseRidesConfig', () => {
+  it('порожнє чи зіпсоване значення — типові налаштування, усе вимкнено', () => {
+    for (const raw of [undefined, null, {}, [], 'on', 7, { match: 'x', bind: [], estimate: null, reward: 3 }]) {
+      expect(parseRidesConfig(raw)).toEqual(DEFAULT_RIDES_CONFIG);
+    }
+    expect(DEFAULT_RIDES_CONFIG).toMatchObject({ enabled: false, publicDelays: false, publicUnscheduled: false, unscheduledConfidence: 'two_stops' });
+    expect(DEFAULT_RIDES_CONFIG.match).toEqual(DEFAULT_MATCH);
+    expect(DEFAULT_RIDES_CONFIG.bind).toEqual(DEFAULT_BIND);
+    expect(DEFAULT_RIDES_CONFIG.estimate).toEqual(DEFAULT_ESTIMATE);
+    expect(DEFAULT_RIDES_CONFIG.reward).toEqual(DEFAULT_REWARD);
+  });
+
+  it('типові пороги — ті, що в плані', () => {
+    expect(DEFAULT_MATCH).toMatchObject({ offLineM: 60, backSlackM: 40, forwardSlackM: 50, vmaxKmh: 80, vehicleKmh: 15, vehicleMaxAvgKmh: 70 });
+    expect(DEFAULT_MATCH).toMatchObject({ maxGapSec: 180, stallSec: 600, terminalStallSec: 1200, silentSec: 300, noBoardingSec: 1800, keepEverySec: 15 });
+    expect(DEFAULT_BIND).toMatchObject({ lateMaxMin: 25, lateHeadwayShare: 0.6, earlyBaseMin: 3, earlyMaxMin: 8, earlyCostFactor: 3, pickedBonusMin: 4, confidentGapMin: 8 });
+    expect(DEFAULT_ESTIMATE).toEqual({ delayMinSec: -300, delayMaxSec: 1800, liveSec: 90, recentSec: 900 });
+    expect(DEFAULT_REWARD).toEqual({ tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }], dailyLimit: 2, monthlyBudget: null });
+  });
+
+  it('перемикачі вмикає лише true', () => {
+    const cfg = parseRidesConfig({ enabled: true, publicDelays: 1, publicUnscheduled: 'true', unscheduledConfidence: 'immediate' });
+    expect(cfg).toMatchObject({ enabled: true, publicDelays: false, publicUnscheduled: false, unscheduledConfidence: 'immediate' });
+    expect(parseRidesConfig({ unscheduledConfidence: 'maybe' }).unscheduledConfidence).toBe('two_stops');
+    expect(parseRidesConfig({ unscheduledConfidence: 'off' }).unscheduledConfidence).toBe('off');
+  });
+
+  it('число в межах береться, поза межами чи не число — типове', () => {
+    const cfg = parseRidesConfig({
+      match: { stallSec: 480, offLineM: 5, vmaxKmh: '90', silentSec: Number.NaN, unknown: 1 },
+      bind: { lateMaxMin: 20, lateHeadwayShare: 3 },
+      estimate: { liveSec: 120, delayMaxSec: -5 },
+    });
+    expect(cfg.match).toEqual({ ...DEFAULT_MATCH, stallSec: 480 });
+    expect(cfg.bind).toEqual({ ...DEFAULT_BIND, lateMaxMin: 20 });
+    expect(cfg.estimate).toEqual({ ...DEFAULT_ESTIMATE, liveSec: 120 });
+    expect('unknown' in cfg.match).toBe(false);
+  });
+
+  it('пари порогів лишаються узгодженими', () => {
+    expect(parseRidesConfig({ match: { stallSec: 1800 } }).match).toMatchObject({ stallSec: 1800, terminalStallSec: 1800 });
+    expect(parseRidesConfig({ bind: { earlyBaseMin: 10 } }).bind).toMatchObject({ earlyBaseMin: 10, earlyMaxMin: 10 });
+    expect(parseRidesConfig({ estimate: { liveSec: 600, recentSec: 120 } }).estimate).toMatchObject({ liveSec: 600, recentSec: 600 });
+  });
+
+  it('рівні балів: упорядковуються; зіпсовані — типові', () => {
+    const tiers = [{ minStops: 8, points: 3 }, { minStops: 2, points: 1 }];
+    expect(parseRidesConfig({ reward: { tiers, dailyLimit: 3, monthlyBudget: 500 } }).reward).toEqual({
+      tiers: [{ minStops: 2, points: 1 }, { minStops: 8, points: 3 }],
+      dailyLimit: 3,
+      monthlyBudget: 500,
+    });
+    const bad = [
+      [],
+      [{ minStops: 0, points: 1 }],
+      [{ minStops: 3, points: 1.5 }],
+      [{ minStops: 3, points: 2 }, { minStops: 6, points: 1 }],
+      [{ minStops: 3, points: 1 }, { minStops: 3, points: 2 }],
+      Array.from({ length: 7 }, (_, i) => ({ minStops: i + 1, points: i })),
+      'x',
+    ];
+    for (const value of bad) expect(parseRidesConfig({ reward: { tiers: value } }).reward.tiers).toEqual(DEFAULT_REWARD.tiers);
+    expect(parseRidesConfig({ reward: { dailyLimit: -1, monthlyBudget: 1.5 } }).reward).toEqual(DEFAULT_REWARD);
+    expect(parseRidesConfig({ reward: { monthlyBudget: 0 } }).reward.monthlyBudget).toBe(0);
+  });
+
+  it('результат — копія: правка не зачіпає типові', () => {
+    const cfg = parseRidesConfig({});
+    cfg.reward.tiers[0].points = 99;
+    cfg.match.stallSec = 1;
+    expect(DEFAULT_REWARD.tiers[0].points).toBe(1);
+    expect(DEFAULT_MATCH.stallSec).toBe(600);
+    expect(parseRidesConfig({}).reward.tiers[0].points).toBe(1);
+  });
+});
+
+describe('ridePoints', () => {
+  it('3–5 зупинок — 1 бал, 6 і більше — 2', () => {
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 20].map((n) => ridePoints(n).points)).toEqual([0, 0, 0, 1, 1, 1, 2, 2, 2]);
+  });
+
+  it('скільки бракує до наступного рівня', () => {
+    expect(ridePoints(0)).toEqual({ points: 0, toNext: 3, nextPoints: 1 });
+    expect(ridePoints(2)).toEqual({ points: 0, toNext: 1, nextPoints: 1 });
+    expect(ridePoints(4)).toEqual({ points: 1, toNext: 2, nextPoints: 2 });
+    expect(ridePoints(6)).toEqual({ points: 2, toNext: null, nextPoints: null });
+  });
+
+  it('не число й відʼємне — нуль зупинок; дробове — униз', () => {
+    expect(ridePoints(Number.NaN).points).toBe(0);
+    expect(ridePoints(-4)).toEqual({ points: 0, toNext: 3, nextPoints: 1 });
+    expect(ridePoints(5.9).points).toBe(1);
+  });
+
+  it('свої рівні з налаштування', () => {
+    const cfg = { ...DEFAULT_REWARD, tiers: [{ minStops: 10, points: 5 }, { minStops: 2, points: 1 }] };
+    expect(ridePoints(1, cfg)).toEqual({ points: 0, toNext: 1, nextPoints: 1 });
+    expect(ridePoints(9, cfg)).toEqual({ points: 1, toNext: 1, nextPoints: 5 });
+    expect(ridePoints(10, cfg).points).toBe(5);
+  });
+});
