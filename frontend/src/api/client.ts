@@ -1482,17 +1482,17 @@ class ApiClient {
   }
 
   /** Подарунок пасажирові № 1000 з наклейок: візит на табло — чи показати пропозицію (backend routes/passenger-gift.ts) */
-  async checkPassengerGift(body: { clientId: string; city?: string }): Promise<{ gift: PassengerGiftState | null }> {
+  async checkPassengerGift(body: { clientId: string; city?: string; where?: 'site' }): Promise<{ gift: PassengerGiftState | null }> {
     return this.request('/transport/passenger-gift', { method: 'POST', body: JSON.stringify(body) });
   }
 
   /** Подарунок: сторінка зʼявилась на екрані — сервер рахує показ (і вперше каже власникові); `watched` — ролик досмотрено */
-  async showPassengerGift(body: { clientId: string; watched: boolean; city?: string }): Promise<{ ok: boolean }> {
+  async showPassengerGift(body: { clientId: string; watched: boolean; city?: string; where?: 'site' }): Promise<{ ok: boolean }> {
     return this.request('/transport/passenger-gift/shown', { method: 'POST', body: JSON.stringify(body) });
   }
 
   /** Подарунок: «Спершу розклад» — пропозиція повернеться на наступних візитах */
-  async postponePassengerGift(body: { clientId: string; city?: string }): Promise<{ ok: boolean }> {
+  async postponePassengerGift(body: { clientId: string; city?: string; where?: 'site' }): Promise<{ ok: boolean }> {
     return this.request('/transport/passenger-gift/later', { method: 'POST', body: JSON.stringify(body) });
   }
 

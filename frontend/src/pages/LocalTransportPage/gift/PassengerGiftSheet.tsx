@@ -8,7 +8,7 @@ import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
 import type { PassengerGiftState } from '@/types';
 import { markPhoneLeft, uaMobile } from '../promo/boardPromo';
-import { markGiftClaimed, sawGiftVideo } from './passengerGift';
+import { markGiftClaimed, sawGiftVideo, whereField, type GiftWhere } from './passengerGift';
 import './PassengerGiftSheet.css';
 
 type Step = 'offer' | 'sending' | 'done';
@@ -36,10 +36,22 @@ const DOTS = [
  * стає на заголовок сторінки (читач екрана оголошує її; поле номера не фокусуємо — клавіатура телефона закрила б
  * пів екрана); після закриття фокус повертається туди, де був.
  * Щойно сторінка зʼявилась, вона каже про це серверу: показ рахується звідси, а не з відповіді «показати».
+ * `where: 'site'` — сторінку відкрито не з табло, а деінде на сайті (SiteGiftOffer.tsx): сервер рахує це окремим
+ * разовим показом.
  * У Meta — три події, як види в базі людей: `GiftOffer` (сторінку показано) і `GiftLater` (відклав) ідуть із браузера,
  * `GiftPhone` (дав номер) шле сервер разом із хешем номера (як `Lead` у слоті акцій) — текст погоджено з юристами, міняти не можна!
  */
-export default function PassengerGiftSheet({ gift, city, onClose }: { gift: PassengerGiftState; city: string; onClose: () => void }) {
+export default function PassengerGiftSheet({
+  gift,
+  city,
+  onClose,
+  where = 'board',
+}: {
+  gift: PassengerGiftState;
+  city: string;
+  onClose: () => void;
+  where?: GiftWhere;
+}) {
   const [step, setStep] = useState<Step>('offer');
   const [phone, setPhone] = useState('');
   const [meet, setMeet] = useState(true);
@@ -58,8 +70,8 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
   // показ рахує сервер — і лише звідси; не дійшло — не біда: «відклав» і «дав номер» теж означають «бачив»
   useEffect(() => {
     const clientId = visitorId();
-    if (clientId) void apiClient.showPassengerGift({ clientId, watched: sawGiftVideo(), ...cityField(city) }).catch(() => undefined);
-  }, [city]);
+    if (clientId) void apiClient.showPassengerGift({ clientId, watched: sawGiftVideo(), ...cityField(city), ...whereField(where) }).catch(() => undefined);
+  }, [city, where]);
 
   // табло під сторінкою недоступне для фокусу й читача екрана, а фокус — у сторінці: без цього він лишився б ніде
   // (те, на чому стояв, щойно стало inert). Після закриття, коли табло знову доступне, фокус повертається туди, де був
@@ -89,7 +101,7 @@ export default function PassengerGiftSheet({ gift, city, onClose }: { gift: Pass
     gaTrackEvent('transport_gift', { action: 'later', offer: gift.offer ?? 'first' });
     metaTrackEvent('GiftLater', { offer: gift.offer ?? 'first' }, true);
     const clientId = visitorId();
-    if (clientId) void apiClient.postponePassengerGift({ clientId, ...cityField(city) }).catch(() => undefined);
+    if (clientId) void apiClient.postponePassengerGift({ clientId, ...cityField(city), ...whereField(where) }).catch(() => undefined);
     onClose();
   };
 

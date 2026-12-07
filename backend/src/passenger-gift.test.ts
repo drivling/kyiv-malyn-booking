@@ -13,7 +13,7 @@ import { listenLocal } from './http-test-server';
 import { createHash } from 'node:crypto';
 import { createApp } from './create-app';
 import { browserIdHash, type MetaEvent } from './people/meta-capi';
-import { GIFT_CROWD_SAMPLE, GIFT_VISIT_GAP_MS, checkGift, showGift, giftCrowd, giftDecision, giftVisit, isGiftNumber, parseGiftClaim, phoneDisplay, spanText, type PassengerGiftRow } from './passenger-gift';
+import { GIFT_CROWD_SAMPLE, GIFT_VISIT_GAP_MS, checkGift, showGift, giftCrowd, giftDecision, siteGiftDecision, giftVisit, isGiftNumber, parseGiftClaim, phoneDisplay, spanText, type PassengerGiftRow } from './passenger-gift';
 
 const T0 = new Date('2026-12-05T10:00:00Z');
 const at = (min: number) => new Date(T0.getTime() + min * 60_000);
@@ -50,6 +50,21 @@ test('рішення: перший показ, той самий візит до
   assert.equal(giftDecision({ ...fifth, visits: 50 }), null);
   // номер дали — нічого
   assert.equal(giftDecision({ ...base, phone: '380679551952' }), null);
+});
+
+test('поза табло: ще не бачив — звичайний перший показ; бачив — один додатковий, не на тому самому візиті', () => {
+  const base2 = { ...base, siteOfferAt: null };
+  assert.deepEqual(siteGiftDecision(base2, at(0)), { offer: 'first', isNew: true });
+  const shown = { ...base2, offers: 1, lastOfferVisit: 1, lastOfferAt: at(0), declinedAt: at(1) };
+  // щойно бачив на табло — не набридаємо
+  assert.equal(siteGiftDecision(shown, at(10)), null);
+  assert.deepEqual(siteGiftDecision(shown, at(40)), { offer: 'again', isNew: true });
+  // показали на сайті: перезавантаження до відповіді — те саме без нового показу; відклав чи минув час — більше ніколи
+  const site = { ...shown, siteOfferAt: at(40) };
+  assert.deepEqual(siteGiftDecision(site, at(45)), { offer: 'again', isNew: false });
+  assert.equal(siteGiftDecision({ ...site, declinedAt: at(46) }, at(47)), null);
+  assert.equal(siteGiftDecision(site, at(24 * 60)), null);
+  assert.equal(siteGiftDecision({ ...shown, phone: '380679551952' }, at(40)), null);
 });
 
 test('подарунок — тисячному Малина й Коростеня, іншим містам і номерам — ні', () => {
@@ -132,7 +147,7 @@ function fakeDb(before: PersonStub[] = []) {
       create: async ({ data }: { data: Partial<PassengerGiftRow> & { cityCode: string; clientId: string; number: number; lastVisitAt: Date } }) => {
         const row: PassengerGiftRow = {
           createdAt: data.lastVisitAt, visits: 1, offers: 0, lastOfferVisit: null, lastOfferAt: null, declines: 0, declinedAt: null,
-          phone: null, phoneAt: null, wantsMeeting: null, ...data,
+          phone: null, phoneAt: null, wantsMeeting: null, siteOfferAt: null, ...data,
         } as PassengerGiftRow;
         gifts.set(`${data.cityCode}|${data.clientId}`, row);
         return row;
@@ -142,11 +157,12 @@ function fakeDb(before: PersonStub[] = []) {
         gifts.set(gk(where), row);
         return row;
       },
-      // умовний запис: лише якщо `offers` досі той, що читали
-      updateMany: async ({ where, data }: { where: { cityCode: string; clientId: string; offers: number }; data: Partial<PassengerGiftRow> }) => {
+      // умовний запис: лише якщо `offers` (чи `siteOfferAt`) досі той, що читали
+      updateMany: async ({ where, data }: { where: { cityCode: string; clientId: string; offers?: number; siteOfferAt?: null }; data: Partial<PassengerGiftRow> }) => {
         const k = `${where.cityCode}|${where.clientId}`;
         const row = gifts.get(k);
-        if (!row || row.offers !== where.offers) return { count: 0 };
+        if (!row || (where.offers !== undefined && row.offers !== where.offers)) return { count: 0 };
+        if ('siteOfferAt' in where && (row.siteOfferAt ?? null) !== null) return { count: 0 };
         gifts.set(k, { ...row, ...data });
         return { count: 1 };
       },
@@ -408,4 +424,43 @@ test('номер для подарунка → у Meta подія GiftPhone з �
   assert.equal([...b.gifts.values()][0]!.phone, '380679551952');
   assert.match(b.alerts.at(-1)!, /залишив номер/);
   assert.deepEqual(b.meta, []);
+});
+
+test('сайт (не табло): один додатковий показ поза розкладом, візити табло не рахує; ще не бачив — це перший показ із повідомленням', async () => {
+  const clock = { now: T0 };
+  const a = await app(clock);
+  const site = async () => (await a.post('/transport/passenger-gift', { clientId: THOUSAND, where: 'site' }).expect(200)).body.gift;
+  const siteShown = () => a.post('/transport/passenger-gift/shown', { clientId: THOUSAND, where: 'site' }).expect(200);
+
+  // ролик не додивився й табло не відкривав — на сайті звичайний перший показ, власник дізнається
+  assert.equal((await site()).offer, 'first');
+  await siteShown();
+  await a.post('/transport/passenger-gift/later', { clientId: THOUSAND, where: 'site' }).expect(200);
+  await a.flush();
+  assert.equal(a.alerts.length, 1);
+  let row = [...a.gifts.values()][0]!;
+  assert.equal(row.offers, 1);
+  assert.equal(row.siteOfferAt, null);
+  assert.equal(row.visits, 0); // табло ще не відкривав
+
+  // через годину знову сайт — додатковий показ (раз); візит табло не рахується
+  clock.now = at(60);
+  assert.equal((await site()).offer, 'again');
+  await siteShown();
+  await a.post('/transport/passenger-gift/later', { clientId: THOUSAND, where: 'site' }).expect(200);
+  await a.flush();
+  row = [...a.gifts.values()][0]!;
+  assert.equal(row.offers, 1);
+  assert.equal(row.visits, 0);
+  assert.deepEqual(row.siteOfferAt, at(60));
+  assert.equal(a.alerts.length, 1);
+  assert.deepEqual(a.events.slice(-2).map((e) => [e.kind, e.detail.where]), [['gift_offer', 'site'], ['gift_later', 'site']]);
+
+  // одразу після показу на сайті табло не повторює його
+  clock.now = at(70);
+  assert.equal((await a.check()).offer, null);
+  // більше на сайті — ніколи; табло йде своїм розкладом
+  clock.now = at(24 * 60);
+  assert.equal((await site()).offer, null);
+  assert.equal((await a.check()).offer, 'again');
 });

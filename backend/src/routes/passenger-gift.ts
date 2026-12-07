@@ -1,7 +1,9 @@
 /**
  * Подарунок пасажирові з наклейок із круглим номером (src/passenger-gift.ts). Публічні, без адмін-токена — хто
  * пасажир, вирішує сервер за анонімним id браузера; іншим браузерам відповідь `{ gift: null }`, нічого не видаючи.
- * - POST /transport/passenger-gift `{ clientId, city? }` — візит на табло: `{ gift: { number, offer, claimed, uah, rides } | null }`.
+ * Перші три приймають `where: 'site'` — людина відкрила не табло, а будь-яку іншу сторінку сайту: візит не рахується,
+ *   пропозицію покажемо там лише раз (src/passenger-gift.ts `siteGiftDecision`).
+ * - POST /transport/passenger-gift `{ clientId, city?, where? }` — візит на табло: `{ gift: { number, offer, claimed, uah, rides } | null }`.
  *   Показ тут не рахується: відповідь могла не дійти до браузера.
  * - POST /transport/passenger-gift/shown `{ clientId, city?, watched? }` — сторінка подарунка зʼявилась на екрані: показ
  *   зараховано (раз на візит). Перший показ — повідомлення власнику в адмін-чат; `watched` — чи досмотрено ролик.
@@ -14,7 +16,7 @@
  */
 import { Router } from 'express';
 import type { PrismaClient } from '@prisma/client';
-import { checkGift, claimGift, giftOfferAlertHtml, giftPhoneAlertHtml, giftPhoneMetaEventId, parseGiftClaim, postponeGift, showGift } from '../passenger-gift';
+import { checkGift, claimGift, parseGiftWhere, giftOfferAlertHtml, giftPhoneAlertHtml, giftPhoneMetaEventId, parseGiftClaim, postponeGift, showGift } from '../passenger-gift';
 import { metaSenderFromEnv, sendSiteEvent, siteBrowserOf, siteMetaEvent, type MetaSender } from '../people/meta-capi';
 import { createAttemptLimiter, siteClientId } from '../people/site-phone';
 import { clientKey } from '../sticker-scans';
@@ -52,7 +54,7 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
       return;
     }
     try {
-      const found = await checkGift(prisma, { cityCode, clientId }, now());
+      const found = await checkGift(prisma, { cityCode, clientId, where: parseGiftWhere(req.body?.where) }, now());
       res.json({ gift: found?.state ?? null });
     } catch (e) {
       console.error('[POST /transport/passenger-gift]', e);
@@ -69,7 +71,7 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
     }
     const watched = typeof req.body?.watched === 'boolean' ? (req.body.watched as boolean) : undefined;
     try {
-      const shown = await showGift(prisma, { cityCode, clientId }, now());
+      const shown = await showGift(prisma, { cityCode, clientId, where: parseGiftWhere(req.body?.where) }, now());
       res.json({ ok: !!shown });
       if (shown?.firstOffer) notify(() => giftOfferAlertHtml(prisma, shown.row, watched));
     } catch (e) {
@@ -86,7 +88,7 @@ export function createPassengerGiftRouter(deps: PassengerGiftRouterDeps): Router
       return;
     }
     try {
-      const later = await postponeGift(prisma, { cityCode, clientId }, now());
+      const later = await postponeGift(prisma, { cityCode, clientId, where: parseGiftWhere(req.body?.where) }, now());
       res.json({ ok: !!later });
       // підтвердження показу не дійшло, а людина вже відклала — власник дізнається про показ звідси
       if (later?.firstOffer) notify(() => giftOfferAlertHtml(prisma, later.row));

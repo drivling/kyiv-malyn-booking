@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.giftPhoneMetaEventId = exports.GIFT_CONSENT_VERSION = exports.isGiftNumber = exports.GIFT_CROWD_MIN_MS = exports.GIFT_CROWD_SAMPLE = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_GAPS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
+exports.giftPhoneMetaEventId = exports.GIFT_CONSENT_VERSION = exports.isGiftNumber = exports.parseGiftWhere = exports.GIFT_CROWD_MIN_MS = exports.GIFT_CROWD_SAMPLE = exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_GAPS = exports.GIFT_VISIT_GAP_MS = exports.GIFT_RIDES = exports.GIFT_UAH = exports.GIFT_NUMBERS = void 0;
 exports.giftVisit = giftVisit;
 exports.giftDecision = giftDecision;
+exports.siteGiftDecision = siteGiftDecision;
 exports.checkGift = checkGift;
 exports.showGift = showGift;
 exports.postponeGift = postponeGift;
@@ -34,6 +35,8 @@ exports.GIFT_MAX_OFFERS = exports.GIFT_REOFFER_GAPS.length + 1;
 exports.GIFT_CROWD_SAMPLE = 20;
 /** Стільки новеньких швидше, ніж за цей час, — не схоже на людей із зупинок (звичайно це близько доби) */
 exports.GIFT_CROWD_MIN_MS = 2 * 60 * 60 * 1000;
+const parseGiftWhere = (v) => (v === 'site' ? 'site' : 'board');
+exports.parseGiftWhere = parseGiftWhere;
 const isGiftNumber = (cityCode, number) => (exports.GIFT_NUMBERS[cityCode] ?? []).includes(number);
 exports.isGiftNumber = isGiftNumber;
 const key = (cityCode, clientId) => ({ cityCode_clientId: { cityCode, clientId } });
@@ -68,6 +71,26 @@ function giftDecision(row) {
     return null;
 }
 /**
+ * Показ поза табло — людина відкрила будь-яку іншу сторінку сайту (чиста функція; візитів табло не рахує):
+ * - номер дали — нічого;
+ * - пропозицію ще не показували ніде — звичайний перший показ (`giftDecision`, рахується в `offers`);
+ * - інакше — один додатковий показ `again`, поза розкладом табло: не на тому самому візиті, що показ на табло
+ *   (≥ 30 хв після нього); перезавантаження до відповіді — той самий показ ще раз, без нового.
+ */
+function siteGiftDecision(row, now) {
+    if (row.phone)
+        return null;
+    if (row.offers === 0 || row.lastOfferVisit == null)
+        return giftDecision(row);
+    if (row.siteOfferAt) {
+        const answered = row.declinedAt != null && row.declinedAt >= row.siteOfferAt;
+        return !answered && now.getTime() - row.siteOfferAt.getTime() < exports.GIFT_VISIT_GAP_MS ? { offer: 'again', isNew: false } : null;
+    }
+    if (row.lastOfferAt && now.getTime() - row.lastOfferAt.getTime() < exports.GIFT_VISIT_GAP_MS)
+        return null;
+    return { offer: 'again', isNew: true };
+}
+/**
  * Рядок подарунка цього браузера: є — повертаємо; нема — створюємо, якщо браузер справді пасажир із круглим номером
  * (StickerPerson міста). Не той пасажир (або не з наклейок) — null.
  */
@@ -98,16 +121,23 @@ const offerKind = (row) => (row.offers > 1 ? 'again' : 'first');
 /**
  * Візит на табло пасажира з круглим номером: рахує візит і каже, чи показати пропозицію; інший браузер — null.
  * Показ тут не рахується — його підтверджує сторінка (`showGift`), тож до підтвердження відповідь та сама.
+ * `where: 'site'` — людина відкрила не табло: візит не рахується, рішення — `siteGiftDecision`.
  */
 async function checkGift(db, input, now = new Date()) {
     const found = await giftRow(db, input.cityCode, input.clientId, now);
     if (!found)
         return null;
     const { row: prev, created } = found;
+    if (input.where === 'site') {
+        const offer = siteGiftDecision(prev, now)?.offer ?? null;
+        return { state: { number: prev.number, offer, claimed: !!prev.phone, uah: exports.GIFT_UAH, rides: exports.GIFT_RIDES }, row: prev };
+    }
     // перший візит — щойно створений рядок (visits 0 → 1)
     const visit = created ? { visits: 1, lastVisitAt: now } : giftVisit(prev, now);
     const row = (await db.passengerGift.update({ where: key(input.cityCode, input.clientId), data: visit }));
-    const decision = giftDecision(row);
+    // щойно бачив пропозицію на сайті (той самий візит) — на табло не повторюємо одразу
+    const justOnSite = !!row.siteOfferAt && now.getTime() - row.siteOfferAt.getTime() < exports.GIFT_VISIT_GAP_MS;
+    const decision = justOnSite ? null : giftDecision(row);
     return {
         state: { number: row.number, offer: decision?.offer ?? null, claimed: !!row.phone, uah: exports.GIFT_UAH, rides: exports.GIFT_RIDES },
         row,
@@ -145,6 +175,47 @@ async function countOffer(db, row, now) {
     return { row: { ...row, offers, lastOfferVisit: row.visits, lastOfferAt: now }, counted: true };
 }
 /**
+ * Показ поза табло. Ще не бачив пропозицію ніде — це звичайний перший показ (`countOffer`); інакше — додатковий:
+ * подія бази людей зі сталим id і `siteOfferAt` умовним записом (дві вкладки — один показ). `regular` — показ
+ * зараховано в `offers`.
+ */
+async function countSiteOffer(db, row, now) {
+    const decision = siteGiftDecision(row, now);
+    if (!decision?.isNew)
+        return { row, counted: false, regular: false };
+    if (row.offers === 0 || row.lastOfferVisit == null)
+        return { ...(await countOffer(db, row, now)), regular: true };
+    await (0, store_1.recordPeopleEvents)(db, [
+        {
+            identity: web(row.clientId),
+            source: 'web',
+            kind: 'gift_offer',
+            externalEventId: `gift_offer:${row.cityCode}:${row.number}:site`,
+            occurredAt: now,
+            cityCode: row.cityCode,
+            detail: { passenger: row.number, offer: decision.offer, where: 'site' },
+        },
+    ]);
+    const { count } = await db.passengerGift.updateMany({
+        where: { cityCode: row.cityCode, clientId: row.clientId, siteOfferAt: null },
+        data: { siteOfferAt: now },
+    });
+    if (count === 0) {
+        const current = (await db.passengerGift.findUnique({ where: key(row.cityCode, row.clientId) }));
+        return { row: current ?? row, counted: false, regular: false };
+    }
+    return { row: { ...row, siteOfferAt: now }, counted: true, regular: false };
+}
+/** Зарахувати показ там, де людина його бачить; `firstOffer` — це перший показ узагалі (повідомлення власнику) */
+async function countShown(db, row, where, now) {
+    if (where === 'site') {
+        const shown = await countSiteOffer(db, row, now);
+        return { row: shown.row, firstOffer: shown.counted && shown.regular && shown.row.offers === 1 };
+    }
+    const shown = await countOffer(db, row, now);
+    return { row: shown.row, firstOffer: shown.counted && shown.row.offers === 1 };
+}
+/**
  * Сторінка подарунка зʼявилась на екрані. `firstOffer` — це перший показ (повідомлення власнику); повтор на тому
  * самому візиті (перезавантаження) нічого не змінює. Не пасажир із подарунком — null.
  */
@@ -152,8 +223,7 @@ async function showGift(db, input, now = new Date()) {
     const row = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
     if (!row)
         return null;
-    const shown = await countOffer(db, row, now);
-    return { row: shown.row, firstOffer: shown.counted && shown.row.offers === 1 };
+    return countShown(db, row, input.where, now);
 }
 /**
  * «Спершу розклад»: людина відклала подарунок; пропозиція повернеться на наступних візитах (`GIFT_REOFFER_GAPS`). Відклав — отже бачив:
@@ -164,7 +234,7 @@ async function postponeGift(db, input, now = new Date()) {
     const found = (await db.passengerGift.findUnique({ where: key(input.cityCode, input.clientId) }));
     if (!found || found.phone)
         return null;
-    const shown = await countOffer(db, found, now);
+    const shown = await countShown(db, found, input.where, now);
     const row = shown.row;
     const declines = row.declines + 1;
     await (0, store_1.recordPeopleEvents)(db, [
@@ -175,14 +245,14 @@ async function postponeGift(db, input, now = new Date()) {
             externalEventId: `gift_later:${input.cityCode}:${row.number}:${declines}`,
             occurredAt: now,
             cityCode: input.cityCode,
-            detail: { passenger: row.number, offer: offerKind(row) },
+            detail: { passenger: row.number, offer: offerKind(row), ...(input.where === 'site' ? { where: 'site' } : {}) },
         },
     ]);
     const next = (await db.passengerGift.update({
         where: key(input.cityCode, input.clientId),
         data: { declines, declinedAt: now },
     }));
-    return { row: next, firstOffer: shown.counted && row.offers === 1 };
+    return { row: next, firstOffer: shown.firstOffer };
 }
 /** Тіло `POST /transport/passenger-gift/phone`: `{ clientId, phone, meet?, consent: true }`; інше — null (400) */
 /**

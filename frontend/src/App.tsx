@@ -20,6 +20,7 @@ import { COMPANY_LEGAL_PATH } from '@/legal/companyLegal';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { DomainGuard, LocalTransportGate, useFreshBuild, useHomeCityHandoff } from '@/site';
 import { useStickerReturn } from '@/pages/LocalTransportPage/stickerReturn';
+import { SiteGiftOffer } from '@/pages/LocalTransportPage/gift/SiteGiftOffer';
 import { useOutboxSync } from '@/pwa/outbox';
 import { UpdateBanner } from '@/pwa/UpdateBanner';
 import { useTransportServiceWorker } from '@/pwa/useTransportServiceWorker';
@@ -75,6 +76,8 @@ function AppContent() {
       <GoogleAnalyticsTracker />
       <MetaPixelTracker />
       <DomainGuard />
+      {/* подарунок пасажирові № 1000, що просто відкрив сайт, — раз, поза табло */}
+      <SiteGiftOffer />
       {!isWidget && <NavBar />}
       <main className="app-main">
         <Routes>
