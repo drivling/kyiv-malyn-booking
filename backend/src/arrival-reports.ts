@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { DEFAULT_TRANSPORT_CITY } from './transport-city-code';
+import { DAY_MS, clockDiff, hhmmToMins, kyivClock, minsToHhmm, shiftDate } from './kyiv-time';
 
 /**
  * Факт прибуття міського автобуса від пасажирів (frontend: довге натискання на час рейсу на
@@ -112,43 +113,8 @@ export function parseArrivalReport(body: unknown): ArrivalReportInput | null {
   };
 }
 
-const KYIV_CLOCK = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Europe/Kyiv',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-/** Київська дата (YYYY-MM-DD) і хвилини від півночі моменту часу */
-export function kyivClock(d: Date): { date: string; mins: number } {
-  const p = Object.fromEntries(KYIV_CLOCK.formatToParts(d).map((x) => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, mins: (Number(p.hour) % 24) * 60 + Number(p.minute) };
-}
-
-export function hhmmToMins(s: string): number {
-  const [h, m] = s.split(':').map(Number);
-  return h * 60 + m;
-}
-
-export function minsToHhmm(mins: number): string {
-  const m = ((mins % 1440) + 1440) % 1440;
-  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-}
-
-/** Різниця «факт − розклад» у хвилинах з переходом через північ: результат у [−720, 720) */
-export function clockDiff(actualMins: number, scheduledMins: number): number {
-  return ((((actualMins - scheduledMins + 720) % 1440) + 1440) % 1440) - 720;
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function shiftDate(date: string, days: number): string {
-  const t = Date.parse(`${date}T12:00:00Z`) + days * DAY_MS;
-  return new Date(t).toISOString().slice(0, 10);
-}
+// Київський час — у спільному модулі; звідси лише реекспорт для старих імпортів
+export { kyivClock, hhmmToMins, minsToHhmm, clockDiff } from './kyiv-time';
 
 export type ArrivalReportRow = {
   kind: ArrivalKind;

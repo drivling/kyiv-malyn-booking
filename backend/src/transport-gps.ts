@@ -8,6 +8,7 @@
  * зупинок без поїздки, а згодом — «де автобус». Публічно не показуємо (держномери — лише в адмінці).
  */
 import type { PrismaClient } from '@prisma/client';
+import { kyivLocalToUtc } from './kyiv-time';
 
 export interface GpsFeedDef {
   cityCode: string;
@@ -27,33 +28,8 @@ export interface GpsPosition {
   satellites: number | null;
 }
 
-const KYIV_TZ = 'Europe/Kyiv';
-
-function kyivOffsetMinutes(at: Date): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: KYIV_TZ,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(at);
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? '0');
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
-  return Math.round((asUtc - at.getTime()) / 60_000);
-}
-
-/** «2026-11-17 09:59:44» за Києвом → UTC-момент (літній / зимовий час); не той формат → null */
-export function kyivLocalToUtc(value: string): Date | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(String(value ?? '').trim());
-  if (!m) return null;
-  const naive = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-  let guess = naive - kyivOffsetMinutes(new Date(naive)) * 60_000;
-  guess = naive - kyivOffsetMinutes(new Date(guess)) * 60_000;
-  return Number.isFinite(guess) ? new Date(guess) : null;
-}
+// Київський час — у спільному модулі; звідси лише реекспорт для старих імпортів
+export { kyivLocalToUtc } from './kyiv-time';
 
 /**
  * Тіло фіду → точки. Фід буває з BOM і буває JSON-рядком, усередині якого JSON-масив. Рядок без imei, часу чи

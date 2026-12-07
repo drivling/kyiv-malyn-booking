@@ -1,12 +1,16 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CONFIDENCE_FEW = exports.CONFIDENCE_OK = exports.TERMINAL_M = exports.STANDING_KMH = exports.PASS_MAX_KMH = exports.PASS_MIN_KMH = exports.PASS_MIN_M = exports.PASS_MAX_SEC = exports.PASS_MIN_SEC = exports.GPS_OFF_LINE_M = void 0;
+exports.PROJECTION_GAP_M = exports.CONFIDENCE_FEW = exports.CONFIDENCE_OK = exports.TERMINAL_M = exports.STANDING_KMH = exports.PASS_MAX_KMH = exports.PASS_MIN_KMH = exports.PASS_MIN_M = exports.PASS_MAX_SEC = exports.PASS_MIN_SEC = exports.GPS_OFF_LINE_M = void 0;
+exports.toXY = toXY;
+exports.fromXY = fromXY;
 exports.normalizeRouteNo = normalizeRouteNo;
 exports.buildChainLine = buildChainLine;
 exports.projectOnChain = projectOnChain;
+exports.projectAllOnChain = projectAllOnChain;
 exports.findPasses = findPasses;
 exports.weightedMedian = weightedMedian;
 exports.buildRunTimes = buildRunTimes;
+const transport_chains_1 = require("./transport-chains");
 /** точка далі від лінії — не на цьому маршруті */
 exports.GPS_OFF_LINE_M = 60;
 /** проміжок між точками одного проїзду, с */
@@ -24,8 +28,14 @@ exports.CONFIDENCE_OK = 8;
 exports.CONFIDENCE_FEW = 3;
 const R = 6371000;
 const rad = (deg) => (deg * Math.PI) / 180;
+/** Широта й довгота → метри на площині біля широти `lat0` (x — на схід, y — на північ) */
 function toXY(lat, lng, lat0) {
     return [rad(lng) * R * Math.cos(rad(lat0)), rad(lat) * R];
+}
+/** Обернене до `toXY`: метри на площині → широта й довгота */
+function fromXY(xy, lat0) {
+    const deg = (v) => (v * 180) / Math.PI;
+    return { lat: deg(xy[1] / R), lng: deg(xy[0] / (R * Math.cos(rad(lat0)))) };
 }
 /** «2-Б», «2 б», «2Б» → «2Б»: так номер із фіду збігається з номером чи id маршруту */
 function normalizeRouteNo(value) {
@@ -70,6 +80,54 @@ function projectOnChain(line, lat, lng, maxOff = exports.GPS_OFF_LINE_M) {
     if (cur)
         out.push(cur);
     return out;
+}
+/** місця однієї точки, між якими лінією менше цього, — одне місце, м */
+exports.PROJECTION_GAP_M = 40;
+/**
+ * Усі місця лінії, що проходять ближче `maxOff` від точки: по одному на кожен підхід лінії до точки. `projectOnChain`
+ * ділить лінію на суцільні ділянки «ближче maxOff» і дає одне місце на ділянку — вулиця «туди й назад» біля
+ * розвороту для нього одне місце. Тут кандидат — найближча точка кожного перегону, а зайві прибираються так:
+ * кандидат, притиснутий до кінця перегону, зникає, якщо сусідній перегін (той, що починається в цій вершині)
+ * підходить до точки не гірше — це те саме місце; з решти лишаються найближчі до точки, а кандидат, від якого до
+ * вже взятого лінією менше `gapM`, відкидається (поворот чи кишеня зупинки дають два місця за крок одне від
+ * одного). Тож обидва боки вулиці «туди й назад» — окремі місця аж до `gapM / 2` від розвороту, а на прямій дорозі
+ * місце одне. Хто йде шляхом «лише вперед», має дозволяти крок назад не менший за `gapM`: відкинуте місце могло
+ * бути справжнім. Результат — за зростанням `s`.
+ */
+function projectAllOnChain(line, lat, lng, maxOff = exports.GPS_OFF_LINE_M, gapM = exports.PROJECTION_GAP_M) {
+    const [px, py] = toXY(lat, lng, line.lat0);
+    const n = line.xy.length;
+    const cands = [null];
+    for (let i = 1; i < n; i++) {
+        const [ax, ay] = line.xy[i - 1];
+        const [bx, by] = line.xy[i];
+        const dx = bx - ax;
+        const dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+        const off = Math.hypot(px - ax - t * dx, py - ay - t * dy);
+        cands.push(off <= maxOff ? { s: line.at[i - 1] + t * Math.sqrt(len2), off, atStart: t === 0, atEnd: t === 1 || len2 === 0 } : null);
+    }
+    const found = [];
+    for (let i = 1; i < n; i++) {
+        const c = cands[i];
+        if (!c)
+            continue;
+        const before = cands[i - 1];
+        const after = i + 1 < n ? cands[i + 1] : null;
+        if (c.atStart && before && before.off <= c.off)
+            continue;
+        if (c.atEnd && after && after.off < c.off)
+            continue;
+        found.push({ s: c.s, off: c.off });
+    }
+    found.sort((a, b) => a.off - b.off || a.s - b.s);
+    const out = [];
+    for (const c of found) {
+        if (!out.some((kept) => Math.abs(kept.s - c.s) < gapM))
+            out.push(c);
+    }
+    return out.sort((a, b) => a.s - b.s);
 }
 /** Проїзди автобусів уздовж лінії: пари сусідніх точок одного автобуса, що рухаються лінією вперед */
 function findPasses(line, points) {
@@ -179,15 +237,10 @@ function buildRunTimes(dataset, points) {
         const rows = dataset.routeStops.filter((x) => x.routeId === r.id);
         const routePoints = pointsByRoute.get(r.id) ?? [];
         const directions = [];
-        for (const direction of ['there', 'back']) {
-            const key = direction === 'there' ? 'orderThere' : 'orderBack';
-            const chain = rows
-                .filter((x) => (x[key] ?? -1) > 0 && stops.has(x.stopId))
-                .sort((a, b) => (a[key] ?? 0) - (b[key] ?? 0))
-                .map((x) => ({ id: x.stopId, lat: stops.get(x.stopId).lat, lng: stops.get(x.stopId).lng, technical: x.mapOnly === true }));
-            if (chain.length < 2)
-                continue;
-            const line = buildChainLine(chain);
+        // звіт — лише за основними ланцюжками напрямків; варіанти шляху йому не потрібні
+        for (const chain of (0, transport_chains_1.chainLinesForRoute)(rows, null, stops)) {
+            const direction = chain.direction;
+            const line = buildChainLine(chain.points);
             const passes = findPasses(line, routePoints);
             const spans = [];
             let start = line.technical.findIndex((t) => !t);

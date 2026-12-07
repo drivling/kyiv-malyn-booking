@@ -1,16 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.REPORT_DAYS = exports.MAX_OCCURRED_AGE_DAYS = exports.MAX_CLOCK_AHEAD_MIN = exports.MAX_WAITED_MIN = exports.MAX_MINUTES_AGO = exports.MISSED_LATE_MIN = exports.MISSED_EARLY_MIN = exports.ARRIVED_WINDOW_MIN = exports.ARRIVAL_SOURCES = exports.ARRIVAL_KINDS = void 0;
+exports.REPORT_DAYS = exports.clockDiff = exports.minsToHhmm = exports.hhmmToMins = exports.kyivClock = exports.MAX_OCCURRED_AGE_DAYS = exports.MAX_CLOCK_AHEAD_MIN = exports.MAX_WAITED_MIN = exports.MAX_MINUTES_AGO = exports.MISSED_LATE_MIN = exports.MISSED_EARLY_MIN = exports.ARRIVED_WINDOW_MIN = exports.ARRIVAL_SOURCES = exports.ARRIVAL_KINDS = void 0;
 exports.parseArrivalReport = parseArrivalReport;
-exports.kyivClock = kyivClock;
-exports.hhmmToMins = hhmmToMins;
-exports.minsToHhmm = minsToHhmm;
-exports.clockDiff = clockDiff;
 exports.resolveOccurredAt = resolveOccurredAt;
 exports.buildArrivalRow = buildArrivalRow;
 exports.parseReportDays = parseReportDays;
 exports.arrivalReportStats = arrivalReportStats;
 const transport_city_code_1 = require("./transport-city-code");
+const kyiv_time_1 = require("./kyiv-time");
 /**
  * Факт прибуття міського автобуса від пасажирів (frontend: довге натискання на час рейсу на
  * /transport/route/:id і на картку табло /transport/stop/:id → ArrivalReportSheet).
@@ -106,37 +103,12 @@ function parseArrivalReport(body) {
         clientEventId: CLIENT_ID_RE.test(clientEventId) ? clientEventId : null,
     };
 }
-const KYIV_CLOCK = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Kyiv',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-});
-/** Київська дата (YYYY-MM-DD) і хвилини від півночі моменту часу */
-function kyivClock(d) {
-    const p = Object.fromEntries(KYIV_CLOCK.formatToParts(d).map((x) => [x.type, x.value]));
-    return { date: `${p.year}-${p.month}-${p.day}`, mins: (Number(p.hour) % 24) * 60 + Number(p.minute) };
-}
-function hhmmToMins(s) {
-    const [h, m] = s.split(':').map(Number);
-    return h * 60 + m;
-}
-function minsToHhmm(mins) {
-    const m = ((mins % 1440) + 1440) % 1440;
-    return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-}
-/** Різниця «факт − розклад» у хвилинах з переходом через північ: результат у [−720, 720) */
-function clockDiff(actualMins, scheduledMins) {
-    return ((((actualMins - scheduledMins + 720) % 1440) + 1440) % 1440) - 720;
-}
-const DAY_MS = 24 * 60 * 60 * 1000;
-function shiftDate(date, days) {
-    const t = Date.parse(`${date}T12:00:00Z`) + days * DAY_MS;
-    return new Date(t).toISOString().slice(0, 10);
-}
+// Київський час — у спільному модулі; звідси лише реекспорт для старих імпортів
+var kyiv_time_2 = require("./kyiv-time");
+Object.defineProperty(exports, "kyivClock", { enumerable: true, get: function () { return kyiv_time_2.kyivClock; } });
+Object.defineProperty(exports, "hhmmToMins", { enumerable: true, get: function () { return kyiv_time_2.hhmmToMins; } });
+Object.defineProperty(exports, "minsToHhmm", { enumerable: true, get: function () { return kyiv_time_2.minsToHhmm; } });
+Object.defineProperty(exports, "clockDiff", { enumerable: true, get: function () { return kyiv_time_2.clockDiff; } });
 /**
  * Момент події: `occurredAt` клієнта, якщо він є і не з майбутнього (годинник телефона поспішає →
  * серверний `now`); старший за MAX_OCCURRED_AGE_DAYS — null (звіт застарів).
@@ -147,7 +119,7 @@ function resolveOccurredAt(occurredAt, now) {
     const t = occurredAt.getTime();
     if (t > now.getTime() + exports.MAX_CLOCK_AHEAD_MIN * 60 * 1000)
         return now;
-    if (now.getTime() - t > exports.MAX_OCCURRED_AGE_DAYS * DAY_MS)
+    if (now.getTime() - t > exports.MAX_OCCURRED_AGE_DAYS * kyiv_time_1.DAY_MS)
         return null;
     return occurredAt;
 }
@@ -160,10 +132,10 @@ function buildArrivalRow(input, now) {
     const at = resolveOccurredAt(input.occurredAt, now);
     if (!at)
         return { error: 'too_old' };
-    const { date, mins } = kyivClock(at);
-    const scheduledMins = hhmmToMins(input.scheduledTime);
+    const { date, mins } = (0, kyiv_time_1.kyivClock)(at);
+    const scheduledMins = (0, kyiv_time_1.hhmmToMins)(input.scheduledTime);
     const actual = input.kind === 'arrived' ? mins - input.minutesAgo : mins;
-    const delay = clockDiff(actual, scheduledMins);
+    const delay = (0, kyiv_time_1.clockDiff)(actual, scheduledMins);
     if (input.kind === 'arrived' && Math.abs(delay) > exports.ARRIVED_WINDOW_MIN)
         return { error: 'too_far' };
     if (input.kind === 'missed' && (delay < -exports.MISSED_EARLY_MIN || delay > exports.MISSED_LATE_MIN))
@@ -177,9 +149,9 @@ function buildArrivalRow(input, now) {
             tripId: input.tripId,
             direction: input.direction,
             stopId: input.stopId,
-            serviceDate: shiftDate(date, dayShift),
+            serviceDate: (0, kyiv_time_1.shiftDate)(date, dayShift),
             scheduledTime: input.scheduledTime,
-            actualTime: input.kind === 'arrived' ? minsToHhmm(actual) : null,
+            actualTime: input.kind === 'arrived' ? (0, kyiv_time_1.minsToHhmm)(actual) : null,
             delayMin: input.kind === 'arrived' ? delay : null,
             waitedMin: input.kind === 'missed' ? input.waitedMin : null,
             source: input.source,
@@ -204,8 +176,8 @@ async function arrivalReportStats(prisma, opts = {}) {
     const days = opts.days ?? 30;
     const cityCode = opts.cityCode ?? transport_city_code_1.DEFAULT_TRANSPORT_CITY;
     const where = days === 1
-        ? { cityCode, serviceDate: { gte: kyivClock(now).date } }
-        : { cityCode, createdAt: { gte: new Date(now.getTime() - days * DAY_MS) } };
+        ? { cityCode, serviceDate: { gte: (0, kyiv_time_1.kyivClock)(now).date } }
+        : { cityCode, createdAt: { gte: new Date(now.getTime() - days * kyiv_time_1.DAY_MS) } };
     const rows = await prisma.transportArrivalReport.findMany({ where, orderBy: { id: 'desc' } });
     const views = rows.map((r) => ({
         id: r.id,
