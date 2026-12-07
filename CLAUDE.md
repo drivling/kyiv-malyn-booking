@@ -860,6 +860,14 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
+- «Маячок» (passenger rides with GPS; **planned, nothing built yet** — plan of plans and recovery file
+  `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
+  says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
+  server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
+  Owner's decisions (2026-12-07): browser only, no native app; computed times are admin-only at first and go public
+  by a switch; a ride that matches no timetable trip becomes a live «поза графіком» card on the following stops
+  (after a confidence threshold) and feeds the admin report of timetable findings (weekdays / Saturday / Sunday).
+  Times at intermediate stops are our model, not the timetable, so run times from rides come before public delays.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
