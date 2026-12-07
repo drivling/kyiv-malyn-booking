@@ -25,7 +25,7 @@ export const OUTBOX_MAX_ATTEMPTS = 10;
 const LOCK_NAME = 'transport-outbox';
 
 export type OutboxBodies = {
-  'sticker-scan': { stopId: string; side: StickerSide; clientId?: string; city?: string };
+  'sticker-scan': { stopId: string; side: StickerSide; clientId?: string; city?: string; occurredAt?: string };
   'sticker-return': StickerReturnBody & { city?: string };
   'arrival-report': ArrivalReportBody & { city?: string };
   'ad-event': AdEventBody;

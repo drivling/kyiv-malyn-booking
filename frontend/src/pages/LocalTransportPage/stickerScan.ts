@@ -4,21 +4,13 @@ import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { metaTrackEvent } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
 import { sendOrQueue } from '@/pwa/outbox';
-import type { PassengerSummary, StickerSide } from '@/types';
+import type { PassengerSummary } from '@/types';
 import { getKyivDateString } from './kyivTime';
-import { noteStickerScan, rememberPassengerNumber } from './stickerPassport';
+import { parseStickerCampaign } from './stickerCampaign';
+import { isStaleStickerLoad, noteStickerScan, readStickerPassport, rememberPassengerNumber, undoStickerScan } from './stickerPassport';
 import { rememberStickerOrigin } from './stickerReturn';
 
-/**
- * QR наклейки на зупинці (адмінка «Наклейки зупинок») веде на табло з
- * `?utm_source=sticker&utm_medium=qr&utm_campaign=<stopId>-<a|b|s>` → { stopId, side }.
- */
-export function parseStickerCampaign(search: string): { stopId: string; side: StickerSide } | null {
-  const p = new URLSearchParams(search);
-  if (p.get('utm_source') !== 'sticker') return null;
-  const m = /^([A-Za-z0-9_-]{1,40})-([abs])$/.exec(p.get('utm_campaign') ?? '');
-  return m ? { stopId: m[1], side: m[2] as StickerSide } : null;
-}
+export { parseStickerCampaign };
 
 const SEEN_PREFIX = 'sticker-scan:';
 
@@ -60,6 +52,17 @@ export const GA_SKIP_STATE = { gaSkip: true } as const;
  * першого page_view (GA уже записав кампанію в сесію) заміною адреси, яку GoogleAnalyticsTracker не
  * рахує повторно. Браузер запамʼятовує наклейку — для обліку повернень (stickerReturn.ts) — і дописує її в паспорт
  * пасажира (stickerPassport.ts); номер пасажира приходить у відповіді сервера.
+ *
+ * Стара вкладка — не скан (`isStaleStickerLoad`, stickerPassport.ts): сторінку браузер відновив чи перезавантажив із
+ * `utm_source=sticker` в адресі (мітку не встигли зняти або браузер зберіг першу адресу), а цю зупинку паспорт знає
+ * ще з попередніх відкриттів. Нічого не рахуємо, мітку знімаємо, а людину як таку, що повернулась, порахує
+ * stickerReturn.ts. Перезавантаження, коли паспорт зупинки ще не знає, — скан: людина оновила сторінку, що не
+ * встигла завантажитись (слабка мережа на зупинці), і першого разу нічого не пішло.
+ *
+ * Тіло скану несе `occurredAt` — час на телефоні, а `apiClient.trackStickerScan` дописує `sentAt` у мить відправки:
+ * сервер за різницею знає, скільки скан чекав у черзі, і відсіює «іншу зупинку раніше ніж за 2 хв» без огляду на
+ * те, чи правильно йде годинник телефона. Сервер відсіяв скан як такий стрибок (`hop` у відповіді) — прибираємо
+ * його з паспорта; подія GA / Meta і ролик на той час уже були.
  */
 export function useStickerScan(search: string): void {
   const navigate = useNavigate();
@@ -70,32 +73,41 @@ export function useStickerScan(search: string): void {
   useEffect(() => {
     const scan = parseStickerCampaign(search);
     if (!scan) return;
+    const stale = isStaleStickerLoad(scan.stopId);
     const key = `${SEEN_PREFIX}${scan.stopId}-${scan.side}`;
     let seen = false;
-    try {
-      seen = Boolean(sessionStorage.getItem(key));
-      if (!seen) sessionStorage.setItem(key, '1');
-    } catch {
-      /* приватний режим — рахуємо, сервер відсіє повтори */
+    if (!stale) {
+      try {
+        seen = Boolean(sessionStorage.getItem(key));
+        if (!seen) sessionStorage.setItem(key, '1');
+      } catch {
+        /* приватний режим — рахуємо, сервер відсіє повтори */
+      }
     }
-    if (!seen) {
+    if (!stale && !seen) {
       gaTrackEvent('transport_sticker_open', { stop: scan.stopId, side: scan.side });
       metaTrackEvent('StickerScan', { stop: scan.stopId }, true);
-      noteStickerScan(scan);
+      const at = Date.now();
+      const before = readStickerPassport();
+      noteStickerScan(scan, at);
       const clientId = visitorId();
       const key = `scan:${scan.stopId}-${scan.side}:${getKyivDateString()}`;
-      void sendOrQueue('sticker-scan', clientId ? { ...scan, clientId } : scan, key)
+      const occurredAt = new Date(at).toISOString();
+      void sendOrQueue('sticker-scan', clientId ? { ...scan, clientId, occurredAt } : { ...scan, occurredAt }, key)
         .then((sent) => {
           // скан із черги офлайн номера не дасть — допише наступний
           if (sent.queued) return;
+          // сервер не зарахував: інша зупинка раніше ніж за 2 хв після попереднього скану — у паспорті її не було
+          if (sent.result.hop) undoStickerScan(before, at);
           const person = sent.result.person;
           rememberPassengerNumber(person);
           if (person) for (const listener of [...passengerListeners]) listener(person);
         })
         .catch(() => undefined);
     }
-    // перша наклейка для повернень — після паспорта: інакше новий паспорт засіявся б із цього ж скану й порахував його двічі
-    rememberStickerOrigin(scan);
+    // перша наклейка для повернень — після паспорта: інакше новий паспорт засіявся б із цього ж скану й порахував його двічі.
+    // Стара вкладка наклейку не запамʼятовує й часу візиту не чіпає: це повернення, його рахує stickerReturn.ts
+    if (!stale) rememberStickerOrigin(scan);
     // після ефектів батьків, тобто вже після page_view з міткою
     const strip = window.setTimeout(() => {
       const { pathname, search: now, hash } = latest.current.location;

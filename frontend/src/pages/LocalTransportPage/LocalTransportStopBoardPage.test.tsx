@@ -372,7 +372,9 @@ describe('LocalTransportStopBoardPage: analytics events', () => {
     try {
       const first = renderBoard(url);
       await waitFor(() => expect(h1()).toHaveTextContent('Зупинка «Базар»'), { timeout: 5000 });
-      await waitFor(() => expect(posted).toEqual([{ stopId: 'st_a', side: 'b', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/) }]));
+      await waitFor(() =>
+        expect(posted).toEqual([{ stopId: 'st_a', side: 'b', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/), occurredAt: expect.any(String), sentAt: expect.any(String) }])
+      );
       expect(gtag).toHaveBeenCalledWith('event', 'transport_sticker_open', { stop: 'st_a', side: 'b' });
       // sticker → reload: відновлена завтра вкладка не прийде як новий скан, а в GA — окреме джерело
       await waitFor(() => expect(location()).toContain('utm_source=reload'));

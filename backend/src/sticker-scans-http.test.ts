@@ -9,13 +9,16 @@ import { listenLocal, type LocalServer } from './http-test-server';
 import type { PrismaClient } from '@prisma/client';
 import { createApp } from './create-app';
 import {
+  STOP_HOP_MS,
   createScanDeduper,
+  createStopHopGuard,
   clientKey,
   kyivDayHour,
   parseStatsDays,
   parseStickerPrint,
   parseStickerReturn,
   parseStickerScan,
+  scanEventTime,
   stickerScanStats,
 } from './sticker-scans';
 
@@ -335,4 +338,118 @@ test('GET /admin/transport/sticker-scans: люди з наклейок — ск�
       ['st_0019', 's', 1, 1, 1],
     ]
   );
+});
+
+test('scanEventTime: час скану з телефона; без поля, зіпсоване, з майбутнього чи старше за чергу — час сервера', () => {
+  const now = Date.parse('2026-12-06T01:17:46Z');
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T00:17:46.000Z' }, now), now - 60 * 60 * 1000);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T01:20:00Z' }, now), Date.parse('2026-12-06T01:20:00Z'));
+  assert.equal(scanEventTime({}, now), now);
+  assert.equal(scanEventTime(null, now), now);
+  assert.equal(scanEventTime({ occurredAt: 'вчора' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: 1765000000000 }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T02:17:46Z' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-11-20T01:17:46Z' }, now), now);
+});
+
+test('scanEventTime: із sentAt рахує, скільки скан чекав, — годинник телефона може йти як завгодно', () => {
+  const now = Date.parse('2026-12-06T01:17:46Z');
+  const hour = 60 * 60 * 1000;
+  // телефон поспішає на добу: скан годину чекав у черзі — на сервері це «годину тому», а свіжий — «зараз»
+  assert.equal(scanEventTime({ occurredAt: '2026-12-07T00:17:46Z', sentAt: '2026-12-07T01:17:46Z' }, now), now - hour);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-07T01:17:46Z', sentAt: '2026-12-07T01:17:46.050Z' }, now), now - 50);
+  // телефон відстає на рік — те саме
+  assert.equal(scanEventTime({ occurredAt: '2025-12-06T00:17:46Z', sentAt: '2025-12-06T01:17:46Z' }, now), now - hour);
+  // годинник перевели між сканом і відправкою (відправка «раніше» скану), чекав довше за чергу, зіпсований sentAt
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T01:17:46Z', sentAt: '2026-12-06T01:00:00Z' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-11-20T01:17:46Z', sentAt: '2026-12-06T01:17:46Z' }, now), now);
+  assert.equal(scanEventTime({ occurredAt: '2026-12-06T00:17:46Z', sentAt: 'колись' }, now), now - hour);
+  assert.equal(scanEventTime({ sentAt: '2026-12-06T01:17:46Z' }, now), now);
+});
+
+test('createStopHopGuard: інша зупинка раніше ніж за 2 хв після попереднього скану браузера — стрибок', () => {
+  const hop = createStopHopGuard();
+  const t = Date.parse('2026-12-06T01:17:38Z');
+  // ніч 6.12.2026: Огієнка, за 8 с Грушевського, ще за 11 с Мазепи — рахується лише перша
+  assert.equal(hop('Malyn|a', 'st_0063', t), false);
+  assert.equal(hop('Malyn|a', 'st_0012', t + 8_000), true);
+  assert.equal(hop('Malyn|a', 'st_0025', t + 19_000), true);
+  // відлік — від попереднього скану, зарахованого чи ні: гортання вкладок раз на 1,5 хв теж не скани
+  assert.equal(hop('Malyn|a', 'st_0063', t + 19_000 + 90_000), true);
+  assert.equal(hop('Malyn|a', 'st_0012', t + 19_000 + 90_000 + STOP_HOP_MS), false);
+  // той самий стовп — не стрибок; інший браузер і те саме в іншому місті — самі по собі
+  assert.equal(hop('Malyn|b', 'st_0063', t), false);
+  assert.equal(hop('Malyn|b', 'st_0063', t + 5_000), false);
+  assert.equal(hop('Malyn|c', 'st_0012', t + 6_000), false);
+  assert.equal(hop('Korosten|b', 'st_1001', t + 7_000), false);
+});
+
+test('createStopHopGuard: повтор щойно відсіяної зупинки — теж стрибок від першої (А, Б, Б)', () => {
+  const hop = createStopHopGuard();
+  const t = Date.parse('2026-12-06T01:17:38Z');
+  assert.equal(hop('Malyn|a', 'st_0063', t), false);
+  assert.equal(hop('Malyn|a', 'st_0012', t + 8_000), true);
+  // друга стара вкладка тієї самої зупинки (чи інший бік стовпа): попередній скан — той самий стовп, але А була 16 с тому
+  assert.equal(hop('Malyn|a', 'st_0012', t + 16_000), true);
+  assert.equal(hop('Malyn|a', 'st_0063', t + 20_000), true);
+  // за 2 хв після останнього чужого скану — знову рахується
+  assert.equal(hop('Malyn|a', 'st_0012', t + 20_000 + STOP_HOP_MS), false);
+});
+
+test('createStopHopGuard: памʼять чиститься за часом сервера, а не за часом із тіла запиту', () => {
+  const hop = createStopHopGuard(STOP_HOP_MS, 3);
+  const now = Date.parse('2026-12-06T08:00:00Z');
+  const old = now - STOP_HOP_MS - 60_000;
+  assert.equal(hop('Malyn|a', 'st_0063', old, old), false);
+  assert.equal(hop('Malyn|b', 'st_0063', now, now), false);
+  assert.equal(hop('Malyn|c', 'st_0063', now, now), false);
+  // памʼять повна; новий браузер приніс скан тижневої давнини з черги: звільняється лише застарілий за годинником
+  // сервера запис «a», свіжі «b» і «c» лишаються — їхній стрибок на іншу зупинку за 3 с усе ще видно
+  assert.equal(hop('Malyn|d', 'st_0012', now - 6 * 24 * 60 * 60 * 1000, now + 2_000), false);
+  assert.equal(hop('Malyn|b', 'st_0012', now + 3_000, now + 3_000), true);
+  assert.equal(hop('Malyn|c', 'st_0025', now + 3_000, now + 3_000), true);
+});
+
+test('createStopHopGuard: скан із черги офлайн, що прийшов разом зі свіжим, — не стрибок у жодному порядку', () => {
+  const now = Date.parse('2026-12-06T08:00:00Z');
+  const hourAgo = now - 60 * 60 * 1000;
+  const oldFirst = createStopHopGuard();
+  assert.equal(oldFirst('Malyn|a', 'st_0063', hourAgo), false);
+  assert.equal(oldFirst('Malyn|a', 'st_0012', now), false);
+  const liveFirst = createStopHopGuard();
+  assert.equal(liveFirst('Malyn|a', 'st_0012', now), false);
+  assert.equal(liveFirst('Malyn|a', 'st_0063', hourAgo), false);
+  // пізніший скан лишився точкою відліку: третя зупинка за 30 с після свіжого — стрибок
+  assert.equal(liveFirst('Malyn|a', 'st_0025', now + 30_000), true);
+});
+
+test('POST /transport/sticker-scans: інша зупинка з того самого браузера раніше ніж за 2 хв — 200 { counted: false }', async () => {
+  const { app, scans } = await makeApp();
+  const send = (ip: string, body: Record<string, unknown>) =>
+    request(app).post('/transport/sticker-scans').set('X-Forwarded-For', ip).set('User-Agent', 'Phone').send(body);
+  await send('203.0.113.20', { stopId: 'st_0015', side: 'a', clientId: 'aaaa-1111-hop' }).expect(201);
+  const hop = await send('203.0.113.20', { stopId: 'st_0019', side: 's', clientId: 'aaaa-1111-hop' }).expect(200);
+  assert.equal(hop.body.counted, false);
+  assert.equal(hop.body.hop, true);
+  // та сама відсіяна зупинка ще раз (інший бік стовпа, друга стара вкладка) — усе ще стрибок від першої
+  const again = await send('203.0.113.20', { stopId: 'st_0019', side: 'a', clientId: 'aaaa-1111-hop' }).expect(200);
+  assert.equal(again.body.hop, true);
+  assert.deepEqual(scans.map((s) => s.stopId), ['st_0015']);
+
+  // скан годинної давнини з черги офлайн і свіжий на іншій зупинці — обидва справжні
+  const hourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  await send('203.0.113.21', { stopId: 'st_0015', side: 'b', clientId: 'bbbb-2222-hop', occurredAt: hourAgo }).expect(201);
+  await send('203.0.113.21', { stopId: 'st_0019', side: 's', clientId: 'bbbb-2222-hop', occurredAt: new Date().toISOString() }).expect(201);
+
+  // те саме з телефона, годинник якого поспішає на добу: різниця occurredAt і sentAt — та сама година
+  const day = 24 * 60 * 60 * 1000;
+  const ahead = (ms: number) => new Date(Date.now() + day + ms).toISOString();
+  await send('203.0.113.23', { stopId: 'st_0015', side: 'b', clientId: 'cccc-3333-hop', occurredAt: ahead(-60 * 60 * 1000), sentAt: ahead(0) }).expect(201);
+  const live = await send('203.0.113.23', { stopId: 'st_0019', side: 's', clientId: 'cccc-3333-hop', occurredAt: ahead(0), sentAt: ahead(0) }).expect(201);
+  assert.equal(live.body.hop, undefined);
+
+  // без id браузера людей не розрізнити (за одним IP оператора їх багато) — правило не діє
+  await send('203.0.113.22', { stopId: 'st_0015', side: 's' }).expect(201);
+  await send('203.0.113.22', { stopId: 'st_0019', side: 'a' }).expect(201);
+  assert.equal(scans.length, 7);
 });

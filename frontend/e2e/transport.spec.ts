@@ -461,7 +461,7 @@ test.describe('transport', () => {
     await page.goto('/transport/stop/st_a?utm_source=sticker&utm_medium=qr&utm_campaign=st_a-a');
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Базар');
     await expect(page).toHaveURL(/\/transport\/stop\/st_a\?utm_source=reload&utm_medium=qr&utm_campaign=st_a-a$/);
-    expect(scans).toEqual([{ stopId: 'st_a', side: 'a', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/) }]);
+    expect(scans).toEqual([{ stopId: 'st_a', side: 'a', clientId: expect.stringMatching(/^[A-Za-z0-9-]{8,64}$/), occurredAt: expect.any(String), sentAt: expect.any(String) }]);
     const views = await page.evaluate(() =>
       ((window as unknown as { dataLayer: unknown[] }).dataLayer ?? [])
         .map((x) => Array.from(x as ArrayLike<unknown>))
@@ -475,6 +475,58 @@ test.describe('transport', () => {
     await page.reload();
     await expect(page.getByRole('heading', { level: 1 })).toContainText('Базар');
     expect(scans).toHaveLength(1);
+  });
+
+  test('QR sticker: an old tab that kept utm_source=sticker and is reloaded in a new session is a return, not a scan', async ({ page }) => {
+    const scans: unknown[] = [];
+    const returns: unknown[] = [];
+    await page.route(/\/transport\/sticker-(scans|returns)$/, async (route) => {
+      (route.request().url().endsWith('scans') ? scans : returns).push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, contentType: 'application/json', body: '{"ok":true,"counted":true}' });
+    });
+    const sticker = '/transport/stop/st_a?utm_source=sticker&utm_medium=qr&utm_campaign=st_a-a';
+    await page.goto(sticker);
+    await expect(page).toHaveURL(/utm_source=reload/);
+    expect(scans).toHaveLength(1);
+    // браузер зберіг першу адресу вкладки, а за кілька днів відновив її вже в новій сесії (sessionStorage порожній)
+    await page.evaluate((url) => {
+      history.replaceState(null, '', url);
+      sessionStorage.clear();
+    }, sticker);
+    // людина пішла з вкладки давно: перезавантаження в тесті саме оновлює час візиту, тож відсуваємо його назад
+    await page.addInitScript(() => {
+      const raw = localStorage.getItem('sticker-origin');
+      if (!raw) return;
+      const origin = JSON.parse(raw) as { lastSeenAt: number };
+      localStorage.setItem('sticker-origin', JSON.stringify({ ...origin, lastSeenAt: origin.lastSeenAt - 13 * 60 * 60 * 1000 }));
+    });
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Базар');
+    await expect(page).toHaveURL(/utm_source=reload/);
+    await expect.poll(() => returns.length).toBe(1);
+    expect(returns[0]).toMatchObject({ stopId: 'st_a', side: 'a', via: 'reload' });
+    expect(scans).toHaveLength(1);
+  });
+
+  test('QR sticker: a reload before the first scan was recorded still counts as the scan', async ({ page }) => {
+    const scans: unknown[] = [];
+    const returns: unknown[] = [];
+    await page.route(/\/transport\/sticker-(scans|returns)$/, async (route) => {
+      (route.request().url().endsWith('scans') ? scans : returns).push(route.request().postDataJSON());
+      await route.fulfill({ status: 201, contentType: 'application/json', body: '{"ok":true,"counted":true}' });
+    });
+    // слабка мережа на зупинці: сторінка з наклейки не встигла завантажитись, людина оновила її — у браузері це
+    // перезавантаження адреси з міткою наклейки, а паспорт цієї зупинки ще не знає
+    await page.goto('/transport/stop/st_a');
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Базар');
+    await page.evaluate(() => history.replaceState(null, '', '/transport/stop/st_a?utm_source=sticker&utm_medium=qr&utm_campaign=st_a-a'));
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Базар');
+    await expect(page).toHaveURL(/utm_source=reload/);
+    await expect.poll(() => scans.length).toBe(1);
+    expect(scans[0]).toMatchObject({ stopId: 'st_a', side: 'a' });
+    expect(await page.evaluate(() => performance.getEntriesByType('navigation')[0]?.toJSON().type)).toBe('reload');
+    expect(returns).toHaveLength(0);
   });
 
   test('QR sticker: the tab restored an hour later is a «reload» return of that person, not a new scan', async ({ page, context }) => {

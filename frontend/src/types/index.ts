@@ -1233,6 +1233,8 @@ export interface PassengerGiftState {
 export interface StickerScanResult {
   ok: boolean;
   counted: boolean;
+  /** Не зараховано як стрибок: інша зупинка з цього браузера раніше ніж за 2 хв після попереднього скану */
+  hop?: boolean;
   /** Лише коли скан ніс id браузера */
   person?: PassengerSummary;
 }

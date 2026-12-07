@@ -7,6 +7,8 @@ import { sendOrQueue } from '@/pwa/outbox';
 import { isPrerendering } from '@/utils/prerender';
 import type { StickerReturnBody, StickerSide } from '@/types';
 import { getKyivDateString } from './kyivTime';
+import { parseStickerCampaign } from './stickerCampaign';
+import { isStaleStickerLoad } from './stickerPassport';
 
 /**
  * Люди, що прийшли з QR-наклейки й користуються сайтом далі. При скані (stickerScan.ts) браузер
@@ -15,7 +17,8 @@ import { getKyivDateString } from './kyivTime';
  * (таблиця StickerReturn) з анонімним id браузера. Так в адмінці видно, скільки людей зі стовпа
  * повертаються. Не sessionStorage: Chrome відновлює його разом із вкладками.
  *
- * via: reload — відновлена вкладка табло (адреса після скану має `utm_source=reload`),
+ * via: reload — відновлена вкладка табло (адреса після скану має `utm_source=reload`; так само — вкладка, що
+ * зберегла `utm_source=sticker`, але це стара вкладка, а не скан: `isStaleStickerLoad`),
  * tab — повернулись до вже відкритої вкладки, direct — відкрили сайт інакше.
  * Без мережі запис чекає в outbox (`src/pwa/outbox.ts`): одна наклейка — один запис за київську добу.
  */
@@ -87,10 +90,12 @@ export function useStickerReturn(): void {
   useEffect(() => {
     if (isPrerendering() || pathname.startsWith('/admin')) return;
     const source = new URLSearchParams(search).get('utm_source');
-    // новий скан рахує табло (stickerScan.ts), він же оновлює час візиту
-    if (source === 'sticker') return;
+    // новий скан рахує табло (stickerScan.ts), він же оновлює час візиту; стара вкладка з міткою наклейки — повернення
+    const sticker = source === 'sticker' ? parseStickerCampaign(search) : null;
+    const restored = sticker !== null && isStaleStickerLoad(sticker.stopId);
+    if (source === 'sticker' && !restored) return;
     const origin = noteStickerVisit();
-    if (origin) sendReturn(origin, source === 'reload' ? 'reload' : 'direct', pathname);
+    if (origin) sendReturn(origin, source === 'reload' || restored ? 'reload' : 'direct', pathname);
     // лише стартова адреса: далі — переходи всередині того самого візиту
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
