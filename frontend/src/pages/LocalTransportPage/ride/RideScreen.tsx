@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
@@ -9,7 +9,7 @@ import type { RideView } from '@/types';
 import { routeColorStyle } from '../routeColors';
 import { createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
 import { createRideTracker, type GeoLike, type RideEvent, type RideState, type RideTracker } from './rideTracker';
-import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, stopsCount, type LineStop } from './rideText';
+import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, summaryText, type LineStop } from './rideText';
 import './RideScreen.css';
 
 export interface RideScreenProps {
@@ -69,10 +69,37 @@ function useRideTracker(session: RideSession | null): { tracker: RideTracker | n
   return { tracker, state };
 }
 
+/** Найбільше клітинок компостера на корінці: поріг зупинок більший — решту каже текст */
+const PUNCH_SLOTS_MAX = 6;
+
+/**
+ * Корінець картки поїздки — талон із компостером: клітинка на кожну зупинку до порога «поїздку зараховано»,
+ * зарахована зупинка пробиває дірку; поріг пройдено — штамп. Для читача екрана це шкала (`progressbar`) і рядок тексту.
+ */
+function RideStub({ view, ended = false }: { view: Pick<RideView, 'stopsCounted' | 'minStops'>; ended?: boolean }) {
+  const max = Math.max(view.minStops, 1);
+  const slots = view.minStops > 0 ? Math.min(view.minStops, PUNCH_SLOTS_MAX) : 0;
+  const done = view.minStops > 0 && view.stopsCounted >= view.minStops;
+  return (
+    <div className="ride__stub">
+      <div className="ride__punches" role="progressbar" aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(view.stopsCounted, max)} aria-label="Зараховані зупинки">
+        {Array.from({ length: slots }, (_, i) => (
+          <span key={i} className={`ride__punch${i < view.stopsCounted ? ' is-punched' : ''}`}>
+            <i>{i + 1}</i>
+          </span>
+        ))}
+      </div>
+      <p className="ride__progress-text">{ended ? summaryText(view) : progressText(view)}</p>
+      {done ? <span className="ride__stamp" aria-hidden>зараховано</span> : null}
+    </div>
+  );
+}
+
 /**
  * Екран поїздки «Маячок» (Docs/transport-rides-roadmap.md, фаза 2б): на весь екран поверх табло.
- * Кроки: згода (що збираємо й навіщо) → поїздка («чекаємо автобус» / «їдемо»: наступна зупинка, шматок лінії,
- * зараховані зупинки, стан GPS) → підсумок. Кінець вирішує сервер; «Завершити поїздку» — прохання до нього.
+ * Кроки: згода (що збираємо й навіщо) → поїздка («чекаємо автобус» / «їдемо») → підсумок. Поїздка — одна картка
+ * мовою «Доведе»: емалева табличка «Наступна зупинка», лінія маршруту з маячком (місце телефона між зупинками;
+ * його колір — стан GPS) і корінець-талон із компостером (зараховані зупинки). Кінець вирішує сервер; «Завершити поїздку» — прохання до нього.
  * Поки поїздка триває, екран не гасне (Wake Lock), а перезавантаження сторінки повертає сюди (rideSession.ts).
  * Зараз це тестовий режим: бали не нараховуються (фаза 4).
  */
@@ -140,23 +167,35 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   const line = useMemo(() => (view?.line ? lineStops(view.routeId, view.line) : []), [view?.routeId, view?.line, lineStops]);
   const windowStops = useMemo(() => lineWindow(line, view?.lastStopId ?? view?.board?.stopId ?? null, view?.nextStopId ?? null), [line, view]);
 
-  const badge = (
-    <span className="ride__route" style={routeColorStyle(route.routeId)}>
-      №{routeNo(route.routeId)}
-    </span>
+  const colors = routeColorStyle(route.routeId);
+  /** Шапка кроку: табличка маршруту, як за склом автобуса, заголовок і напрямок */
+  const top = (text: string, withDestination = true) => (
+    <header className="ride__top">
+      <span className="ride__sign" style={colors}>
+        <small>маршрут</small>
+        <b>№{routeNo(route.routeId)}</b>
+      </span>
+      <div className="ride__heading">
+        <h2 id={titleId} ref={title} tabIndex={-1} className="ride__title">
+          {text}
+        </h2>
+        {withDestination && route.destination ? <p className="ride__dest">→ {route.destination}</p> : null}
+      </div>
+    </header>
   );
-  const head = (text: string) => (
-    <h2 id={titleId} ref={title} tabIndex={-1} className="ride__title">
-      {text}
-    </h2>
+  /** Емалева табличка — головний рядок картки поїздки */
+  const plate = (label: string, name: string, key?: string) => (
+    <p className="ride__plate">
+      <span className="ride__plate-label">{label}</span>
+      <span className="ride__plate-name" key={key ?? name}>{name}</span>
+    </p>
   );
 
   let body: JSX.Element;
   if (step === 'consent') {
     body = (
       <>
-        <p className="ride__eyebrow">{badge} {route.destination ? <span>→ {route.destination}</span> : null}</p>
-        {head('Поїздка з Маячком')}
+        {top('Поїздка з Маячком')}
         <p className="ride__lead">Ваш телефон підкаже іншим пасажирам, де зараз автобус.</p>
         <ul className="ride__facts">
           <li><b>Що збираємо.</b> Місце телефона (GPS) від «Почати» до кінця поїздки. Нічого більше.</li>
@@ -174,9 +213,8 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   } else if (step === 'failed') {
     body = (
       <>
-        <p className="ride__eyebrow">{badge}</p>
-        {head('Поїздка не почалась')}
-        <p className="ride__lead" role="alert">{failureText(state?.failure ?? null)}</p>
+        {top('Поїздка не почалась', false)}
+        <p className="ride__alert" role="alert">{failureText(state?.failure ?? null)}</p>
         <div className="ride__actions">
           {state?.failure === 'network' ? (
             <button type="button" className="ride__btn ride__btn--primary" onClick={() => void tracker?.retryStart()}>Спробувати ще раз</button>
@@ -191,14 +229,13 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     const note = state ? endNote(state) : null;
     body = (
       <>
-        <p className="ride__eyebrow">{badge}</p>
-        {head(state ? endTitle(state) : 'Поїздку завершено')}
+        {top(state ? endTitle(state) : 'Поїздку завершено', false)}
         {note ? <p className="ride__lead">{note}</p> : null}
         {view && !state?.cancelled ? (
-          <dl className="ride__summary">
-            <div><dt>Проїхали</dt><dd>{stopsCount(view.stopsCounted)}</dd></div>
-            {from && to && from !== to ? <div><dt>Шлях</dt><dd>{from} → {to}</dd></div> : null}
-          </dl>
+          <section className="ride__pass ride__pass--done" style={colors}>
+            {plate('Ваша поїздка', from && to && from !== to ? `${from} → ${to}` : `Маршрут №${routeNo(route.routeId)}`)}
+            <RideStub view={view} ended />
+          </section>
         ) : null}
         {view && view.stopsCounted > 0 ? <p className="ride__note">Дякуємо! Тестовий режим: бали поки не нараховуються.</p> : null}
         <div className="ride__actions">
@@ -210,49 +247,47 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     const waiting = !view || view.phase === 'waiting';
     const gps = gpsText(state?.gps ?? 'asking');
     const next = view?.nextStopId ? stopName(view.nextStopId) : null;
+    const nextAt = windowStops.findIndex((s) => s.state === 'next');
+    // маячок — між останньою пройденою зупинкою й наступною; пройденої у віконці немає — на самій наступній
+    const beaconAt = nextAt > 0 ? nextAt - 1 : nextAt;
+    const more = windowStops.length > 0 && line.length > 0 && windowStops[windowStops.length - 1].id !== line[line.length - 1].id;
     body = (
       <>
-        <p className="ride__eyebrow">{badge} {route.destination ? <span>→ {route.destination}</span> : null}</p>
-        {head(state?.ending ? 'Завершуємо поїздку…' : step === 'starting' ? 'Починаємо…' : waiting ? 'Чекаємо автобус' : 'Їдемо')}
-        {state?.ending ? null : waiting ? (
-          <p className="ride__lead">
-            {route.stopId ? <>Ви на зупинці «{stopName(route.stopId)}». </> : null}
-            Щойно автобус рушить, ми це побачимо. Телефон сховати можна — екран лишіть увімкненим.
-          </p>
-        ) : next ? (
-          <p className="ride__next">
-            <span className="ride__next-label">Наступна зупинка</span>
-            <span className="ride__next-name">{next}</span>
-          </p>
-        ) : (
-          <p className="ride__lead">Їдемо до кінцевої.</p>
-        )}
-        {!waiting && windowStops.length > 1 ? (
-          <ol className="ride__line" aria-label="Зупинки попереду">
-            {windowStops.map((s) => (
-              <li key={s.id} className={`ride__stop ride__stop--${s.state}`}>
-                <span className="ride__stop-dot" aria-hidden />
-                <span className="ride__stop-name">{s.name}</span>
-                {s.state === 'next' ? <span className="ride__stop-tag">наступна</span> : null}
-              </li>
-            ))}
-          </ol>
-        ) : null}
-        {view && !waiting ? (
-          <div className="ride__progress">
-            <div
-              className="ride__bar"
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={Math.max(view.minStops, 1)}
-              aria-valuenow={Math.min(view.stopsCounted, Math.max(view.minStops, 1))}
-              aria-label="Зараховані зупинки"
-            >
-              <span style={{ width: `${Math.min(100, (view.stopsCounted / Math.max(view.minStops, 1)) * 100)}%` }} />
-            </div>
-            <p className="ride__progress-text">{progressText(view)}</p>
-          </div>
-        ) : null}
+        {top(state?.ending ? 'Завершуємо поїздку…' : step === 'starting' ? 'Починаємо…' : waiting ? 'Чекаємо автобус' : 'Їдемо')}
+        <section className={`ride__pass ride__pass--${gps.tone}${state?.ending ? ' ride__pass--ending' : ''}`} style={colors}>
+          {waiting
+            ? route.stopId
+              ? plate('Ваша зупинка', stopName(route.stopId))
+              : plate('Маячок увімкнено', 'Шукаємо ваш автобус')
+            : next
+              ? plate('Наступна зупинка', next, view?.nextStopId ?? undefined)
+              : plate('Далі', 'Їдемо до кінцевої')}
+          {waiting ? (
+            <>
+              <div className="ride__radar" aria-hidden>
+                <i />
+                <i />
+                <i />
+                <b />
+              </div>
+              <p className="ride__wait">Щойно автобус рушить, ми це побачимо. Телефон сховати можна — екран лишіть увімкненим.</p>
+            </>
+          ) : windowStops.length > 1 ? (
+            <ol className={`ride__line${more ? ' ride__line--more' : ''}`} aria-label="Зупинки попереду">
+              {windowStops.map((s, i) => (
+                <li key={s.id} className={`ride__stop ride__stop--${s.state}${i === beaconAt ? ' ride__stop--here' : ''}`} style={{ '--ride-i': i } as CSSProperties}>
+                  <span className="ride__rail" aria-hidden>
+                    <span className="ride__stop-dot" />
+                    {i === beaconAt ? <span className={`ride__beacon ride__beacon--${s.state === 'passed' ? 'between' : 'at'}`} /> : null}
+                  </span>
+                  <span className="ride__stop-name">{s.name}</span>
+                  {s.state === 'next' ? <span className="ride__stop-tag">наступна</span> : null}
+                </li>
+              ))}
+            </ol>
+          ) : null}
+          {view ? <RideStub view={view} /> : null}
+        </section>
         <ul className="ride__status" aria-live="polite">
           <li className={`ride__status-item ride__status-item--${gps.tone}`}>{gps.text}</li>
           {state?.offline ? <li className="ride__status-item ride__status-item--warn">Немає мережі — точки збережено, надішлемо, щойно зʼявиться</li> : null}
@@ -260,7 +295,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
           {riding && !awake ? <li className="ride__status-item ride__status-item--warn">Не дайте екрану згаснути: браузер тоді перестає передавати місце</li> : null}
         </ul>
         <div className="ride__actions">
-          <button type="button" className="ride__btn ride__btn--end" disabled={!!state?.ending} onClick={() => void tracker?.end()}>
+          <button type="button" className="ride__btn ride__btn--primary" disabled={!!state?.ending} onClick={() => void tracker?.end()}>
             {step === 'starting' ? 'Скасувати' : state?.ending ? 'Завершуємо…' : 'Завершити поїздку'}
           </button>
         </div>

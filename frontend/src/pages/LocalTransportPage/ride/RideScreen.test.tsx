@@ -100,7 +100,7 @@ describe('RideScreen', () => {
     await advance(0);
     expect(api.startRide).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'visitor-0001', routeId: '2', tripId: 't1', stopId: 'st_a', consent: true }));
     expect(screen.getByRole('heading', { name: 'Чекаємо автобус' })).toBeInTheDocument();
-    expect(screen.getByRole('dialog')).toHaveTextContent('Ви на зупинці «Базар»');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Ваша зупинкаБазар');
     expect(JSON.parse(localStorage.getItem(RIDE_SESSION_KEY) ?? '{}')).toMatchObject({ rideId: 7, secret: 's3cret' });
 
     api.sendRidePoints.mockResolvedValue({

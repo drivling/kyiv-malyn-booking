@@ -90,6 +90,13 @@ export function progressText(view: Pick<RideView, 'stopsCounted' | 'minStops'>):
   return `${stopsCount(n)} з ${min} · ще ${left === 1 ? 'одна' : left}, і поїздку зараховано`;
 }
 
+/** Те саме на корінці завершеної поїздки: «ще одна, і…» там уже не до речі */
+export function summaryText(view: Pick<RideView, 'stopsCounted' | 'minStops'>): string {
+  const { stopsCounted: n, minStops: min } = view;
+  if (min <= 0 || n >= min) return progressText(view);
+  return `Проїхали: ${stopsCount(n)} · зараховуємо від ${min}`;
+}
+
 export interface LineStop {
   id: string;
   name: string;
