@@ -1,0 +1,123 @@
+/**
+ * «Поїздки» в адмінці (RidesSection.tsx): чисті функції — підписи стану, «частина маршруту A → B», номери
+ * тестувальників, зупинки з підсумку розбору.
+ */
+import type { AdminRideLeg, AdminRideRow, RideEndReason } from '@/types';
+import type { StatusTone } from '../kit';
+
+const KYIV_TIME = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
+const KYIV_DAY = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit' });
+
+/** «07.12 08:15» за Києвом; порожньо — «—» */
+export function kyivStamp(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isFinite(d.getTime()) ? `${KYIV_DAY.format(d)} ${KYIV_TIME.format(d)}` : '—';
+}
+
+export function kyivClock(at: string | number | null | undefined): string {
+  if (at === null || at === undefined) return '—';
+  const d = new Date(at);
+  return Number.isFinite(d.getTime()) ? KYIV_TIME.format(d) : '—';
+}
+
+/** «12 хв» між двома митями; немає кінця — порожньо */
+export function durationText(fromIso: string, toIso: string | null): string {
+  if (!toIso) return '';
+  const min = Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 60_000);
+  return Number.isFinite(min) && min >= 0 ? `${min} хв` : '';
+}
+
+const END_LABEL: Record<RideEndReason, string> = {
+  alighted: 'вийшов',
+  user: 'завершив сам',
+  off_route: 'зійшов з маршруту',
+  stalled: 'довго стояв',
+  silent: 'телефон замовк',
+  no_boarding: 'не сів',
+  expired: 'надто довга',
+  replaced: 'почав іншу',
+};
+
+/** Стан поїздки одним словом і тон позначки */
+export function rideStatus(row: Pick<AdminRideRow, 'status' | 'phase' | 'endReason'>): { tone: StatusTone; label: string } {
+  if (row.status === 'active') return row.phase === 'riding' ? { tone: 'busy', label: 'їде' } : { tone: 'busy', label: 'чекає автобус' };
+  if (row.status === 'finalizing') return { tone: 'warn', label: 'завершується' };
+  const reason = row.endReason;
+  if (!reason) return { tone: 'off', label: 'завершено' };
+  const tone: StatusTone = reason === 'alighted' || reason === 'user' ? 'ok' : reason === 'no_boarding' || reason === 'replaced' ? 'off' : 'warn';
+  return { tone, label: END_LABEL[reason] ?? reason };
+}
+
+/**
+ * «Частина маршруту A → B»: від зупинки посадки до останньої пройденої. null — поїздка нікуди не доїхала
+ * (посадки не було або обидва кінці — одна зупинка).
+ */
+export function ridePart(row: Pick<AdminRideRow, 'fromStopId' | 'toStopId'>, name: (stopId: string) => string): string | null {
+  if (!row.fromStopId || !row.toStopId || row.fromStopId === row.toStopId) return null;
+  return `${name(row.fromStopId)} → ${name(row.toStopId)}`;
+}
+
+const BINDING_LABEL: Record<string, string> = { confident: 'рейс', ambiguous: 'рейс (непевно)', unscheduled: 'поза графіком' };
+
+/** До якого рейсу розкладу привʼязано відрізок: «рейс t-9-07 · +3 хв», «поза графіком» */
+export function legBindingText(leg: Pick<AdminRideLeg, 'binding' | 'tripId' | 'lateMin'>): string {
+  const label = BINDING_LABEL[leg.binding] ?? leg.binding;
+  if (!leg.tripId) return label;
+  const late = leg.lateMin === null ? '' : leg.lateMin === 0 ? ' · вчасно' : ` · ${leg.lateMin > 0 ? '+' : '−'}${Math.abs(Math.round(leg.lateMin))} хв`;
+  return `${label} ${leg.tripId}${late}`;
+}
+
+export interface CountedStop {
+  stopId: string;
+  /** мить прибуття (посадка — мить відʼїзду), мс */
+  at: number | null;
+  boarding: boolean;
+  counted: boolean;
+  interpolated: boolean;
+}
+
+/** Зупинки поїздки з підсумку розбору (`summary.legs[].passes`), у порядку руху; чужий формат — порожньо */
+export function ridePasses(summary: unknown): CountedStop[] {
+  const legs = (summary as { legs?: unknown } | null)?.legs;
+  if (!Array.isArray(legs)) return [];
+  const out: CountedStop[] = [];
+  for (const leg of legs) {
+    const passes = (leg as { passes?: unknown } | null)?.passes;
+    if (!Array.isArray(passes)) continue;
+    for (const p of passes) {
+      if (!p || typeof p !== 'object' || typeof (p as { stopId?: unknown }).stopId !== 'string') continue;
+      const x = p as { stopId: string; arrivedAt?: unknown; departedAt?: unknown; boarding?: unknown; counted?: unknown; interpolated?: unknown };
+      const at = typeof x.arrivedAt === 'number' ? x.arrivedAt : typeof x.departedAt === 'number' ? x.departedAt : null;
+      out.push({ stopId: x.stopId, at, boarding: x.boarding === true, counted: x.counted === true, interpolated: x.interpolated === true });
+    }
+  }
+  return out;
+}
+
+/** Номер тестувальника до вигляду сервера: 380XXXXXXXXX; не номер — null */
+export function testerPhone(raw: string): string | null {
+  const d = raw.replace(/\D/g, '');
+  if (/^0\d{9}$/.test(d)) return `38${d}`;
+  return /^380\d{9}$/.test(d) ? d : null;
+}
+
+/** Текст поля «по номеру в рядку» → номери без повторів і рядки, які номерами не є */
+export function parseTesters(text: string): { phones: string[]; bad: string[] } {
+  const phones: string[] = [];
+  const bad: string[] = [];
+  for (const line of text.split(/[\n,;]+/)) {
+    const item = line.trim();
+    if (!item) continue;
+    const phone = testerPhone(item);
+    if (!phone) bad.push(item);
+    else if (!phones.includes(phone)) phones.push(phone);
+  }
+  return { phones, bad };
+}
+
+/** 380931234567 → «093 123 45 67» */
+export function showPhone(phone: string): string {
+  const m = /^380(\d{2})(\d{3})(\d{2})(\d{2})$/.exec(phone);
+  return m ? `0${m[1]} ${m[2]} ${m[3]} ${m[4]}` : phone;
+}

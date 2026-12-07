@@ -8,12 +8,12 @@ import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import type { TransportData } from './types';
 import { buildRoutesFromData, buildStopDepartures, formatMinsClock } from './stopDepartures';
 import { buildSortedStopIds, displayNameForStopKey, getStopsCatalog, resolveStopIdInList } from './stopCatalog';
-import { routeChainSources } from './routeVariants';
+import { routeChainSources, variantChain } from './routeVariants';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { BoardPromoSlot } from './promo/BoardPromoSlot';
 import { PROMO_AFTER_CARDS } from './promo/boardPromo';
 import { isVerifiedRoute, verifiedRouteIds } from './routeTiming';
-import { buildRouteLines } from './routeGeometry';
+import { buildRouteLines, routeStopChain } from './routeGeometry';
 import { schemeFor } from './scheme/registry';
 import { routeColorStyle } from './routeColors';
 import { routesAtNode, routesAtStop, schemeNodeForStop, stopsOfNode } from './schemeStops';
@@ -43,6 +43,9 @@ import type { PassengerGiftState } from '@/types';
 import { ArrivalReportSheet } from './ArrivalReportSheet';
 import { isReportableStopId, type ArrivalTarget } from './arrivalReport';
 import { useLongPress } from './useLongPress';
+import { RideCardButton, RideOtherBus, RideScreenHost } from './ride/RideEntry';
+import { inRideWindow, useRideEntry } from './ride/useRideEntry';
+import type { RideView } from '@/types';
 import { isPrerendering } from '@/utils/prerender';
 import { routeNo } from '@/utils/routeNames';
 import { transportProfile } from '@/site/transportCity';
@@ -268,6 +271,18 @@ const StopBoard: React.FC = () => {
   const stops = useMemo(
     () => buildSortedStopIds(routes, stopsByRoute, stopsCatalog, variantsByRoute),
     [routes, stopsByRoute, stopsCatalog, variantsByRoute]
+  );
+
+  /** «Маячок»: поїздка з GPS телефона — кнопки бачать лише ті, кому сервер дозволив (ride/RideEntry.tsx) */
+  const rideEntry = useRideEntry(profile.cityCode);
+  const rideStopName = useCallback((id: string) => displayNameForStopKey(id, stopsCatalog), [stopsCatalog]);
+  const rideLineStops = useCallback(
+    (routeId: string, line: NonNullable<RideView['line']>) => {
+      const variant = line.variantId ? variantsByRoute?.[routeId]?.find((v) => v.id === line.variantId) : undefined;
+      const ids = variant ? variantChain(variant, { markersOnly: true }) : routeStopChain(stopsByRoute, routeId, line.direction, { markersOnly: true });
+      return ids.map((id) => ({ id, name: displayNameForStopKey(id, stopsCatalog) }));
+    },
+    [stopsByRoute, variantsByRoute, stopsCatalog]
   );
 
   /** Координати лише зупинок зі списку табло — щоб «Поруч зі мною» завжди відкривало табло зупинки */
@@ -747,6 +762,9 @@ const StopBoard: React.FC = () => {
                 }}>
                 Показати весь день
               </button>
+              {rideEntry.allowed && travelDayOffsetDays === 0 ? (
+                <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
+              ) : null}
               {/* рейсів на сьогодні вже нема, а людина на табло є — слот акцій і тут */}
               <BoardPromoSlot as="div" stopId={selectedStop} city={profile.cityCode} />
             </section>
@@ -829,6 +847,12 @@ const StopBoard: React.FC = () => {
                           </span>
                         </div>
                       </Link>
+                      {rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins) ? (
+                        <RideCardButton
+                          routeId={row.routeId}
+                          onClick={() => rideEntry.start({ routeId: row.routeId, tripId: row.tripId, stopId: selectedStop, destination: row.destination }, 'card')}
+                        />
+                      ) : null}
                     </li>
                     {/* Слот акцій: під найближчими відправленнями, не над ними (promo/BoardPromoSlot.tsx) */}
                     {i === promoAfterIndex ? <BoardPromoSlot stopId={selectedStop} city={profile.cityCode} /> : null}
@@ -836,6 +860,10 @@ const StopBoard: React.FC = () => {
                   );
                 })}
               </ul>
+              {rideEntry.allowed && travelDayOffsetDays === 0 ? (
+                <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
+              ) : null}
+              {rideEntry.note ? <p className="lt-ride-note">{rideEntry.note}</p> : null}
               <ArrivalReportSheet target={arrivalTarget} isToday={travelDayOffsetDays === 0} onClose={closeArrival} />
             </section>
           )}
@@ -963,6 +991,7 @@ const StopBoard: React.FC = () => {
           </section>
 
           <TransportFooter profile={profile} />
+          <RideScreenHost entry={rideEntry} city={profile.cityCode} stopName={rideStopName} lineStops={rideLineStops} />
         </div>
         <div className="lt-map-column">
           {/* Усі зупинки міста, обрана — підсвічена; тап по маркеру відкриває табло цієї зупинки */}

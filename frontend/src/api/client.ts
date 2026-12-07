@@ -66,6 +66,12 @@ import type {
   ArrivalReportStats,
   WatchedSource,
   DeleteAccountResponse,
+  RideConfig,
+  RideView,
+  RideFix,
+  AdminRideRow,
+  AdminRideDetail,
+  RideSettingsView,
 } from '@/types';
 import type { TransportDataset } from './transportDataset';
 
@@ -1479,6 +1485,59 @@ class ApiClient {
    */
   async leavePhone(body: { clientId: string; phone: string; stopId?: string; city?: string; fbp?: string; fbc?: string }): Promise<{ ok: boolean }> {
     return this.request('/people/phone', { method: 'POST', body: JSON.stringify({ ...body, consent: true }) });
+  }
+
+  // ── «Маячок»: поїздка пасажира з GPS телефона (backend routes/transport-rides.ts) ──
+
+  /** Чи може цей браузер почати поїздку (він же аварійний вимикач); адмін-токен відкриває доступ і без номера */
+  async getRideConfig(clientId: string, city?: string): Promise<RideConfig> {
+    const qs = new URLSearchParams({ clientId });
+    if (city && city !== DEFAULT_TRANSPORT_CITY) qs.set('city', city);
+    return this.request(`/transport/rides/config?${qs.toString()}`, { cache: 'no-store' });
+  }
+
+  /** Почати поїздку; повтор з тим самим `clientRideId` повертає ту саму поїздку і секрет */
+  async startRide(body: {
+    clientId: string;
+    clientRideId: string;
+    routeId: string;
+    tripId?: string;
+    stopId?: string;
+    consent: true;
+    city?: string;
+  }): Promise<{ ride: RideView; secret: string }> {
+    return this.request('/transport/rides', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Пакет точок GPS (найстаріші першими, не більше 240); відповідь — поїздка очима сторінки */
+  async sendRidePoints(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; city?: string }): Promise<{ ride: RideView }> {
+    return this.request('/transport/rides/points', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** «Завершити поїздку»: мить натискання й останні точки */
+  async endRide(body: { rideId: number; secret: string; pressedAt?: number; sentAt?: number; fixes?: RideFix[]; city?: string }): Promise<{ ride: RideView }> {
+    return this.request('/transport/rides/end', { method: 'POST', body: JSON.stringify(body) });
+  }
+
+  /** Адмінка: останні поїздки міста */
+  async getAdminRides(city: string, status?: 'active' | 'finalizing' | 'ended'): Promise<{ cityCode: string; rides: AdminRideRow[] }> {
+    const qs = new URLSearchParams({ city });
+    if (status) qs.set('status', status);
+    return this.request(`/admin/transport/rides?${qs.toString()}`);
+  }
+
+  /** Адмінка: одна поїздка з планом (лінії маршруту) і треком */
+  async getAdminRide(id: number, city: string): Promise<AdminRideDetail> {
+    return this.request(`/admin/transport/rides/${id}?city=${encodeURIComponent(city)}`);
+  }
+
+  async getRideSettings(): Promise<RideSettingsView> {
+    return this.request('/admin/transport/rides/settings');
+  }
+
+  /** Записати `transport.rides` (`null` — усе типове); ключ, якого сервер не приймає, — 400 */
+  async putRideSettings(value: Record<string, unknown> | null): Promise<RideSettingsView> {
+    return this.request('/admin/transport/rides/settings', { method: 'PUT', body: JSON.stringify({ value }) });
   }
 
   /** Подарунок пасажирові № 1000 з наклейок: візит на табло — чи показати пропозицію (backend routes/passenger-gift.ts) */

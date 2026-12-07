@@ -1952,3 +1952,119 @@ export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone' | 'even
   events: PeopleEventItem[];
   eventsShown: number;
 }
+
+// ── «Маячок»: поїздка пасажира з GPS телефона (backend routes/transport-rides.ts) ─────────────────────────────
+
+/** Чи може цей браузер почати поїздку: `GET /transport/rides/config` (він же аварійний вимикач) */
+export interface RideConfig {
+  enabled: boolean;
+  allowed: boolean;
+  /** чому ні: `off` — вимкнено, `phone` — браузер не лишав номера, `testers` — номер не у списку */
+  reason: 'off' | 'phone' | 'testers' | null;
+  consentVersion?: string;
+  sendEverySec?: number;
+  minStops?: number;
+}
+
+export type RidePhase = 'waiting' | 'riding' | 'ended';
+export type RideEndReason = 'alighted' | 'off_route' | 'stalled' | 'silent' | 'no_boarding' | 'user' | 'expired' | 'replaced';
+
+/** Поїздка очима сторінки: без координат і без секрету */
+export interface RideView {
+  rideId: number;
+  status: 'active' | 'ended';
+  phase: RidePhase;
+  endReason: RideEndReason | null;
+  routeId: string;
+  startedAt: string;
+  endedAt: string | null;
+  stopsCounted: number;
+  minStops: number;
+  board: { stopId: string | null; at: string; seated: boolean } | null;
+  line: { key: string; direction: 'there' | 'back'; variantId: string | null } | null;
+  lastStopId: string | null;
+  nextStopId: string | null;
+  trip: { tripId: string; serviceDate: string; status: string } | null;
+  sendEverySec: number;
+}
+
+/** Точка GPS у пакеті: `t` — годинник телефона, мс */
+export interface RideFix {
+  t: number;
+  lat: number;
+  lng: number;
+  acc?: number;
+}
+
+export interface AdminRideLeg {
+  key: string;
+  direction: 'there' | 'back';
+  variantId: string | null;
+  startAt: string;
+  endAt: string;
+  stops: number;
+  binding: string;
+  tripId: string | null;
+  serviceDate: string | null;
+  lateMin: number | null;
+}
+
+/** Рядок списку поїздок в адмінці (`GET /admin/transport/rides`) */
+export interface AdminRideRow {
+  cityCode: string;
+  id: number;
+  clientId: string;
+  personId: number | null;
+  routeId: string;
+  routeNo: string;
+  pickedTripId: string | null;
+  boardStopId: string | null;
+  datasetRevision: string | null;
+  consentVersion: string;
+  status: 'active' | 'finalizing' | 'ended';
+  phase: RidePhase;
+  endReason: RideEndReason | null;
+  startedAt: string;
+  lastBatchAt: string | null;
+  endRequestedAt: string | null;
+  endedAt: string | null;
+  rawPurgedAt: string | null;
+  fixCount: number;
+  stopsCounted: number;
+  fromStopId: string | null;
+  toStopId: string | null;
+  legs: AdminRideLeg[];
+}
+
+/** Ланцюжок плану поїздки: точки лінії маршруту з координатами (технічні — без зупинки) */
+export interface AdminRidePlanChain {
+  key: string;
+  direction: 'there' | 'back';
+  variantId: string | null;
+  ids: string[];
+  technical: boolean[];
+  lat: number[];
+  lng: number[];
+}
+
+/** Одна поїздка з планом і треком (`GET /admin/transport/rides/:id`) */
+export interface AdminRideDetail {
+  ride: AdminRideRow;
+  summary: unknown;
+  plan: { chains?: AdminRidePlanChain[] } | null;
+  track: Array<{ at: string; lat: number; lng: number; speed: number; accuracy: number | null }>;
+}
+
+/** Налаштування `transport.rides`: `value` — що записав власник, `config` — що діє */
+export interface RideSettingsView {
+  value: Record<string, unknown>;
+  config: {
+    enabled: boolean;
+    access: 'testers' | 'phone';
+    testers: string[];
+    cities: string[];
+    session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
+  };
+  defaults: RideSettingsView['config'];
+  updatedAt: string | null;
+}
