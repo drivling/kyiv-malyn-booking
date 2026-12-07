@@ -67,6 +67,24 @@ describe('вікно рейсу', () => {
     expect(before.earlyMaxMin).toBeGreaterThan(3);
   });
 
+  it('прибуття, що стискає рейс, — теж офіційний час: перед ним вікно знову вузьке', () => {
+    const base = malynDataset();
+    const dataset: TransportDataset = { ...base, trips: base.trips.map((t) => (t.id === '9-03' ? { ...t, arrivalTime: '08:25' } : t)) };
+    const tight = buildRidePlan(dataset, { routeId: '9', at: kyiv('2026-12-08 08:00') })!;
+    const trip = tight.trips.find((t) => t.tripId === '9-03')!;
+    expect(trip.anchors).toEqual([trip.from, trip.to]);
+    const near = refAt(tight, 'there', 'st_0009', '9-03', 0);
+    const untilArrivalMin = (scheduledAt(tight, '9-03', 'st_0069') - near.t) / MIN;
+    expect(untilArrivalMin).toBeGreaterThan(0);
+    expect(untilArrivalMin).toBeLessThan(6);
+    const c = bindCandidates(tight, near).find((x) => x.tripId === '9-03')!;
+    expect(c.earlyMaxMin).toBeCloseTo(3 + untilArrivalMin / 3, 6);
+    expect(c.earlyMaxMin).toBeLessThan(5);
+    // посеред рейсу до обох офіційних часів далеко
+    const mid = bindCandidates(tight, refAt(tight, 'there', 'st_0063', '9-03', 0)).find((x) => x.tripId === '9-03')!;
+    expect(mid.earlyMaxMin).toBeGreaterThan(c.earlyMaxMin);
+  });
+
   it('ціна: хвилина запізнення — 1, хвилина випередження — 3', () => {
     const far = refAt(plan, 'there', 'st_0009', '9-03', 0);
     expect(bindLeg(plan, { ...far, t: far.t + 2 * MIN }).cost).toBeCloseTo(2, 5);

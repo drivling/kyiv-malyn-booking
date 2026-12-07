@@ -1,7 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.FIX_MAX_WAIT_MS = void 0;
+exports.clockOffsetMs = clockOffsetMs;
 exports.correctFixTimes = correctFixTimes;
+exports.correctRideTimes = correctRideTimes;
 exports.matchRide = matchRide;
 exports.onwardChains = onwardChains;
 /**
@@ -10,13 +12,17 @@ exports.onwardChains = onwardChains;
  *
  * Порядок уздовж лінії — не найближча проєкція, а прохід «лише вперед» за всіма кандидатами: кожна точка дає по
  * місцю на кожній ділянці кожного ланцюжка (`projectAllOnChain`), а шлях — послідовність місць, де наступне не
- * позаду попереднього (−40 м на шум) і не далі, ніж можна доїхати (vmax·Δt + 50 м); через кінцеву шлях переходить
- * на ланцюжок, що з неї починається. Так розвʼязуються вулиця туди-назад, розворот і спільна ділянка напрямків.
- * Де геометрія ліній не розрізняє (обидві пояснюють трек до кінця), вирішує розклад і обрана людиною картка.
+ * позаду попереднього (−40 м на шум) і не далі, ніж можна доїхати (vmax·Δt + 50 м; через пропущені точки — ще й не
+ * далі двох відстаней, на які зсунувся сам телефон); через кінцеву шлях переходить на ланцюжок, що з неї
+ * починається. Так розвʼязуються вулиця туди-назад, розворот і спільна ділянка напрямків. Де геометрія ліній не
+ * розрізняє (обидві пояснюють трек до кінця), вирішує розклад і обрана людиною картка.
  *
  * Фази: `waiting` (людина ще не в автобусі) → `riding` → `ended`. Посадка — перша точка на лінії, від якої рух іде
  * зі швидкістю транспорту. Кінець: вийшов і пішов (`alighted`), звернув із маршруту (`off_route`), стоїть
  * (`stalled`), немає точок (`silent`), так і не сів (`no_boarding`), сам завершив (`user`).
+ *
+ * Зупинки, запізнення й збережений трек — лише до останнього місця, куди доїхали зі швидкістю транспорту: хто
+ * вийшов між зупинками й пішов уздовж дороги, лишається «їде», але зупинок і часу рейсу вже не дає.
  *
  * Чистий модуль: без Prisma й без `Date.now()` — «зараз» приходить параметром.
  */
@@ -27,13 +33,47 @@ const plan_1 = require("./plan");
 /** точка не могла чекати відправки довше за це — інакше годиннику телефона не віримо */
 exports.FIX_MAX_WAIT_MS = 6 * 60 * 60 * 1000;
 const CLOCK_AHEAD_MS = 5000;
+/** поправка годинника, спільна для поїздки, знімає з пакета не більше стільки затримки відправки */
+const UPLOAD_LAG_MAX_MS = 30000;
+function batchSentAt(batch) {
+    const sent = Number(batch.sentAt);
+    if (batch.sentAt == null || !Number.isFinite(sent) || !Number.isFinite(batch.receivedAt))
+        return null;
+    const sane = batch.fixes.some((f) => {
+        const waited = sent - Number(f.deviceAt);
+        return waited >= -CLOCK_AHEAD_MS && waited <= exports.FIX_MAX_WAIT_MS;
+    });
+    return sane ? sent : null;
+}
+/**
+ * Різниця «годинник сервера − годинник телефона» для поїздки: найменша серед її пакетів. Різниця одного пакета —
+ * це зсув годинника плюс час, який пакет ішов до сервера; зсув сталий, тож найменша різниця — найближча до нього.
+ * null — жоден пакет не має придатного `sentAt`.
+ */
+function clockOffsetMs(batches) {
+    let best = null;
+    for (const batch of batches) {
+        const sent = batchSentAt(batch);
+        if (sent === null)
+            continue;
+        const offset = batch.receivedAt - sent;
+        if (best === null || offset < best)
+            best = offset;
+    }
+    return best;
+}
 /**
  * Час точок пакета за годинником сервера. Як у `scanEventTime` (sticker-scans.ts): `sentAt − deviceAt` — скільки
  * точка чекала відправки, і ця різниця не залежить від того, чи правильно йде годинник телефона. Без `sentAt` (або
  * з неможливим) — час телефона як є, але не з майбутнього.
+ *
+ * Сам пакет не знає, скільки він ішов до сервера, і ця затримка (секунди, у кожного пакета своя) потрапляє в час
+ * його точок. `offsetMs` — поправка з усіх пакетів поїздки (`clockOffsetMs`): із нею час точки не пізніший, ніж за
+ * власним пакетом, і раніший не більше ніж на 30 с (годинник телефона могли перевести посеред поїздки).
  */
-function correctFixTimes(batch) {
+function correctFixTimes(batch, offsetMs) {
     const sent = Number(batch.sentAt);
+    const shared = offsetMs != null && Number.isFinite(offsetMs) ? offsetMs : null;
     const out = [];
     for (const f of batch.fixes) {
         const device = Number(f.deviceAt);
@@ -41,15 +81,25 @@ function correctFixTimes(batch) {
             continue;
         const waited = sent - device;
         let t;
-        if (Number.isFinite(sent) && waited >= -CLOCK_AHEAD_MS && waited <= exports.FIX_MAX_WAIT_MS)
+        if (Number.isFinite(sent) && waited >= -CLOCK_AHEAD_MS && waited <= exports.FIX_MAX_WAIT_MS) {
             t = batch.receivedAt - Math.max(0, waited);
+            if (shared !== null)
+                t = Math.max(t - UPLOAD_LAG_MAX_MS, Math.min(t, device + shared));
+        }
         else
             t = Math.min(device, batch.receivedAt);
         out.push({ t, lat: f.lat, lng: f.lng, accuracy: f.accuracy ?? null });
     }
     return out;
 }
+/** Час точок усіх пакетів поїздки за годинником сервера, зі спільною поправкою годинника */
+function correctRideTimes(batches) {
+    const offset = clockOffsetMs(batches);
+    return batches.flatMap((batch) => correctFixTimes(batch, offset));
+}
 const KMH = 3.6;
+/** у стрибку через пропущені точки шлях уздовж лінії — не більше стільки відстаней навпростець (вигини дороги) */
+const BRIDGE_STRETCH = 2;
 function distM(a, b) {
     const [ax, ay] = (0, transport_gps_times_1.toXY)(a.lat, a.lng, a.lat);
     const [bx, by] = (0, transport_gps_times_1.toXY)(b.lat, b.lng, a.lat);
@@ -58,9 +108,9 @@ function distM(a, b) {
 function prepare(fixes, cfg, until) {
     const valid = fixes
         .filter((f) => Number.isFinite(f.t) && Number.isFinite(f.lat) && Number.isFinite(f.lng) && Math.abs(f.lat) <= 90 && Math.abs(f.lng) <= 180)
-        .filter((f) => f.accuracy == null || !(f.accuracy > cfg.maxAccuracyM))
         .filter((f) => f.t <= until)
         .sort((a, b) => a.t - b.t);
+    // тиша — це коли точок немає зовсім: неточна точка (у приміщенні, під навісом) каже, що телефон на звʼязку
     let silentCut = false;
     let end = valid.length;
     for (let i = 1; i < valid.length; i++) {
@@ -73,12 +123,14 @@ function prepare(fixes, cfg, until) {
     const pts = [];
     for (let i = 0; i < end; i++) {
         const f = valid[i];
+        if (f.accuracy != null && f.accuracy > cfg.maxAccuracyM)
+            continue;
         const last = pts[pts.length - 1];
         if (last && f.t - last.t < cfg.minStepSec * 1000)
             continue;
         pts.push({ t: f.t, lat: f.lat, lng: f.lng });
     }
-    return { pts, silentCut };
+    return { pts, silentCut, firstSeen: end ? valid[0].t : null, lastSeen: end ? valid[end - 1].t : null };
 }
 /** Усі шляхи «лише вперед»; повертає листя — вузли, з яких жоден шлях не пішов далі */
 function forwardPaths(plan, lines, pts, cfg) {
@@ -90,11 +142,16 @@ function forwardPaths(plan, lines, pts, cfg) {
     for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
         const fresh = [];
+        // Стрибок через пропущені точки (шум GPS): уздовж лінії не далі, ніж зсунувся сам телефон. Без цього вузол
+        // 30-секундної давності дозволяв «проїхати» vmax·Δt, поки автобус стояв чи людина йшла пішки, — і там, де
+        // лінія проходить вулицю двічі або повертає назад, поїздка перескакувала на сотні метрів уперед.
+        const bridge = alive.map((q) => (q.i < i - 1 ? BRIDGE_STRETCH * distM(pts[q.i], p) + cfg.forwardSlackM : Infinity));
         for (let c = 0; c < lines.length; c++) {
             for (const cand of (0, transport_gps_times_1.projectAllOnChain)(lines[c], p.lat, p.lng, cfg.offLineM, cfg.backSlackM)) {
                 let best = null;
-                for (const q of alive) {
-                    const reach = vmax * ((p.t - pts[q.i].t) / 1000) + cfg.forwardSlackM;
+                for (let a = 0; a < alive.length; a++) {
+                    const q = alive[a];
+                    const reach = Math.min(vmax * ((p.t - pts[q.i].t) / 1000) + cfg.forwardSlackM, bridge[a]);
                     let h;
                     let adv;
                     if (q.c === c) {
@@ -157,7 +214,7 @@ function speedFrom(view, k, windowSec) {
     for (let j = k + 1; j < view.T.length; j++) {
         const dt = (view.T[j] - view.T[k]) / 1000;
         if (dt >= windowSec)
-            return (view.H[j] - view.H[k]) / dt;
+            return (view.V[j] - view.V[k]) / dt;
     }
     return null;
 }
@@ -166,14 +223,21 @@ function speedUntil(view, k, windowSec, from) {
     for (let j = k - 1; j >= from; j--) {
         const dt = (view.T[k] - view.T[j]) / 1000;
         if (dt >= windowSec)
-            return (view.H[k] - view.H[j]) / dt;
+            return (view.V[k] - view.V[j]) / dt;
     }
     return null;
 }
 function viewOf(nodes, pts, cfg) {
     const T = nodes.map((q) => pts[q.i].t);
     const H = nodes.map((q) => q.adv - nodes[0].adv);
-    const view = { nodes, T, H, b: -1 };
+    const V = [0];
+    for (let k = 1; k < nodes.length; k++) {
+        const step = H[k] - H[k - 1];
+        // через прогалину між точками телефон міг проїхати вулицю туди й назад — там відстань навпростець нічого не каже
+        const direct = T[k] - T[k - 1] <= cfg.interpolateSec * 1000 ? BRIDGE_STRETCH * distM(pts[nodes[k - 1].i], pts[nodes[k].i]) : Infinity;
+        V.push(V[k - 1] + Math.min(step, direct));
+    }
+    const view = { nodes, T, H, V, b: -1 };
     const vmin = cfg.vehicleKmh / KMH;
     // посадка — рух не просто швидкий, а стійкий: удвічі довший проміжок, ніж для швидкості на перегоні
     for (let k = 0; k < nodes.length - 1; k++) {
@@ -210,16 +274,88 @@ function boardRef(view, lens, cfg) {
     }
     return { chain: start.c, s: start.h };
 }
+/** оцінки шляхів, ближчі за це, вважаються рівними: тоді вирішує, який шлях пояснює трек довше */
+const SCORE_TIE = 1;
+/** Чи почалася поїздка шляху біля зупинки, яку назвала людина */
+function boardsAt(plan, view, lens, stopId, cfg) {
+    const start = boardRef(view, lens, cfg);
+    const stop = (0, plan_1.chainStops)(plan, start.chain).find((s) => s.stopId === stopId);
+    return !!stop && Math.abs(stop.s - start.s) <= cfg.boardStopM * 1.5;
+}
+/**
+ * Людина назвала зупинку посадки, а рух зі швидкістю транспорту на шляху почався деінде, і вже після нього шлях
+ * стояв біля названої зупинки не менше `boardWaitSec`: до зупинки людину підвезли вздовж лінії. Поїздка — рух, що
+ * почався від цієї стоянки; поки його немає, поїздки ще немає (`b = −1`, людина чекає). Повертає мить, з якої шлях
+ * стояв біля зупинки, або null, якщо такої стоянки не було.
+ */
+function reboardAtHint(plan, view, lens, stopId, cfg) {
+    if (view.b < 0 || boardsAt(plan, view, lens, stopId, cfg))
+        return null;
+    const { nodes, T, H } = view;
+    const radius = cfg.boardStopM * 1.5;
+    const vmin = cfg.vehicleKmh / KMH;
+    const stopAt = new Map();
+    const near = (k) => {
+        const c = nodes[k].c;
+        if (!stopAt.has(c))
+            stopAt.set(c, (0, plan_1.chainStops)(plan, c).find((s) => s.stopId === stopId)?.s ?? null);
+        const s = stopAt.get(c);
+        return s != null && Math.abs(nodes[k].h - s) <= radius;
+    };
+    let k0 = -1;
+    for (let k = view.b + 1; k < nodes.length; k++) {
+        if (!near(k)) {
+            k0 = -1;
+            continue;
+        }
+        if (k0 < 0)
+            k0 = k;
+        while (H[k] - H[k0] > cfg.stallM)
+            k0++;
+        if (T[k] - T[k0] < cfg.boardWaitSec * 1000)
+            continue;
+        for (let j = k0; j < nodes.length - 1; j++) {
+            const v = speedFrom(view, j, cfg.speedWindowSec * 2);
+            if (v === null)
+                break;
+            if (v >= vmin) {
+                // рух почався не від названої зупинки — лишаємо як було
+                if (!near(j))
+                    return null;
+                view.b = j;
+                return T[k0];
+            }
+        }
+        view.b = -1;
+        return T[k0];
+    }
+    return null;
+}
 /** З усіх шляхів — та поїздка, що почалася першою, пояснює трек найдовше й найкраще лягає на розклад */
-function chooseRide(plan, lines, pts, cfg, bindCfg) {
-    const views = forwardPaths(plan, lines, pts, cfg)
-        .map((leaf) => viewOf(pathOf(leaf), pts, cfg))
-        .filter((v) => v.b >= 0 && v.H[v.H.length - 1] - v.H[v.b] >= cfg.minRideM);
+function chooseRide(plan, lines, pts, cfg, bindCfg, boardStopId) {
+    const lens = lines.map((l) => l.at[l.at.length - 1] ?? 0);
+    let views = forwardPaths(plan, lines, pts, cfg).map((leaf) => viewOf(pathOf(leaf), pts, cfg));
+    let stoodAt = null;
+    if (boardStopId) {
+        for (const v of views) {
+            const at = reboardAtHint(plan, v, lens, boardStopId, cfg);
+            if (at !== null && (stoodAt === null || at < stoodAt))
+                stoodAt = at;
+        }
+    }
+    views = views.filter((v) => v.b >= 0 && v.H[v.H.length - 1] - v.H[v.b] >= cfg.minRideM);
+    // гілки того самого руху, що обірвалися ще до стоянки біля названої зупинки, — теж не поїздка
+    if (boardStopId && stoodAt !== null) {
+        const from = stoodAt;
+        views = views.filter((v) => v.T[v.b] >= from || boardsAt(plan, v, lens, boardStopId, cfg));
+    }
     if (!views.length)
         return null;
-    const lens = lines.map((l) => l.at[l.at.length - 1] ?? 0);
-    const firstBoard = Math.min(...views.map((v) => v.T[v.b]));
-    let pool = views.filter((v) => v.T[v.b] <= firstBoard + 60000);
+    // поїздки, що почалися на названій зупинці, важать більше за ранній рух деінде (приїхав до зупинки зустрічним)
+    const hinted = boardStopId ? views.filter((v) => boardsAt(plan, v, lens, boardStopId, cfg)) : [];
+    const from = hinted.length ? hinted : views;
+    const firstBoard = Math.min(...from.map((v) => v.T[v.b]));
+    let pool = from.filter((v) => v.T[v.b] <= firstBoard + 60000);
     const lastEnd = Math.max(...pool.map((v) => v.T[v.T.length - 1]));
     pool = pool.filter((v) => v.T[v.T.length - 1] >= lastEnd - cfg.offRouteSec * 1000);
     const scored = pool.map((v) => {
@@ -231,8 +367,12 @@ function chooseRide(plan, lines, pts, cfg, bindCfg) {
         const fit = (0, bind_1.scheduleFit)(plan, { chain: start.chain, s: start.s, t: v.T[v.b] }, bindCfg);
         return { v, score: fit + rideOff / 5, adv: v.H[v.H.length - 1] - v.H[v.b], chain: start.chain };
     });
-    scored.sort((a, b) => a.score - b.score || a.adv - b.adv || a.chain - b.chain);
-    return scored[0].v;
+    // Оцінки двох гілок одного треку різняться на соті частки (середня відстань до лінії): за такою різницею гілка,
+    // що не доїхала до зупинки, обходила повнішу. Серед майже рівних — та, на яку лягло більше точок, тоді коротша.
+    const bestScore = Math.min(...scored.map((x) => x.score));
+    const near = scored.filter((x) => x.score <= bestScore + SCORE_TIE);
+    near.sort((a, b) => b.v.nodes.length - a.v.nodes.length || a.adv - b.adv || a.score - b.score || a.chain - b.chain);
+    return near[0].v;
 }
 function nearestStop(stops, s, maxM) {
     let best = null;
@@ -243,15 +383,15 @@ function nearestStop(stops, s, maxM) {
     }
     return best;
 }
-function waitingResult(pts, silentCut, opts, cfg) {
+function waitingResult(seen, opts, cfg) {
     const base = { phase: 'waiting', endReason: null, endedAt: null, boarding: null, legs: [], stopsCounted: 0, last: null, track: [] };
-    const first = pts.length ? pts[0].t : opts.startedAt ?? null;
-    const last = pts.length ? pts[pts.length - 1].t : opts.startedAt ?? null;
+    const first = seen.firstSeen ?? opts.startedAt ?? null;
+    const last = seen.lastSeen ?? opts.startedAt ?? null;
     const started = opts.startedAt ?? first;
     const end = (reason, at) => ({ ...base, phase: 'ended', endReason: reason, endedAt: at });
     if (opts.endedAt != null && Number.isFinite(opts.endedAt))
         return end('user', opts.endedAt);
-    if (silentCut)
+    if (seen.silentCut)
         return end('silent', last);
     if (started !== null && opts.now - started >= cfg.noBoardingSec * 1000)
         return end('no_boarding', last);
@@ -267,15 +407,17 @@ function matchRide(plan, fixes, opts) {
     const cfg = { ...config_1.DEFAULT_MATCH, ...opts.cfg };
     const bindCfg = opts.bindCfg ?? config_1.DEFAULT_BIND;
     const userEnd = opts.endedAt != null && Number.isFinite(opts.endedAt) ? opts.endedAt : null;
-    const { pts, silentCut } = prepare(fixes, cfg, userEnd ?? Infinity);
+    const seen = prepare(fixes, cfg, userEnd ?? Infinity);
+    const { pts, silentCut } = seen;
     const lines = (0, plan_1.planLines)(plan);
-    const view = pts.length ? chooseRide(plan, lines, pts, cfg, bindCfg) : null;
+    const view = pts.length ? chooseRide(plan, lines, pts, cfg, bindCfg, opts.boardStopId || null) : null;
     if (!view)
-        return waitingResult(pts, silentCut, opts, cfg);
-    const { nodes, T, H, b } = view;
+        return waitingResult(seen, opts, cfg);
+    const { nodes, T, H, V, b } = view;
     const vmin = cfg.vehicleKmh / KMH;
     const lens = lines.map((l) => l.at[l.at.length - 1] ?? 0);
-    const lastT = pts[pts.length - 1].t;
+    // остання мить, коли телефон був на звʼязку (неточні точки теж): від неї рахуються «стоїть» і «немає точок»
+    const lastT = seen.lastSeen ?? pts[pts.length - 1].t;
     const stallLimitMs = (k) => {
         const q = nodes[k];
         const terminal = q.h <= cfg.terminalM || lens[q.c] - q.h <= cfg.terminalM;
@@ -329,7 +471,8 @@ function matchRide(plan, fixes, opts) {
             reason = 'stalled';
             e = anchor;
         }
-        else if (silentCut || opts.now - lastT >= cfg.silentSec * 1000) {
+        else if (silentCut || (userEnd ?? opts.now) - lastT >= cfg.silentSec * 1000) {
+            // після «Завершити» тиша рахується до миті натискання, а не до «зараз»: пізніший перерахунок дає те саме
             reason = 'silent';
         }
         else if (userEnd !== null) {
@@ -339,7 +482,12 @@ function matchRide(plan, fixes, opts) {
     }
     if (reason && endedAt === null)
         endedAt = T[e];
-    const poly = [{ t: T[b], h: 0 }];
+    // Останнє місце, куди доїхали зі швидкістю транспорту. Що далі — людина могла пройти пішки (вийшла між
+    // зупинками й пішла вздовж дороги): зупинок там не рахуємо й у треку цього шляху не лишаємо. Якщо то автобус
+    // повз у заторі, зупинки зарахуються, щойно він знову поїде, — стан щоразу рахується наново.
+    const vEnd = lastVehicleNode(view, e, cfg);
+    const reachedH = H[vEnd] - H[b] + cfg.alightNearM;
+    const poly = [{ t: T[b], h: 0, v: 0 }];
     const drafts = [{ chain: nodes[b].c, fromS: nodes[b].h, toS: nodes[b].h, h0: 0, startAt: T[b], endAt: T[b], first: b, last: b }];
     for (let k = b + 1; k <= e; k++) {
         const prev = nodes[k - 1];
@@ -351,7 +499,8 @@ function matchRide(plan, fixes, opts) {
             const d2 = cur.h;
             const cross = T[k - 1] + (d1 + d2 > 0 ? ((T[k] - T[k - 1]) * d1) / (d1 + d2) : T[k] - T[k - 1]);
             const hCross = H[k - 1] - H[b] + d1;
-            poly.push({ t: cross, h: hCross });
+            const share = T[k] > T[k - 1] ? (cross - T[k - 1]) / (T[k] - T[k - 1]) : 1;
+            poly.push({ t: cross, h: hCross, v: V[k - 1] - V[b] + share * (V[k] - V[k - 1]) });
             leg.toS = lens[prev.c];
             leg.endAt = cross;
             drafts.push({ chain: cur.c, fromS: 0, toS: cur.h, h0: hCross, startAt: cross, endAt: T[k], first: k, last: k });
@@ -361,7 +510,7 @@ function matchRide(plan, fixes, opts) {
             leg.endAt = T[k];
             leg.last = k;
         }
-        poly.push({ t: T[k], h: hNow });
+        poly.push({ t: T[k], h: hNow, v: V[k] - V[b] });
     }
     // чекав на кінцевій: хвіст попереднього ланцюжка — не відрізок поїздки
     if (drafts.length > 1 && drafts[0].toS - drafts[0].fromS < cfg.passRadiusM)
@@ -387,16 +536,29 @@ function matchRide(plan, fixes, opts) {
         }
         return null;
     };
+    /** метри для швидкості (`V`) у мить t */
+    const vAt = (t) => {
+        for (let k = 1; k < poly.length; k++) {
+            if (poly[k].t >= t) {
+                const a = poly[k - 1];
+                const c = poly[k];
+                return c.t > a.t ? a.v + (Math.max(0, t - a.t) / (c.t - a.t)) * (c.v - a.v) : c.v;
+            }
+        }
+        return poly[poly.length - 1].v;
+    };
     /** найбільша швидкість на проміжках не коротших за вікно всередині перегону (або середня, якщо він коротший) */
-    const peakBetween = (t0, h0, t1, h1) => {
-        const span = [{ t: t0, h: h0 }, ...poly.filter((p) => p.t > t0 && p.t < t1), { t: t1, h: h1 }];
-        let peak = (h1 - h0) / Math.max(0.001, (t1 - t0) / 1000);
+    const peakBetween = (t0, t1) => {
+        const v0 = vAt(t0);
+        const v1 = vAt(t1);
+        const span = [{ t: t0, v: v0 }, ...poly.filter((p) => p.t > t0 && p.t < t1), { t: t1, v: v1 }];
+        let peak = (v1 - v0) / Math.max(0.001, (t1 - t0) / 1000);
         for (let i = 0; i < span.length; i++) {
             for (let j = i + 1; j < span.length; j++) {
                 const dt = (span[j].t - span[i].t) / 1000;
                 if (dt < cfg.speedWindowSec)
                     continue;
-                peak = Math.max(peak, (span[j].h - span[i].h) / dt);
+                peak = Math.max(peak, (span[j].v - span[i].v) / dt);
                 break;
             }
         }
@@ -414,9 +576,11 @@ function matchRide(plan, fixes, opts) {
     drafts.forEach((leg, legIndex) => {
         for (const stop of (0, plan_1.chainStops)(plan, leg.chain)) {
             const hs = leg.h0 + (stop.s - leg.fromS);
-            if (stop.s - cfg.passRadiusM <= leg.fromS) {
+            // зупинка посадки не рахується, хоч би рух почався й за десятки метрів до її позначки
+            const boards = legIndex === 0 && !!boardStop && stop.stopId === boardStop.stopId;
+            if (boards || stop.s - cfg.passRadiusM <= leg.fromS) {
                 // зупинка, з якої відрізок починається (або вже позаду): посадка чи та сама кінцева, що закрила попередній
-                if (legIndex === 0 && boardStop && stop.stopId === boardStop.stopId && stop.s >= leg.fromS - cfg.boardStopM * 1.5) {
+                if (boards && stop.s >= leg.fromS - cfg.boardStopM * 1.5) {
                     const dep = crossing(hs + cfg.passRadiusM, true);
                     passes.push({ stopId: stop.stopId, chain: leg.chain, index: stop.index, arrivedAt: null, departedAt: dep ? Math.round(dep.t) : null, counted: false, interpolated: false, boarding: true });
                     passLeg.push(legIndex);
@@ -427,6 +591,8 @@ function matchRide(plan, fixes, opts) {
                 }
                 continue;
             }
+            if (hs - cfg.passRadiusM > reachedH)
+                break;
             const arr = crossing(hs - cfg.passRadiusM, false);
             if (!arr)
                 break;
@@ -437,7 +603,7 @@ function matchRide(plan, fixes, opts) {
             const counted = arr.stepSec <= cfg.maxGapSec &&
                 dt > 0 &&
                 avg <= cfg.vehicleMaxAvgKmh / KMH &&
-                peakBetween(refT, refH, arr.t, hArr) >= vmin;
+                peakBetween(refT, arr.t) >= vmin;
             passes.push({
                 stopId: stop.stopId,
                 chain: leg.chain,
@@ -491,9 +657,9 @@ function matchRide(plan, fixes, opts) {
         });
     });
     const track = [];
-    for (let k = b; k <= e; k++) {
+    for (let k = b; k <= vEnd; k++) {
         const lastKept = track[track.length - 1];
-        if (lastKept && k !== e && T[k] - lastKept.t < cfg.keepEverySec * 1000)
+        if (lastKept && k !== vEnd && T[k] - lastKept.t < cfg.keepEverySec * 1000)
             continue;
         const p = pts[nodes[k].i];
         const speed = speedUntil(view, k, cfg.speedWindowSec, b) ?? speedFrom(view, k, cfg.speedWindowSec) ?? 0;

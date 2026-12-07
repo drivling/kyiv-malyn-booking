@@ -4,7 +4,7 @@
  * розбір треку. Кандидати — рейси цієї лінії, що обслуговують місце посадки.
  *
  * - Вікно: запізнення до 25 хв, але не більше 60 % інтервалу до наступного рейсу лінії; випередження 3–8 хв — що
- *   далі за розкладом від останнього офіційного часу рейсу (відправлення, опорний час, прибуття), то терпиміше:
+ *   далі за розкладом від найближчого офіційного часу рейсу (відправлення, опорний час, прибуття), то терпиміше:
  *   посеред маршруту помиляється наша модель часу, а не автобус.
  * - Ціна: хвилина запізнення — 1, хвилина випередження — 3. Обрана людиною картка дає фору 4 хв і лише у вікні.
  * - Підсумок: `confident` (другого кандидата у вікні немає або він гірший на ≥ 8 хв), `ambiguous`, `unscheduled`.
@@ -70,10 +70,11 @@ export function bindCandidates(plan: RidePlan, ref: BindRef, cfg: RideBindConfig
     const next = serving[i + 1];
     const headwayMin = next ? Math.max(0, (next.scheduledAt - scheduledAt) / MIN_MS) : Infinity;
     const lateMaxMin = Math.min(cfg.lateMaxMin, cfg.lateHeadwayShare * headwayMin);
-    // хвилини розкладу від останнього офіційного часу рейсу перед цим місцем
-    let anchorSec = trip.sec[0];
-    for (const index of trip.anchors) if (at[index] <= ref.s + 1) anchorSec = trip.sec[index - trip.from];
-    const sinceAnchorMin = Math.max(0, (sec - anchorSec) / 60);
+    // хвилини розкладу до найближчого офіційного часу рейсу — і позаду, і попереду: між двома опорами час
+    // затиснутий з обох боків, тож біля наступної опори (чи прибуття) модель помиляється так само мало
+    let nearestSec = Math.abs(sec - trip.sec[0]);
+    for (const index of trip.anchors) nearestSec = Math.min(nearestSec, Math.abs(sec - trip.sec[index - trip.from]));
+    const sinceAnchorMin = nearestSec / 60;
     const earlyMaxMin = Math.min(cfg.earlyMaxMin, cfg.earlyBaseMin + sinceAnchorMin * cfg.earlyGrowPerMin);
     const lateMin = (ref.t - scheduledAt) / MIN_MS;
     const admissible = lateMin <= lateMaxMin && lateMin >= -earlyMaxMin;

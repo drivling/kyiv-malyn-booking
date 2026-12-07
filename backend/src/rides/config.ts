@@ -35,6 +35,11 @@ export interface RideMatchConfig {
   passRadiusM: number;
   /** посадка — зупинка, ближча за це до місця, де почався рух, м */
   boardStopM: number;
+  /**
+   * людина назвала зупинку, а рух почався деінде: якщо потім шлях стояв біля названої зупинки не менше за це,
+   * поїздка — рух від цієї стоянки (до зупинки підвезли вздовж лінії), с
+   */
+  boardWaitSec: number;
   /** прогалина між точками, довша за це, — проїзд зупинки в ній позначається `interpolated`, с */
   interpolateSec: number;
   /** прогалина, довша за це, зупинок не зараховує, с */
@@ -71,7 +76,7 @@ export interface RideBindConfig {
   earlyBaseMin: number;
   /** найбільше випередження далеко від офіційного часу, хв */
   earlyMaxMin: number;
-  /** на скільки хвилин росте дозволене випередження за хвилину розкладу від останнього офіційного часу */
+  /** на скільки хвилин росте дозволене випередження за хвилину розкладу від найближчого офіційного часу */
   earlyGrowPerMin: number;
   /** хвилина випередження коштує стільки хвилин запізнення */
   earlyCostFactor: number;
@@ -138,6 +143,7 @@ export const DEFAULT_MATCH: RideMatchConfig = {
   speedWindowSec: 10,
   passRadiusM: 30,
   boardStopM: 60,
+  boardWaitSec: 90,
   interpolateSec: 20,
   maxGapSec: 180,
   stallSec: 600,
@@ -209,6 +215,7 @@ const MATCH_LIMITS: Limits<RideMatchConfig> = {
   speedWindowSec: [5, 60],
   passRadiusM: [10, 100],
   boardStopM: [20, 200],
+  boardWaitSec: [20, 900],
   interpolateSec: [5, 120],
   maxGapSec: [30, 900],
   stallSec: [120, 3600],

@@ -5,8 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { projectAllOnChain } from '../transport-gps-times';
 import { bindLeg } from './bind';
-import { planLines, type RidePlan } from './plan';
-import { correctFixTimes, matchRide, type RideFix, type RideMatch } from './track';
+import { accuracySamples, liveExtra } from './estimate';
+import { chainStops, findPlanTrip, planLines, type RidePlan } from './plan';
+import { clockOffsetMs, correctFixTimes, correctRideTimes, matchRide, type FixBatch, type RideFix, type RideMatch } from './track';
 import { RideSim, chainIndex, kyiv, planOf, scheduledAt, stopS } from './testkit';
 
 const MIN = 60_000;
@@ -15,6 +16,8 @@ const counted = (m: RideMatch) => m.legs.flatMap((l) => l.passes.filter((p) => p
 const chains = (plan: RidePlan, m: RideMatch) => m.legs.map((l) => plan.chains[l.chain].key);
 const bound = (plan: RidePlan, m: RideMatch, leg = 0) => bindLeg(plan, { chain: m.legs[leg].chain, s: m.legs[leg].ref.s, t: m.legs[leg].ref.t });
 const passOf = (m: RideMatch, stopId: string) => m.legs.flatMap((l) => l.passes).find((p) => p.stopId === stopId && !p.boarding);
+/** сценарій із шумом GPS перевіряється на кількох зернах: на одному зерні вада може не проявитися */
+const seeds = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
 describe('вулиця туди й назад (№11, Чорновола)', () => {
   const plan = planOf('11', '2026-12-08 08:00');
@@ -317,6 +320,45 @@ describe('годинник телефона', () => {
     expect(Math.abs(m.boarding!.t - base.boarding!.t)).toBeLessThan(1_000);
   });
 
+  it('пакети йдуть до сервера різний час: спільна поправка годинника цю затримку знімає', () => {
+    const batches = (skewMs: number): FixBatch[] => {
+      const out: FixBatch[] = [];
+      for (let i = 0; i < truth.length; i += 5) {
+        const part = truth.slice(i, i + 5);
+        const sentTrue = part[part.length - 1].t + 200;
+        // затримка від 0,3 до 8 с, у кожного пакета своя
+        const lag = 300 + ((i * 2654435761) % 7700);
+        out.push({ sentAt: sentTrue + skewMs, receivedAt: sentTrue + lag, fixes: part.map((f) => ({ deviceAt: f.t + skewMs, lat: f.lat, lng: f.lng, accuracy: f.accuracy })) });
+      }
+      return out;
+    };
+    for (const skewMs of [0, 2 * MIN, -2 * MIN]) {
+      const list = batches(skewMs);
+      expect(clockOffsetMs(list)! + skewMs).toBeLessThan(1_000);
+      const m = matchRide(plan, correctRideTimes(list), { now: sim.t + 30_000 });
+      expect(counted(m)).toEqual(counted(base));
+      expect(Math.abs(m.boarding!.t - base.boarding!.t)).toBeLessThan(1_500);
+      for (const p of m.legs[0].passes) {
+        const q = base.legs[0].passes.find((x) => x.stopId === p.stopId)!;
+        if (p.arrivedAt !== null) expect(Math.abs(p.arrivedAt - q.arrivedAt!)).toBeLessThan(1_500);
+      }
+      // а кожен пакет сам по собі несе свою затримку
+      const alone = matchRide(plan, list.flatMap((b) => correctFixTimes(b)), { now: sim.t + 30_000 });
+      expect(Math.abs(alone.boarding!.t - base.boarding!.t)).toBeGreaterThan(1_500);
+    }
+  });
+
+  it('спільна поправка зсуває час пакета не більше ніж на 30 с (годинник перевели посеред поїздки)', () => {
+    const batch: FixBatch = { sentAt: 1_000_000, receivedAt: 1_120_300, fixes: [{ deviceAt: 995_000, lat: 50, lng: 29 }] };
+    expect(correctFixTimes(batch)[0].t).toBe(1_115_300);
+    expect(correctFixTimes(batch, 100_300)[0].t).toBe(1_095_300);
+    expect(correctFixTimes(batch, 300)[0].t).toBe(1_085_300);
+    // поправка більша за власну різницю пакета нічого не міняє: пізнішим за свій пакет час не стає
+    expect(correctFixTimes(batch, 500_000)[0].t).toBe(1_115_300);
+    expect(clockOffsetMs([batch, { receivedAt: 5, fixes: [] }, { sentAt: 2_000_000, receivedAt: 2_000_900, fixes: [{ deviceAt: 1_999_000, lat: 50, lng: 29 }] }])).toBe(900);
+    expect(clockOffsetMs([{ receivedAt: 5, fixes: [] }])).toBeNull();
+  });
+
   it('без sentAt час телефона береться як є, але не з майбутнього', () => {
     const [a, b] = correctFixTimes({ receivedAt: 1_000_000, fixes: [{ deviceAt: 990_000, lat: 50, lng: 29 }, { deviceAt: 1_200_000, lat: 50, lng: 29 }] });
     expect(a.t).toBe(990_000);
@@ -392,6 +434,15 @@ describe('кінець поїздки', () => {
     expect(m.last!.t).toBeLessThanOrEqual(pressed);
   });
 
+  it('«Завершити» лишається причиною кінця, коли б не перерахували поїздку', () => {
+    const sim = new RideSim(plan, { start, seed: 14 });
+    sim.at('there', 'st_0049').wait(70).ride(middle);
+    const pressed = Math.round(sim.t) - 20_000;
+    for (const later of [2_000, 4 * MIN, 6 * MIN, 60 * MIN]) {
+      expect(matchRide(plan, sim.fixes(), { now: sim.t + later, endedAt: pressed })).toMatchObject({ phase: 'ended', endReason: 'user', endedAt: pressed });
+    }
+  });
+
   it('точки перестали приходити — «немає точок» за часом останньої', () => {
     const sim = new RideSim(plan, { start, seed: 15 });
     sim.at('there', 'st_0049').wait(70).ride(middle);
@@ -412,5 +463,192 @@ describe('кінець поїздки', () => {
   it('жодної точки: чекаємо, а за 30 хв від старту — «так і не сів»', () => {
     expect(matchRide(plan, [], { now: start + MIN, startedAt: start })).toMatchObject({ phase: 'waiting' });
     expect(matchRide(plan, [], { now: start + 31 * MIN, startedAt: start })).toMatchObject({ phase: 'ended', endReason: 'no_boarding' });
+  });
+});
+
+describe('ті самі сценарії на різних зернах шуму (№11, вулиця туди-назад)', () => {
+  const plan = planOf('11', '2026-12-08 08:00');
+  const at93 = stopS(plan, 'there', 'st_0093');
+  const start = scheduledAt(plan, '11-07', 'st_0043') - MIN;
+
+  it('туди, розворот, назад: вихід і всі шість зупинок на кожному зерні', () => {
+    for (const seed of seeds(20)) {
+      const sim = new RideSim(plan, { start: start - MIN, seed });
+      sim.at('there', 'st_0043').wait(180).ride('st_0024').wait(20).walkAway(150, 90);
+      const m = matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0043' });
+      expect({ seed, reason: m.endReason, stops: counted(m) }).toEqual({ seed, reason: 'alighted', stops: ['st_0091', 'st_0093', 'st_0007', 'st_0094', 'st_0092', 'st_0024'] });
+    }
+  });
+
+  it('автобус стоїть на зупинці: місце не перескакує на зустрічний прохід лінії', () => {
+    for (const dwell of [20, 40, 90]) {
+      for (const seed of seeds(12)) {
+        const sim = new RideSim(plan, { start, seed });
+        sim.at('there', 'st_0043').wait(60).ride('st_0093').wait(dwell);
+        const m = matchRide(plan, sim.fixes(), { now: sim.t + 1_000 });
+        const near = (s: number) => Math.abs(s - at93) < 60;
+        expect({ dwell, seed, phase: m.phase, last: near(m.last!.s), moving: near(m.legs[0].lastMoving!.s), stops: counted(m) }).toEqual({
+          dwell,
+          seed,
+          phase: 'riding',
+          last: true,
+          moving: true,
+          stops: ['st_0091', 'st_0093'],
+        });
+      }
+    }
+  });
+
+  it('вийшов на цій зупинці й пішов у будь-який бік — «вийшов», і не далі за неї', () => {
+    for (const bearing of [0, 90, 180, 270]) {
+      for (const seed of seeds(6)) {
+        const sim = new RideSim(plan, { start, seed });
+        sim.at('there', 'st_0043').wait(60).ride('st_0093').wait(15).walkAway(150, bearing);
+        const m = matchRide(plan, sim.fixes(), { now: sim.t + 5_000 });
+        expect({ bearing, seed, reason: m.endReason, last: Math.abs(m.last!.s - at93) < 60, stops: counted(m) }).toEqual({
+          bearing,
+          seed,
+          reason: 'alighted',
+          last: true,
+          stops: ['st_0091', 'st_0093'],
+        });
+      }
+    }
+  });
+});
+
+describe('зупинка посадки', () => {
+  const plan = planOf('9', '2026-12-08 08:00');
+  const busAt = scheduledAt(plan, '9-03', 'st_0068');
+  const at68 = stopS(plan, 'there', 'st_0068');
+
+  it('рух почався за десятки метрів до її позначки — вона все одно посадка, а не проїхана зупинка', () => {
+    for (const ahead of [40, 55, 85]) {
+      for (const seed of seeds(6)) {
+        const sim = new RideSim(plan, { start: busAt - MIN, seed });
+        sim.at('there', at68 - ahead).wait(60).ride('st_0063').wait(10).walkAway(100, 0);
+        const m = matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0068' });
+        const own = m.legs[0].passes.filter((p) => p.stopId === 'st_0068');
+        expect({ ahead, seed, board: m.boarding!.stopId, own: own.map((p) => [p.boarding, p.counted]), stops: counted(m) }).toEqual({
+          ahead,
+          seed,
+          board: 'st_0068',
+          own: [[true, false]],
+          stops: ['st_0071', 'st_0090', 'st_0063'],
+        });
+      }
+    }
+  });
+
+  it('до названої зупинки підвезли вздовж лінії: поїздка — рух від неї, а не той, що був раніше', () => {
+    for (const waitMin of [4, 12]) {
+      const sim = new RideSim(plan, { start: busAt - waitMin * MIN - MIN, seed: 3 });
+      sim.at('there', 'st_0049').ride('st_0068');
+      const arrived = sim.t;
+      sim.wait(waitMin * 60).ride('st_0063').wait(10).walkAway(100, 0);
+      // чекає на зупинці: поїздки ще немає
+      const waiting = matchRide(plan, sim.fixes(arrived + 3 * MIN), { now: arrived + 3 * MIN, boardStopId: 'st_0068' });
+      expect(waiting).toMatchObject({ phase: 'waiting', endReason: null });
+      const m = matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0068' });
+      expect(m.boarding).toMatchObject({ stopId: 'st_0068' });
+      expect(m.endReason).toBe('alighted');
+      expect(counted(m)).toEqual(['st_0071', 'st_0090', 'st_0063']);
+      expect(bound(plan, m)).toMatchObject({ status: 'confident', trip: { tripId: '9-03' } });
+    }
+  });
+
+  it('приїхав до неї зустрічним напрямком і поїхав назад', () => {
+    const dep = scheduledAt(plan, '9-12', 'st_0009');
+    const sim = new RideSim(plan, { start: dep - 5 * MIN, seed: 5 });
+    sim.at('there', 'st_0053').ride('st_0009').wait(200).onto('back', 'st_0009').ride('st_0054').wait(10).walkAway(100, 0);
+    const m = matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0009' });
+    expect(chains(plan, m)).toEqual(['back']);
+    expect(m.boarding).toMatchObject({ stopId: 'st_0009' });
+    expect(m.endReason).toBe('alighted');
+    expect(counted(m)).toEqual(['st_0099', 'st_0053', 'st_0054']);
+  });
+});
+
+describe('вийшов між зупинками й пішов уздовж дороги', () => {
+  it('зупинка, до якої дійшов пішки, не рахується й у розрахунок рейсу не йде (поза графіком, №11)', () => {
+    const plan = planOf('11', '2026-12-08 06:00');
+    const stops = chainStops(plan, chainIndex(plan, 'back'));
+    const i = stops.findIndex((s) => s.stopId === 'st_0074');
+    const next = stops[i + 1];
+    const mid = (stops[i].s + next.s) / 2;
+    for (const seed of seeds(6)) {
+      const sim = new RideSim(plan, { start: kyiv('2026-12-08 06:05'), seed });
+      sim.at('back', 'st_0032').wait(60).ride(mid, { dwell: 20 });
+      const rodeUntil = sim.t;
+      sim.wait(10).walkAlong(next.s - mid + 60);
+      const m = matchRide(plan, sim.fixes(), { now: sim.t + 2_000 });
+      const leg = m.legs[0];
+      expect({ seed, stops: counted(m), walked: leg.passes.some((p) => p.stopId === next.stopId) }).toEqual({ seed, stops: ['st_0026', 'st_0077', 'st_0074'], walked: false });
+      expect(Math.abs(leg.lastMoving!.t - rodeUntil)).toBeLessThan(15_000);
+      const extra = liveExtra(plan, leg, sim.t + 2_000)!;
+      expect(extra.lastStopId).toBe('st_0074');
+      expect(extra.lastStopAt).toBeLessThan(rodeUntil);
+      // три з лишком хвилини пішки: дані вже не «наживо»
+      expect(extra.freshness).toBe('recent');
+    }
+  });
+
+  it('у вибірки точності така зупинка не потрапляє (рейс із розкладу, №9)', () => {
+    const plan = planOf('9', '2026-12-08 08:00');
+    const trip = findPlanTrip(plan, '9-03', '2026-12-08')!;
+    const stops = chainStops(plan, chainIndex(plan, 'there'));
+    const i = stops.findIndex((s) => s.stopId === 'st_0071');
+    const next = stops[i + 1];
+    const mid = (stops[i].s + next.s) / 2;
+    const sim = new RideSim(plan, { start: scheduledAt(plan, '9-03', 'st_0049') - MIN, seed: 2 });
+    sim.at('there', 'st_0049').wait(70).ride(mid).wait(10).walkAlong(next.s - mid + 60);
+    const m = matchRide(plan, sim.fixes(), { now: sim.t + 2_000 });
+    expect(counted(m)).toEqual(['st_0081', 'st_0068', 'st_0071']);
+    expect(accuracySamples(plan, trip, m.legs[0]).some((x) => x.toStopId === next.stopId)).toBe(false);
+  });
+
+  it('у збереженому треку шляху пішки немає — ні коли звернув з дороги, ні коли натиснув «Завершити»', () => {
+    const plan = planOf('9', '2026-12-08 08:00');
+    const stops = chainStops(plan, chainIndex(plan, 'there'));
+    const i = stops.findIndex((s) => s.stopId === 'st_0071');
+    const mid = (stops[i].s + stops[i + 1].s) / 2;
+    for (const seed of seeds(6)) {
+      const sim = new RideSim(plan, { start: scheduledAt(plan, '9-03', 'st_0049') - MIN, seed });
+      sim.at('there', 'st_0049').wait(70).ride(mid);
+      const rodeUntil = sim.t;
+      sim.wait(10).walkAlong(180).walkAway(200, 90);
+      const off = matchRide(plan, sim.fixes(), { now: sim.t + 2_000 });
+      const user = matchRide(plan, sim.fixes(), { now: sim.t + 2_000, endedAt: rodeUntil + 150_000 });
+      expect([seed, off.endReason, user.endReason]).toEqual([seed, 'off_route', 'user']);
+      for (const m of [off, user]) {
+        const tail = m.track[m.track.length - 1];
+        expect(tail.t).toBeLessThan(rodeUntil + 15_000);
+        expect(Math.abs(tail.s - mid)).toBeLessThan(40);
+        expect(m.track[0].t).toBe(m.boarding!.t);
+      }
+    }
+  });
+});
+
+describe('неточні точки — не тиша', () => {
+  const plan = planOf('9', '2026-12-08 08:00');
+  const busAt = scheduledAt(plan, '9-03', 'st_0068') + 3 * MIN;
+
+  it('чекав автобус шість хвилин із точністю 80 м: поїздку розпізнано', () => {
+    const sim = new RideSim(plan, { start: busAt - 7 * MIN, seed: 6 });
+    sim.at('there', 'st_0068').wait(7 * 60).ride('st_0063').wait(10).walkAway(100, 0);
+    const fixes: RideFix[] = sim.fixes().map((f) => (f.t > busAt - 6.5 * MIN && f.t < busAt - 30_000 ? { ...f, accuracy: 80 } : f));
+    const waiting = matchRide(plan, fixes.filter((f) => f.t < busAt - MIN), { now: busAt - MIN, boardStopId: 'st_0068' });
+    expect(waiting).toMatchObject({ phase: 'waiting', endReason: null });
+    const m = matchRide(plan, fixes, { now: sim.t + 5_000, boardStopId: 'st_0068' });
+    expect(m.endReason).toBe('alighted');
+    expect(counted(m)).toEqual(['st_0071', 'st_0090', 'st_0063']);
+  });
+
+  it('а коли не приходить жодна точка — тиша, як і раніше', () => {
+    const sim = new RideSim(plan, { start: busAt - 7 * MIN, seed: 6 });
+    sim.at('there', 'st_0068').wait(7 * 60).ride('st_0063').wait(10).walkAway(100, 0);
+    sim.drop(busAt - 6.5 * MIN, busAt - 30_000);
+    expect(matchRide(plan, sim.fixes(), { now: sim.t + 5_000, boardStopId: 'st_0068' })).toMatchObject({ phase: 'ended', endReason: 'silent' });
   });
 });
