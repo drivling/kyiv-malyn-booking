@@ -24,6 +24,8 @@ const transport_gps_1 = require("./transport-gps");
 const kyiv_kpt_gps_1 = require("./dovede/kyiv-kpt-gps");
 const eltrain_sync_1 = require("./eltrain-sync");
 const lviv_gtfs_sync_1 = require("./lviv-gtfs-sync");
+const settings_2 = require("./rides/settings");
+const store_1 = require("./rides/store");
 var create_app_2 = require("./create-app");
 Object.defineProperty(exports, "CODE_VERSION", { enumerable: true, get: function () { return create_app_2.CODE_VERSION; } });
 Object.defineProperty(exports, "createApp", { enumerable: true, get: function () { return create_app_2.createApp; } });
@@ -44,6 +46,7 @@ function main() {
     let cityCampaignJob = null;
     let eltrainJob = null;
     let lvivGtfsJob = null;
+    let ridesWatchJob = null;
     // «Доведе»: одна «дорога містом» на весь процес — для людей (роутер) і для фонового навчання нижче
     // …і одні налаштування з адмінки (розділ «Налаштування») — спільні для роутера й фонового навчання
     const dovedeSettings = (0, settings_1.createDovedeSettings)({ prisma });
@@ -69,7 +72,10 @@ function main() {
     // Міський транспорт Львова з GTFS власника (Docs/lviv-transport-2026-12.md): одна синхронізація на процес — для таймера
     // нижче й для ручного запуску з адмінки (POST /admin/transport/gtfs-sync)
     const lvivGtfsSync = (0, lviv_gtfs_sync_1.createLvivGtfsSync)(prisma, (0, lviv_gtfs_sync_1.defaultLvivGtfsSyncDeps)(telegram_1.sendAdminAlertHtml));
-    const app = (0, create_app_1.createApp)({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, lvivGtfsSync, ...(kyivGps ? { kyivGps } : {}) });
+    // «Маячок» (Docs/transport-rides-roadmap.md): одні налаштування й одне сховище поїздок — для роутера й сторожа нижче
+    const ridesSettings = (0, settings_2.createRidesSettings)(prisma);
+    const rides = (0, store_1.createRides)({ prisma, settings: ridesSettings, retentionDays: Number(process.env.TRANSPORT_GPS_RETENTION_DAYS ?? 30) });
+    const app = (0, create_app_1.createApp)({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, lvivGtfsSync, rides: { rides, settings: ridesSettings }, ...(kyivGps ? { kyivGps } : {}) });
     // Журнал ревізій транспорту: порожній журнал при наявному датасеті → перший рядок із поточного стану (без diff)
     void (0, transport_revisions_1.ensureInitialTransportRevision)(prisma).then((row) => {
         if (row)
@@ -170,6 +176,14 @@ function main() {
                     if (r.error)
                         console.log(`🛰️ GPS ${r.cityCode}: ${r.error}`);
             }, { intervalMin: Number(process.env.TRANSPORT_GPS_INTERVAL_MIN ?? 1), firstDelayMs: 90000 });
+            // «Маячок»: сторож поїздок — доробляє застряглі завершення, закінчує поїздки, що мовчать, чистить сирі точки;
+            // TRANSPORT_RIDES_WATCH_INTERVAL_MIN (за замовч. 1, 0 = вимкнено)
+            ridesWatchJob = (0, interval_job_1.startIntervalJob)('transport-rides', async () => {
+                const w = await rides.watch(new Date());
+                if (w.ended || w.finished || w.purgedFixes || w.expiredPositions || w.failed) {
+                    console.log(`🚌 Маячок: завершено ${w.ended}, дороблено ${w.finished}, сирих точок прибрано ${w.purgedFixes}, старих точок ${w.expiredPositions}, кроків з помилкою ${w.failed}`);
+                }
+            }, { intervalMin: Number(process.env.TRANSPORT_RIDES_WATCH_INTERVAL_MIN ?? 1), firstDelayMs: 45000 });
             // «Доведе»: хвилини за GPS (крок 8д, далі раз на 6 год) і графи вивченого (крок 9, далі раз на 30 хв) — одразу
             setTimeout(() => void cityRoutes.warm(), 60000).unref();
             // «Доведе», крок 8г: онлайн-рух Києва — KYIV_GPS_INTERVAL_MIN (за замовч. 1, 0 = вимкнено), лише з KYIV_GTFS_RT_URL
@@ -219,6 +233,7 @@ function main() {
         reminderJob?.stop();
         sourceWatchJob?.stop();
         gpsJob?.stop();
+        ridesWatchJob?.stop();
         peopleSyncJob?.stop();
         kyivGpsJob?.stop();
         await kyivGps?.flush();

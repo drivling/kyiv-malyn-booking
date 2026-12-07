@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.GPS_EXPORT_LIMIT = exports.RUN_TIMES_DAYS_MAX = exports.RUN_TIMES_DAYS_DEFAULT = exports.kyivLocalToUtc = exports.GPS_FEEDS = void 0;
+exports.GPS_EXPORT_LIMIT = exports.RUN_TIMES_DAYS_MAX = exports.RUN_TIMES_DAYS_DEFAULT = exports.kyivLocalToUtc = exports.GPS_FEEDS = exports.GPS_SOURCE_FEED = void 0;
 exports.parseGpsFeed = parseGpsFeed;
 exports.fetchGpsFeedText = fetchGpsFeedText;
 exports.recordGpsPositions = recordGpsPositions;
@@ -9,6 +9,11 @@ exports.parseRunTimesDays = parseRunTimesDays;
 exports.listGpsPointsSince = listGpsPointsSince;
 exports.listGpsPositions = listGpsPositions;
 const kyiv_time_1 = require("./kyiv-time");
+/**
+ * `TransportVehiclePosition.source`: точки фіду трекерів. Поруч у таблиці лежать точки пасажирів (`rider`, «Маячок» —
+ * rides/store.ts); усі читання й чищення тут беруть лише фід, інакше поїздки потрапили б у звіти про автобуси.
+ */
+exports.GPS_SOURCE_FEED = 'feed';
 exports.GPS_FEEDS = [{ cityCode: 'Korosten', url: 'https://www.korosten-rada.gov.ua/transport_korosten.json' }];
 // Київський час — у спільному модулі; звідси лише реекспорт для старих імпортів
 var kyiv_time_2 = require("./kyiv-time");
@@ -75,12 +80,13 @@ async function recordGpsPositions(prisma, deps) {
             const positions = parseGpsFeed(await deps.fetchText(feed.url)).filter((p) => now.getTime() - p.at.getTime() <= maxAgeMs && p.at.getTime() - now.getTime() <= 5 * 60000);
             const created = positions.length
                 ? await prisma.transportVehiclePosition.createMany({
-                    data: positions.map((p) => ({ cityCode: feed.cityCode, ...p })),
+                    data: positions.map((p) => ({ cityCode: feed.cityCode, source: exports.GPS_SOURCE_FEED, ...p })),
                     skipDuplicates: true,
                 })
                 : { count: 0 };
+            // лише точки фіду: точки пасажирів («Маячок») чистить сторож поїздок (rides/store.ts)
             const removed = await prisma.transportVehiclePosition.deleteMany({
-                where: { cityCode: feed.cityCode, at: { lt: new Date(now.getTime() - retentionMs) } },
+                where: { cityCode: feed.cityCode, source: exports.GPS_SOURCE_FEED, at: { lt: new Date(now.getTime() - retentionMs) } },
             });
             results.push({ cityCode: feed.cityCode, received: positions.length, inserted: created.count, deleted: removed.count });
         }
@@ -112,7 +118,7 @@ function parseRunTimesDays(raw) {
 /** Точки міста від `since` для розрахунку часу в дорозі — без держномерів */
 async function listGpsPointsSince(prisma, opts) {
     return prisma.transportVehiclePosition.findMany({
-        where: { cityCode: opts.cityCode, at: { gte: opts.since } },
+        where: { cityCode: opts.cityCode, source: exports.GPS_SOURCE_FEED, at: { gte: opts.since } },
         orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
         take: 300000,
         select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true },
@@ -122,7 +128,7 @@ exports.GPS_EXPORT_LIMIT = 100000;
 /** Адмінка: точки міста за проміжок (опційно один маршрут) + коротка зведена по автобусах */
 async function listGpsPositions(prisma, opts) {
     const rows = await prisma.transportVehiclePosition.findMany({
-        where: { cityCode: opts.cityCode, at: { gte: opts.from, lt: opts.to }, ...(opts.routeNo ? { routeNo: opts.routeNo } : {}) },
+        where: { cityCode: opts.cityCode, source: exports.GPS_SOURCE_FEED, at: { gte: opts.from, lt: opts.to }, ...(opts.routeNo ? { routeNo: opts.routeNo } : {}) },
         orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
         take: exports.GPS_EXPORT_LIMIT + 1,
         select: { vehicleId: true, plate: true, routeNo: true, at: true, lat: true, lng: true, speed: true },

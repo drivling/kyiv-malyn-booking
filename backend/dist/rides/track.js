@@ -4,6 +4,7 @@ exports.FIX_MAX_WAIT_MS = void 0;
 exports.clockOffsetMs = clockOffsetMs;
 exports.correctFixTimes = correctFixTimes;
 exports.correctRideTimes = correctRideTimes;
+exports.silentCutAt = silentCutAt;
 exports.matchRide = matchRide;
 exports.onwardChains = onwardChains;
 /**
@@ -105,21 +106,35 @@ function distM(a, b) {
     const [bx, by] = (0, transport_gps_times_1.toXY)(b.lat, b.lng, a.lat);
     return Math.hypot(bx - ax, by - ay);
 }
-function prepare(fixes, cfg, until) {
-    const valid = fixes
+/** Точки, які розбір узагалі бере до уваги (і неточні теж), за часом, не пізніші за `until` */
+function validFixes(fixes, until) {
+    return fixes
         .filter((f) => Number.isFinite(f.t) && Number.isFinite(f.lat) && Number.isFinite(f.lng) && Math.abs(f.lat) <= 90 && Math.abs(f.lng) <= 180)
         .filter((f) => f.t <= until)
         .sort((a, b) => a.t - b.t);
+}
+/** Номер першої точки після розриву, не коротшого за `silentSec`; розриву немає — довжина масиву */
+function silentCutIndex(valid, silentSec) {
+    for (let i = 1; i < valid.length; i++)
+        if (valid[i].t - valid[i - 1].t >= silentSec * 1000)
+            return i;
+    return valid.length;
+}
+/**
+ * Мить останньої точки перед першим розривом у треку, не коротшим за `silentSec`: далі розбір точок не слухає
+ * (`prepare`). null — розриву немає. Сервер питає про це, щоб не завершити поїздку через дірку, яку ще може
+ * закрити пакет, що запізнився (`rides/store.ts`).
+ */
+function silentCutAt(fixes, silentSec, until = Infinity) {
+    const valid = validFixes(fixes, until);
+    const end = silentCutIndex(valid, silentSec);
+    return end < valid.length ? valid[end - 1].t : null;
+}
+function prepare(fixes, cfg, until) {
+    const valid = validFixes(fixes, until);
     // тиша — це коли точок немає зовсім: неточна точка (у приміщенні, під навісом) каже, що телефон на звʼязку
-    let silentCut = false;
-    let end = valid.length;
-    for (let i = 1; i < valid.length; i++) {
-        if (valid[i].t - valid[i - 1].t >= cfg.silentSec * 1000) {
-            end = i;
-            silentCut = true;
-            break;
-        }
-    }
+    const end = silentCutIndex(valid, cfg.silentSec);
+    const silentCut = end < valid.length;
     const pts = [];
     for (let i = 0; i < end; i++) {
         const f = valid[i];
@@ -128,7 +143,7 @@ function prepare(fixes, cfg, until) {
         const last = pts[pts.length - 1];
         if (last && f.t - last.t < cfg.minStepSec * 1000)
             continue;
-        pts.push({ t: f.t, lat: f.lat, lng: f.lng });
+        pts.push({ t: f.t, lat: f.lat, lng: f.lng, acc: f.accuracy != null && Number.isFinite(f.accuracy) ? f.accuracy : null });
     }
     return { pts, silentCut, firstSeen: end ? valid[0].t : null, lastSeen: end ? valid[end - 1].t : null };
 }
@@ -663,7 +678,7 @@ function matchRide(plan, fixes, opts) {
             continue;
         const p = pts[nodes[k].i];
         const speed = speedUntil(view, k, cfg.speedWindowSec, b) ?? speedFrom(view, k, cfg.speedWindowSec) ?? 0;
-        track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h) });
+        track.push({ t: T[k], lat: p.lat, lng: p.lng, speedKmh: Math.round(Math.max(0, speed) * KMH * 10) / 10, chain: nodes[k].c, s: Math.round(nodes[k].h), accuracy: p.acc ?? null });
     }
     const tailNode = nodes[e];
     const tailPt = pts[tailNode.i];

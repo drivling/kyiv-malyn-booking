@@ -2,7 +2,7 @@
  * Налаштування «Маячка» (майбутній ключ `transport.rides`) і бали за поїздку.
  */
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BIND, DEFAULT_ESTIMATE, DEFAULT_MATCH, DEFAULT_REWARD, DEFAULT_RIDES_CONFIG, parseRidesConfig } from './config';
+import { DEFAULT_BIND, DEFAULT_ESTIMATE, DEFAULT_MATCH, DEFAULT_REWARD, DEFAULT_RIDES_CONFIG, DEFAULT_SESSION, checkRidesSetting, parseRidesConfig, testerPhone } from './config';
 import { ridePoints } from './reward';
 
 describe('parseRidesConfig', () => {
@@ -78,6 +78,94 @@ describe('parseRidesConfig', () => {
     expect(DEFAULT_REWARD.tiers[0].points).toBe(1);
     expect(DEFAULT_MATCH.stallSec).toBe(600);
     expect(parseRidesConfig({}).reward.tiers[0].points).toBe(1);
+  });
+});
+
+describe('доступ і сесія (фаза 2а)', () => {
+  it('типово: лише тестери, список порожній, місто — Малин', () => {
+    expect(DEFAULT_RIDES_CONFIG).toMatchObject({ access: 'testers', testers: [], cities: ['Malyn'] });
+    expect(DEFAULT_RIDES_CONFIG.session).toEqual(DEFAULT_SESSION);
+    expect(DEFAULT_SESSION).toEqual({ sendEverySec: 15, maxRideSec: 10_800, maxFixes: 3000, lateBatchSec: 600 });
+  });
+
+  it('номери тестерів — у будь-якому записі, без повторів; хоч один кривий — список не приймається', () => {
+    expect(testerPhone('067 111-22-33')).toBe('380671112233');
+    expect(testerPhone('+380 (67) 111 22 33')).toBe('380671112233');
+    expect(testerPhone(380671112233)).toBe('380671112233');
+    for (const bad of ['671112233', '48123456789', '', null, {}, '3806711122334']) expect(testerPhone(bad)).toBeNull();
+    expect(parseRidesConfig({ testers: ['0671112233', '+380671112233', '380509998877'] }).testers).toEqual(['380671112233', '380509998877']);
+    expect(parseRidesConfig({ testers: ['0671112233', 'мій номер'] }).testers).toEqual([]);
+    expect(parseRidesConfig({ testers: '0671112233' }).testers).toEqual([]);
+    expect(parseRidesConfig({ testers: Array.from({ length: 51 }, (_, i) => `38067${String(i).padStart(7, '0')}`) }).testers).toEqual([]);
+  });
+
+  it('режим доступу, міста й числа сесії — у межах; інакше типові', () => {
+    const cfg = parseRidesConfig({ access: 'phone', cities: ['Malyn', 'Korosten', 'Malyn'], session: { sendEverySec: 30, maxRideSec: 7200, maxFixes: 500, lateBatchSec: 0 } });
+    expect(cfg).toMatchObject({ access: 'phone', cities: ['Malyn', 'Korosten'], session: { sendEverySec: 30, maxRideSec: 7200, maxFixes: 500, lateBatchSec: 0 } });
+    const bad = parseRidesConfig({ access: 'all', cities: ['Malyn', 'м. Київ'], session: { sendEverySec: 1, maxRideSec: 60, maxFixes: 1e9, lateBatchSec: '600' } });
+    expect(bad).toMatchObject({ access: 'testers', cities: ['Malyn'] });
+    expect(bad.session).toEqual(DEFAULT_SESSION);
+    expect(parseRidesConfig({ cities: [] }).cities).toEqual([]);
+  });
+
+  it('місто — лише з транспортом, у записі транспортних таблиць; невідоме — список не приймається', () => {
+    expect(parseRidesConfig({ cities: ['malyn', 'KOROSTEN', ' Malyn '] }).cities).toEqual(['Malyn', 'Korosten']);
+    expect(parseRidesConfig({ cities: ['Malyn', 'Kyiv'] }).cities).toEqual(['Malyn']);
+    expect(parseRidesConfig({ cities: ['Atlantis'] }).cities).toEqual(['Malyn']);
+    expect(checkRidesSetting({ cities: ['malyn', 'Korosten'] })).toEqual([]);
+    expect(checkRidesSetting({ cities: ['Kyiv'] })).toEqual(['cities']);
+    expect(checkRidesSetting({ cities: ['Malyn', 'Atlantis'] })).toEqual(['cities']);
+  });
+
+  it('лічильники точок — лише цілі: дробове лишає типове й не проходить перевірку', () => {
+    expect(parseRidesConfig({ session: { maxFixes: 2500.5 } }).session.maxFixes).toBe(DEFAULT_SESSION.maxFixes);
+    expect(parseRidesConfig({ match: { offRouteFixes: 3.5 } }).match.offRouteFixes).toBe(DEFAULT_MATCH.offRouteFixes);
+    expect(parseRidesConfig({ session: { maxFixes: 2500 }, match: { offRouteFixes: 4 } })).toMatchObject({ session: { maxFixes: 2500 }, match: { offRouteFixes: 4 } });
+    expect(checkRidesSetting({ session: { maxFixes: 2500.5 }, match: { offRouteFixes: 3.5 } })).toEqual(['session.maxFixes', 'match.offRouteFixes']);
+    // секунди й метри дробовими бути можуть
+    expect(checkRidesSetting({ session: { sendEverySec: 7.5 }, match: { passRadiusM: 22.5 } })).toEqual([]);
+  });
+});
+
+describe('checkRidesSetting', () => {
+  it('значення, яке розбір прийме цілком, — без зауважень', () => {
+    expect(checkRidesSetting({})).toEqual([]);
+    expect(
+      checkRidesSetting({
+        enabled: true,
+        access: 'phone',
+        testers: ['0671112233'],
+        cities: ['Malyn'],
+        publicDelays: false,
+        publicUnscheduled: false,
+        unscheduledConfidence: 'off',
+        session: { sendEverySec: 10 },
+        match: { silentSec: 240 },
+        bind: { lateMaxMin: 30 },
+        estimate: { liveSec: 120 },
+        reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, monthlyBudget: null },
+      }),
+    ).toEqual([]);
+  });
+
+  it('називає кожен ключ, який розбір мовчки відкинув би', () => {
+    expect(checkRidesSetting(null)).toHaveLength(1);
+    expect(checkRidesSetting([])).toHaveLength(1);
+    expect(checkRidesSetting('on')).toHaveLength(1);
+    expect(
+      checkRidesSetting({
+        enabled: 1,
+        access: 'all',
+        testers: ['номер'],
+        cities: 'Malyn',
+        unscheduledConfidence: 'maybe',
+        session: { maxFixes: 5, extra: 1 },
+        match: { silentSec: '300' },
+        bind: [],
+        reward: { tiers: [], dailyLimit: 2.5, monthlyBudget: -1, bonus: 1 },
+        future: true,
+      }),
+    ).toEqual(['enabled', 'access', 'testers', 'cities', 'unscheduledConfidence', 'session.maxFixes', 'session.extra', 'match.silentSec', 'bind', 'reward.tiers', 'reward.dailyLimit', 'reward.monthlyBudget', 'reward.bonus', 'future']);
   });
 });
 

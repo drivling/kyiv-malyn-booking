@@ -10,6 +10,7 @@
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { normalizePhone } from '../telegram';
+import { isTechnicalPlaceholderPhone } from '../telegram-contact';
 
 export type PeopleSource = 'web' | 'liveshop';
 export type IdentitySource = PeopleSource | 'phone';
@@ -215,4 +216,20 @@ export async function linkPhone(db: PrismaClient, identity: Identity, rawPhone: 
     else if (current.personId !== person.id) console.warn(`👥 Людина ${visitorId}: уже привʼязана до Person ${current.personId}, номер належить Person ${person.id}`);
   }
   return visitorId;
+}
+
+/**
+ * Людина з номером за анонімним id браузера сайту — лише читання (нічого не створює й не зливає): ідентифікатор
+ * `web` → людина бази → її Person. null — браузер невідомий, номера не лишав, номер заблоковано (архів) або він
+ * технічний. Для доступу до «Маячка» (rides/store.ts): у поїздці зберігається саме `personId`, бо номер людини
+ * бази (PeopleVisitor.id) міняється при злитті.
+ */
+export async function phonePersonOf(db: PrismaClient, clientId: string): Promise<{ personId: number; phone: string } | null> {
+  const identity = await db.peopleIdentity.findUnique({ where: { source_externalId: { source: 'web', externalId: clientId } }, select: { visitorId: true } });
+  if (!identity) return null;
+  const visitor = await db.peopleVisitor.findUnique({ where: { id: identity.visitorId }, select: { personId: true } });
+  if (visitor?.personId == null) return null;
+  const person = await db.person.findUnique({ where: { id: visitor.personId }, select: { id: true, phoneNormalized: true, phoneBlockedAt: true } });
+  if (!person || person.phoneBlockedAt || !/^380\d{9}$/.test(person.phoneNormalized) || isTechnicalPlaceholderPhone(person.phoneNormalized)) return null;
+  return { personId: person.id, phone: person.phoneNormalized };
 }

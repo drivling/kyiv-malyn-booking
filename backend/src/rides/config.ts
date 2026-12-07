@@ -1,8 +1,10 @@
 /**
- * «Маячок» (Docs/transport-rides-roadmap.md): типові пороги ядра й розбір майбутнього налаштування `transport.rides`
- * (`SiteSetting`, фаза 2а). Чистий модуль: нічого не читає й не пише. Усе, чого в налаштуванні немає або що поза
- * межами, лишається типовим — зіпсований запис не може зламати розрахунок.
+ * «Маячок» (Docs/transport-rides-roadmap.md): типові пороги ядра й розбір налаштування `transport.rides`
+ * (`SiteSetting`, читає й пише `rides/settings.ts`). Чистий модуль: нічого не читає й не пише. Усе, чого в налаштуванні
+ * немає або що поза межами, лишається типовим — зіпсований запис не може зламати розрахунок. `checkRidesSetting` —
+ * перевірка перед записом з адмінки: каже, які ключі не пройшли б розбір.
  */
+import { SITES } from '../site-domains';
 
 /** Розбір треку поїздки (`track.ts`) */
 export interface RideMatchConfig {
@@ -115,9 +117,33 @@ export interface RideRewardConfig {
 /** Коли рейс поза графіком стає видимим людям */
 export type UnscheduledConfidence = 'off' | 'two_stops' | 'immediate';
 
+/** Хто може почати поїздку: лише номери зі списку `testers` чи кожен, хто лишив номер */
+export type RideAccess = 'testers' | 'phone';
+
+/** Сесія поїздки на сервері (`rides/store.ts`) */
+export interface RideSessionConfig {
+  /** як часто браузер надсилає пакет точок, с */
+  sendEverySec: number;
+  /** поїздка не триває довше за це — сервер завершує її сам (`expired`), с */
+  maxRideSec: number;
+  /** сирих точок на поїздку не більше за це; пакет, що заповнив ліміт, завершує поїздку (`expired`) */
+  maxFixes: number;
+  /**
+   * сторож завершує поїздку без пакетів, коли від останнього минуло `silentSec` плюс це: точки, що чекали мережі в
+   * телефоні, ще можуть прийти одним пакетом, с
+   */
+  lateBatchSec: number;
+}
+
 export interface RidesConfig {
   /** аварійний вимикач: без нього кнопки «Я їду цим» немає */
   enabled: boolean;
+  access: RideAccess;
+  /** номери 380XXXXXXXXX, яким поїздки відкриті в режимі `testers` */
+  testers: string[];
+  /** міста (TripPoint.code), де поїздки ввімкнено */
+  cities: string[];
+  session: RideSessionConfig;
   /** публічний показ поправки часу рейсів із розкладу */
   publicDelays: boolean;
   /** публічний показ рейсів поза графіком */
@@ -187,8 +213,22 @@ export const DEFAULT_REWARD: RideRewardConfig = {
   monthlyBudget: null,
 };
 
+export const DEFAULT_SESSION: RideSessionConfig = {
+  sendEverySec: 15,
+  maxRideSec: 3 * 3600,
+  maxFixes: 3000,
+  lateBatchSec: 600,
+};
+
+export const RIDE_TESTERS_MAX = 50;
+export const RIDE_CITIES_MAX = 20;
+
 export const DEFAULT_RIDES_CONFIG: RidesConfig = {
   enabled: false,
+  access: 'testers',
+  testers: [],
+  cities: ['Malyn'],
+  session: DEFAULT_SESSION,
   publicDelays: false,
   publicUnscheduled: false,
   unscheduledConfidence: 'two_stops',
@@ -198,7 +238,13 @@ export const DEFAULT_RIDES_CONFIG: RidesConfig = {
   reward: DEFAULT_REWARD,
 };
 
-type Limits<T> = { [K in keyof T]?: [number, number] };
+/** [від, до]; третє `'int'` — лише ціле (лічильник точок: дробове число база як `take` не прийме) */
+type Limit = [number, number] | [number, number, 'int'];
+type Limits<T> = { [K in keyof T]?: Limit };
+
+/** Число підходить ключу: скінченне, в межах, а де треба — ціле */
+const fits = (value: unknown, limit: Limit): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= limit[0] && value <= limit[1] && (limit[2] !== 'int' || Number.isInteger(value));
 
 /** Межі чисел, які можна міняти з адмінки; ключа немає в таблиці — він не міняється */
 const MATCH_LIMITS: Limits<RideMatchConfig> = {
@@ -208,7 +254,7 @@ const MATCH_LIMITS: Limits<RideMatchConfig> = {
   backSlackM: [5, 100],
   forwardSlackM: [10, 300],
   vmaxKmh: [40, 130],
-  offRouteFixes: [2, 20],
+  offRouteFixes: [2, 20, 'int'],
   offRouteSec: [10, 300],
   vehicleKmh: [8, 40],
   vehicleMaxAvgKmh: [40, 130],
@@ -250,6 +296,13 @@ const ESTIMATE_LIMITS: Limits<RideEstimateConfig> = {
   recentSec: [60, 3600],
 };
 
+const SESSION_LIMITS: Limits<RideSessionConfig> = {
+  sendEverySec: [5, 120],
+  maxRideSec: [600, 12 * 3600],
+  maxFixes: [200, 20_000, 'int'],
+  lateBatchSec: [0, 3600],
+};
+
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 function numbers<T extends object>(defaults: T, limits: Limits<T>, raw: unknown): T {
@@ -258,8 +311,7 @@ function numbers<T extends object>(defaults: T, limits: Limits<T>, raw: unknown)
   for (const key of Object.keys(limits) as Array<keyof T & string>) {
     const range = limits[key];
     const value = src[key];
-    if (!range || typeof value !== 'number' || !Number.isFinite(value)) continue;
-    if (value < range[0] || value > range[1]) continue;
+    if (!range || !fits(value, range)) continue;
     (out as Record<string, unknown>)[key] = value;
   }
   return out;
@@ -299,6 +351,50 @@ function reward(raw: unknown): RideRewardConfig {
   return out;
 }
 
+/** Номер тестера: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
+export function testerPhone(raw: unknown): string | null {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return null;
+  const d = String(raw).replace(/\D/g, '');
+  if (/^0\d{9}$/.test(d)) return `38${d}`;
+  return /^380\d{9}$/.test(d) ? d : null;
+}
+
+function testers(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > RIDE_TESTERS_MAX) return null;
+  const out: string[] = [];
+  for (const item of raw) {
+    const phone = testerPhone(item);
+    if (!phone) return null;
+    if (!out.includes(phone)) out.push(phone);
+  }
+  return out;
+}
+
+/** Код міста з транспортом (site-domains.ts), як його пишуть транспортні таблиці: «malyn» → «Malyn»; інше — null */
+function transportCityCode(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const wanted = raw.trim().toLowerCase();
+  return Object.values(SITES).find((site) => site.transport && site.cityCode.toLowerCase() === wanted)?.cityCode ?? null;
+}
+
+/**
+ * Міста поїздок. Місто, якого немає серед міст із транспортом, — увесь список не приймається: інакше «malyn» чи
+ * «Kyiv» мовчки вимкнули б поїздки (порівняння далі — з точним кодом).
+ */
+function cities(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.length > RIDE_CITIES_MAX) return null;
+  const out: string[] = [];
+  for (const item of raw) {
+    const code = transportCityCode(item);
+    if (!code) return null;
+    if (!out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+const isAccess = (v: unknown): v is RideAccess => v === 'testers' || v === 'phone';
+const isConfidence = (v: unknown): v is UnscheduledConfidence => v === 'off' || v === 'two_stops' || v === 'immediate';
+
 /** Значення налаштування `transport.rides` (будь-що, і зіпсоване теж) → повна конфігурація */
 export function parseRidesConfig(raw: unknown): RidesConfig {
   const src = obj(raw);
@@ -312,12 +408,70 @@ export function parseRidesConfig(raw: unknown): RidesConfig {
   if (estimate.recentSec < estimate.liveSec) estimate.recentSec = estimate.liveSec;
   return {
     enabled: src.enabled === true,
+    access: isAccess(src.access) ? src.access : DEFAULT_RIDES_CONFIG.access,
+    testers: testers(src.testers) ?? [...DEFAULT_RIDES_CONFIG.testers],
+    cities: cities(src.cities) ?? [...DEFAULT_RIDES_CONFIG.cities],
+    session: numbers(DEFAULT_SESSION, SESSION_LIMITS, src.session),
     publicDelays: src.publicDelays === true,
     publicUnscheduled: src.publicUnscheduled === true,
-    unscheduledConfidence: confidence === 'off' || confidence === 'two_stops' || confidence === 'immediate' ? confidence : DEFAULT_RIDES_CONFIG.unscheduledConfidence,
+    unscheduledConfidence: isConfidence(confidence) ? confidence : DEFAULT_RIDES_CONFIG.unscheduledConfidence,
     match,
     bind,
     estimate,
     reward: reward(src.reward),
   };
+}
+
+/** Ключі групи чисел, що не пройшли б розбір (невідомий, не число, поза межами, дробове там, де треба ціле) */
+function badNumbers<T extends object>(group: string, limits: Limits<T>, raw: unknown): string[] {
+  if (raw === undefined) return [];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [group];
+  const bad: string[] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const range = (limits as Record<string, Limit | undefined>)[key];
+    if (!range || !fits(value, range)) bad.push(`${group}.${key}`);
+  }
+  return bad;
+}
+
+/**
+ * Перевірка значення `transport.rides` перед записом з адмінки: шляхи ключів, які розбір мовчки відкинув би.
+ * Порожній список — значення можна зберігати як є (чого в ньому немає, те типове).
+ */
+export function checkRidesSetting(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return ['(значення має бути обʼєктом)'];
+  const src = raw as Record<string, unknown>;
+  const bad: string[] = [];
+  for (const key of Object.keys(src)) {
+    const value = src[key];
+    if (key === 'enabled' || key === 'publicDelays' || key === 'publicUnscheduled') {
+      if (typeof value !== 'boolean') bad.push(key);
+    } else if (key === 'access') {
+      if (!isAccess(value)) bad.push(key);
+    } else if (key === 'unscheduledConfidence') {
+      if (!isConfidence(value)) bad.push(key);
+    } else if (key === 'testers') {
+      if (!testers(value)) bad.push(key);
+    } else if (key === 'cities') {
+      if (!cities(value)) bad.push(key);
+    } else if (key === 'session') bad.push(...badNumbers(key, SESSION_LIMITS, value));
+    else if (key === 'match') bad.push(...badNumbers(key, MATCH_LIMITS, value));
+    else if (key === 'bind') bad.push(...badNumbers(key, BIND_LIMITS, value));
+    else if (key === 'estimate') bad.push(...badNumbers(key, ESTIMATE_LIMITS, value));
+    else if (key === 'reward') {
+      const r = obj(value);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) bad.push(key);
+      for (const sub of Object.keys(r)) {
+        if (sub === 'tiers') {
+          if (!rewardTiers(r.tiers)) bad.push('reward.tiers');
+        } else if (sub === 'dailyLimit') {
+          if (typeof r.dailyLimit !== 'number' || !Number.isInteger(r.dailyLimit) || r.dailyLimit < 0 || r.dailyLimit > 50) bad.push('reward.dailyLimit');
+        } else if (sub === 'monthlyBudget') {
+          const m = r.monthlyBudget;
+          if (m !== null && (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 1_000_000)) bad.push('reward.monthlyBudget');
+        } else bad.push(`reward.${sub}`);
+      }
+    } else bad.push(key);
+  }
+  return bad;
 }

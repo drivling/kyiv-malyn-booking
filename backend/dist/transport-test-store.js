@@ -17,8 +17,11 @@ exports.TRANSPORT_MODELS = [
     'stickerPerson',
     'transportArrivalReport',
     'transportVehiclePosition',
+    'transportRide',
+    'transportRideFix',
 ];
-const OTHER_MODELS = ['tripPoint', 'watchedSource'];
+/** Таблиці без cityCode, які зачіпає транспорт: каталог міст, джерела, налаштування сайту, база людей (доступ до «Маячка») */
+const OTHER_MODELS = ['tripPoint', 'watchedSource', 'siteSetting', 'peopleIdentity', 'peopleVisitor', 'person'];
 /** Моделі з автоінкрементним числовим id */
 const AUTO_ID = new Set([
     'transportRouteStop',
@@ -29,12 +32,39 @@ const AUTO_ID = new Set([
     'stickerPerson',
     'transportArrivalReport',
     'transportVehiclePosition',
+    'transportRide',
+    'transportRideFix',
     'tripPoint',
+    'peopleIdentity',
+    'peopleVisitor',
+    'person',
 ]);
 /** Значення за замовчуванням із схеми (колонки з DEFAULT і необовʼязкові — null, як у Postgres) */
 const DEFAULTS = {
     ...Object.fromEntries(exports.TRANSPORT_MODELS.map((m) => [m, { cityCode: 'Malyn' }])),
     stickerPerson: { cityCode: 'Malyn', scans: 0, scanDays: 0, lastScanDay: null, returns: 0, lastReturnAt: null, teaserAt: null },
+    transportVehiclePosition: { cityCode: 'Malyn', source: 'feed', rideId: null, accuracy: null },
+    transportRide: {
+        cityCode: 'Malyn',
+        personId: null,
+        pickedTripId: null,
+        boardStopId: null,
+        datasetRevision: null,
+        status: 'active',
+        phase: 'waiting',
+        endReason: null,
+        lastBatchAt: null,
+        endRequestedAt: null,
+        finalizingAt: null,
+        endedAt: null,
+        rawPurgedAt: null,
+        version: 0,
+        fixCount: 0,
+        stopsCounted: 0,
+        summary: null,
+        track: null,
+    },
+    transportRideFix: { cityCode: 'Malyn', accuracy: null, sentAt: null },
 };
 /** Унікальні ключі таблиць — як у схемі після tenancy M2: тест має падати там, де впала б база (P2002) */
 const UNIQUE_KEYS = {
@@ -47,11 +77,18 @@ const UNIQUE_KEYS = {
     transportRevision: [['cityCode', 'revision']],
     transportVehiclePosition: [['cityCode', 'vehicleId', 'at']],
     stickerPerson: [['cityCode', 'clientId']],
+    transportRide: [['cityCode', 'clientId', 'clientRideId']],
+    transportRideFix: [['rideId', 'deviceAt']],
+    siteSetting: [['key']],
+    peopleIdentity: [['source', 'externalId']],
 };
 const cmp = (a, b) => {
     const x = a instanceof Date ? a.getTime() : a;
     const y = b instanceof Date ? b.getTime() : b;
     if (x === y)
+        return 0;
+    // колонка без значення — NULL, хоч би рядок у сховищі й не мав цього поля
+    if ((x === null || x === undefined) && (y === null || y === undefined))
         return 0;
     if (x === null || x === undefined)
         return -1;
@@ -115,7 +152,8 @@ function createTransportTestStore(initial = {}) {
     let clock = () => new Date();
     const nextId = {};
     const model = (name) => {
-        tables[name] = (initial[name] ?? []).map((r) => ({ ...r }));
+        // рядок у базі завжди має значення колонок з DEFAULT — і той, що лежав там до тесту
+        tables[name] = (initial[name] ?? []).map((r) => ({ ...(DEFAULTS[name] ?? {}), ...r }));
         nextId[name] = 1 + Math.max(0, ...tables[name].map((r) => (typeof r.id === 'number' ? r.id : 0)));
         const insert = (data) => {
             const row = { ...(DEFAULTS[name] ?? {}), ...data };
@@ -124,6 +162,9 @@ function createTransportTestStore(initial = {}) {
             if (name === 'transportMeta' && row.id === undefined)
                 row.id = 1 + Math.max(0, ...tables[name].map((r) => Number(r.id) || 0));
             for (const key of UNIQUE_KEYS[name] ?? []) {
+                // як у Postgres: NULL в унікальному ключі ні з чим не збігається — рядків із NULL може бути скільки завгодно
+                if (key.some((field) => row[field] === null || row[field] === undefined))
+                    continue;
                 if (tables[name].some((other) => key.every((field) => cmp(other[field], row[field]) === 0))) {
                     throw Object.assign(new Error(`Unique constraint failed on ${name} (${key.join(', ')})`), { code: 'P2002' });
                 }

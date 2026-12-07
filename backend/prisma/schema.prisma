@@ -1715,11 +1715,99 @@ model TransportVehiclePosition {
   lng        Float
   speed      Float
   satellites Int?
+  /// Звідки точка: feed — фід трекерів міста; rider — проріджений трек поїздки пасажира («Маячок», src/rides/store.ts:
+  /// vehicleId `ride:<id>`, plate порожній). Читання й чищення фіду беруть лише feed
+  source     String   @default("feed")
+  /// TransportRide.id для точок пасажира (без зовнішнього ключа)
+  rideId     Int?
+  /// Точність GPS телефона, м (лише rider)
+  accuracy   Float?
   createdAt  DateTime @default(now())
 
   @@unique([cityCode, vehicleId, at])
   @@index([cityCode, at])
   @@index([cityCode, routeNo, at])
+  @@index([rideId])
+}
+
+/// «Маячок» (Docs/transport-rides-roadmap.md, фаза 2а; src/rides/store.ts): поїздка пасажира, який ділиться GPS телефона,
+/// поки їде міським автобусом. Рядок — підсумок поїздки й знімок плану маршруту на мить старту (`plan`, src/rides/plan.ts);
+/// зовнішніх ключів на датасет немає — він замінюється цілком. Стан щоразу перераховується цілком із сирих точок
+/// (TransportRideFix) і пишеться умовним записом за `version`, тож два контейнери й повтори пакетів не шкодять.
+/// status: active → finalizing → ended. Рядок не видаляється; сирі точки зникають при завершенні (`rawPurgedAt`)
+model TransportRide {
+  /// Місто датасету — TripPoint.code; кожен запит обмежується ним
+  cityCode        String    @default("Malyn")
+  id              Int       @id @default(autoincrement())
+  /// Анонімний id браузера (той самий, що в StickerScan) і id поїздки, який вигадав браузер: старт ідемпотентний
+  clientId        String
+  clientRideId    String
+  /// Person.id людини з номером на мить старту (без зовнішнього ключа); null — власник з адмін-токеном без номера
+  personId        Int?
+  /// Секрет поїздки: браузер надсилає його з кожним пакетом точок (у тілі, не в адресі)
+  secret          String
+  /// TransportRoute.id і номер, який бачать люди (shortName) на мить старту
+  routeId         String
+  routeNo         String
+  /// Картка рейсу, яку обрала людина (TransportTrip.id), і зупинка, з табло якої почала
+  pickedTripId    String?
+  boardStopId     String?
+  /// Ревізія датасету, з якого знято план
+  datasetRevision String?
+  plan            Json
+  /// Версія тексту згоди на поїздку (src/rides/session.ts RIDE_CONSENT_VERSION)
+  consentVersion  String
+  /// active — триває; finalizing — завершення захоплено й доробляється; ended — завершено
+  status          String    @default("active")
+  /// Висновок розбору треку: waiting | riding | ended
+  phase           String    @default("waiting")
+  /// alighted | off_route | stalled | silent | no_boarding | user — з розбору; expired | replaced — рішення сервера
+  endReason       String?
+  startedAt       DateTime
+  /// Коли сервер отримав останній пакет точок
+  lastBatchAt     DateTime?
+  /// Мить, коли людина натиснула «Завершити» (або сервер вирішив завершити), за годинником сервера
+  endRequestedAt  DateTime?
+  finalizingAt    DateTime?
+  endedAt         DateTime?
+  /// Коли видалено сирі точки (TransportRideFix) цієї поїздки
+  rawPurgedAt     DateTime?
+  /// Зростає з кожним записом перерахунку: умовний запис `WHERE version = …`
+  version         Int       @default(0)
+  /// Сирих точок на мить останнього перерахунку і зарахованих зупинок
+  fixCount        Int       @default(0)
+  stopsCounted    Int       @default(0)
+  /// Підсумок розбору (src/rides/session.ts RideSummary): посадка, відрізки з проїздами зупинок і привʼязкою до рейсу
+  summary         Json?
+  /// Проріджений трек — лише на час завершення (між finalizing і ended), потім він у TransportVehiclePosition
+  track           Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @default(now()) @updatedAt
+
+  @@unique([cityCode, clientId, clientRideId])
+  @@index([cityCode, status, startedAt])
+  @@index([cityCode, startedAt])
+  @@index([personId])
+}
+
+/// «Маячок»: сирі точки GPS телефона на час поїздки — видаляються при її завершенні (src/rides/store.ts). Час — як його
+/// назвав телефон (`deviceAt`) плюс годинники пакета (`sentAt` телефона, `receivedAt` сервера): поправка годинника
+/// рахується з усіх пакетів поїздки разом (src/rides/track.ts `correctRideTimes`). Повтор точки не пишеться
+model TransportRideFix {
+  /// Місто датасету — TripPoint.code; кожен запит обмежується ним
+  cityCode   String    @default("Malyn")
+  id         BigInt    @id @default(autoincrement())
+  rideId     Int
+  deviceAt   DateTime
+  lat        Float
+  lng        Float
+  accuracy   Float?
+  sentAt     DateTime?
+  receivedAt DateTime
+
+  @@unique([rideId, deviceAt])
+  @@index([cityCode, rideId])
+  @@index([cityCode, receivedAt])
 }
 
 /// Єдина база людей (Docs/people.md): одна людина з усіх сервісів — сайт транспорту (анонімний id браузера з
