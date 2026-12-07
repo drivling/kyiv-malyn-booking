@@ -1491,7 +1491,7 @@ class ApiClient {
     return this.request('/transport/passenger-gift/shown', { method: 'POST', body: JSON.stringify(body) });
   }
 
-  /** Подарунок: «Спершу розклад» — пропозиція повернеться на третьому візиті */
+  /** Подарунок: «Спершу розклад» — пропозиція повернеться на наступних візитах */
   async postponePassengerGift(body: { clientId: string; city?: string }): Promise<{ ok: boolean }> {
     return this.request('/transport/passenger-gift/later', { method: 'POST', body: JSON.stringify(body) });
   }

@@ -2,7 +2,8 @@
  * Подарунок пасажирові з наклейок із круглим номером (Docs/stop-stickers.md, «Подарунок тисячному»). Пасажир № 1000
  * свого міста бачить ролик «Тисяча крапок», а після нього — сторінку подарунка: 250 ₴ на мобільний (10 поїздок) і,
  * якщо захоче, зустріч, на якій передамо ще подарунок. Хто натиснув «Спершу розклад» (чи просто пішов), тому
- * пропозицію показуємо ще раз на третьому візиті після показу — і більше не нагадуємо.
+ * пропозицію показуємо ще на кожному з двох наступних візитів, потім через візит ще двічі (`GIFT_REOFFER_GAPS`) — і
+ * більше не нагадуємо: людина може бути рідкою, хай хоч раз іще прочитає.
  *
  * Хто цей пасажир — вирішує лише сервер: номер рахується з StickerPerson (`passengerNumber`), браузер тільки питає
  * («я — № 1000?»). Стан — у таблиці PassengerGift (рядок на пасажира, не видаляється), події — у базі людей
@@ -31,10 +32,13 @@ export const GIFT_UAH = 250;
 export const GIFT_RIDES = 10;
 /** Перерва між візитами на табло, як у поверненнях з наклейок (stickerReturn.ts) */
 export const GIFT_VISIT_GAP_MS = 30 * 60 * 1000;
-/** На якому візиті після показу пропозицію показати знову */
-export const GIFT_REOFFER_AFTER_VISITS = 3;
-/** Скільки всього разів показуємо пропозицію: після ролика і ще раз */
-export const GIFT_MAX_OFFERS = 2;
+/**
+ * Через скільки візитів після n-го показу (індекс n − 1) показати знову: після першого й другого — на наступному
+ * візиті, після третього й четвертого — через візит. Після останнього — більше ніколи
+ */
+export const GIFT_REOFFER_GAPS: readonly number[] = [1, 1, 2, 2];
+/** Скільки всього разів показуємо пропозицію: після ролика, двічі поспіль і двічі через візит */
+export const GIFT_MAX_OFFERS = GIFT_REOFFER_GAPS.length + 1;
 /** Скільки новеньких перед пасажиром дивимось, щоб помітити накрутку номера */
 export const GIFT_CROWD_SAMPLE = 20;
 /** Стільки новеньких швидше, ніж за цей час, — не схоже на людей із зупинок (звичайно це близько доби) */
@@ -81,7 +85,8 @@ export function giftVisit(row: Pick<PassengerGiftRow, 'visits' | 'lastVisitAt'>,
  * - номер дали — нічого;
  * - ще не показували — `first`;
  * - показали на цьому ж візиті, а людина не відповіла (перезавантажила сторінку) — те саме ще раз, без нового показу;
- * - показали менше `GIFT_MAX_OFFERS` разів і це третій візит після показу — `again`;
+ * - показали менше `GIFT_MAX_OFFERS` разів і від останнього показу минуло стільки візитів, скільки каже
+ *   `GIFT_REOFFER_GAPS` (1, 1, 2, 2) — `again`;
  * `isNew` — це новий показ (його рахуємо й пишемо в базу людей).
  */
 export function giftDecision(
@@ -92,7 +97,8 @@ export function giftDecision(
   const kind: GiftOffer = row.offers > 1 ? 'again' : 'first';
   const answered = row.declinedAt != null && row.lastOfferAt != null && row.declinedAt >= row.lastOfferAt;
   if (row.visits === row.lastOfferVisit) return answered ? null : { offer: kind, isNew: false };
-  if (row.offers < GIFT_MAX_OFFERS && row.visits >= row.lastOfferVisit + GIFT_REOFFER_AFTER_VISITS) return { offer: 'again', isNew: true };
+  const gap = GIFT_REOFFER_GAPS[row.offers - 1];
+  if (gap != null && row.visits >= row.lastOfferVisit + gap) return { offer: 'again', isNew: true };
   return null;
 }
 
@@ -189,7 +195,7 @@ export async function showGift(
 }
 
 /**
- * «Спершу розклад»: людина відклала подарунок; пропозиція повернеться на третьому візиті. Відклав — отже бачив:
+ * «Спершу розклад»: людина відклала подарунок; пропозиція повернеться на наступних візитах (`GIFT_REOFFER_GAPS`). Відклав — отже бачив:
  * якщо підтвердження показу не дійшло, показ рахується тут (`firstOffer` — тоді й повідомлення власнику).
  * Не пасажир із подарунком або номер уже є — null.
  */
