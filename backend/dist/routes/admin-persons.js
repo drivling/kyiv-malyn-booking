@@ -3,12 +3,16 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.CHECK_USERNAMES_BATCH = void 0;
 exports.createAdminPersonsRouter = createAdminPersonsRouter;
 const express_1 = __importDefault(require("express"));
 const telegram_1 = require("../telegram");
 const phone_lookup_1 = require("../phone-lookup");
 const require_admin_1 = require("../middleware/require-admin");
 const person_archive_1 = require("../person-archive");
+const telegram_contact_1 = require("../telegram-contact");
+/** Скільки людей перевіряє одне натискання «Знайти @username» (≈ 3–4 с на людину, слухач стоїть). */
+exports.CHECK_USERNAMES_BATCH = 25;
 function createAdminPersonsRouter(deps) {
     const { prisma } = deps;
     const r = express_1.default.Router();
@@ -157,20 +161,37 @@ function createAdminPersonsRouter(deps) {
             res.status(500).json({ error: 'Не вдалося оновити імена' });
         }
     });
-    /** Перевірити номера: знайти персон без telegramChatId, спробувати ResolvePhone і оновити telegramUsername. */
+    /**
+     * Перевірити номера: персони без telegramChatId і без @username — ResolvePhone з особистого акаунта,
+     * знайдене пишемо в telegramUsername. Порціями по CHECK_USERNAMES_BATCH, від новіших до старіших:
+     * поки йде порція, слухач обідів і Джура стоять (одна Telethon-сесія), тож прохід по всій базі за одне
+     * натискання на години вимикав Джуру (08.12.2026). Наступну порцію дає `beforeId` з відповіді.
+     */
     r.post('/admin/persons/check-usernames', require_admin_1.requireAdmin, async (req, res) => {
         try {
+            const rawBefore = req.body?.beforeId;
+            const beforeId = typeof rawBefore === 'number' && Number.isInteger(rawBefore) && rawBefore > 0 ? rawBefore : null;
+            const pending = {
+                telegramChatId: null,
+                OR: [{ telegramUsername: null }, { telegramUsername: '' }],
+                // Технічні номери (лише @username, стерті акаунти) у Telegram не шукаємо.
+                NOT: [{ phoneNormalized: { startsWith: '3800100' } }, { phoneNormalized: { startsWith: telegram_contact_1.ERASED_PHONE_PREFIX } }],
+            };
             const persons = await prisma.person.findMany({
-                where: {
-                    telegramChatId: null,
-                    OR: [{ telegramUsername: null }, { telegramUsername: '' }],
-                },
-                orderBy: { id: 'asc' },
+                where: beforeId ? { ...pending, id: { lt: beforeId } } : pending,
+                orderBy: { id: 'desc' },
+                take: exports.CHECK_USERNAMES_BATCH,
             });
+            const lastId = persons.length > 0 ? persons[persons.length - 1].id : null;
+            const remaining = lastId === null ? 0 : await prisma.person.count({ where: { ...pending, id: { lt: lastId } } });
+            console.log(`[check-usernames] Старт: порція=${persons.length}${beforeId ? ` до #${beforeId}` : ''}, далі ще ${remaining}`);
             let updated = 0;
             const errors = [];
-            for (const p of persons) {
+            for (const [i, p] of persons.entries()) {
                 try {
+                    // Пауза між запитами, щоб не перевищити rate limit ResolvePhone
+                    if (i > 0)
+                        await new Promise((r) => setTimeout(r, 1500));
                     const username = await (0, telegram_1.resolveUsernameByPhoneFromTelegram)(p.phoneNormalized);
                     if (username?.trim()) {
                         await prisma.person.update({
@@ -180,16 +201,20 @@ function createAdminPersonsRouter(deps) {
                         updated++;
                         console.log(`[check-usernames] #${p.id} ${p.phoneNormalized} → @${username}`);
                     }
-                    // Пауза між запитами, щоб не перевищити rate limit
-                    await new Promise((r) => setTimeout(r, 1500));
                 }
                 catch (err) {
                     const msg = err instanceof Error ? err.message : String(err);
                     errors.push(`#${p.id} ${p.phoneNormalized}: ${msg}`);
                 }
             }
-            console.log(`[check-usernames] Підсумок: total=${persons.length}, updated=${updated}`);
-            res.json({ total: persons.length, updated, errors: errors.length > 0 ? errors : undefined });
+            console.log(`[check-usernames] Підсумок: total=${persons.length}, updated=${updated}, далі ще ${remaining}`);
+            res.json({
+                total: persons.length,
+                updated,
+                remaining,
+                nextBeforeId: remaining > 0 ? lastId : null,
+                errors: errors.length > 0 ? errors : undefined,
+            });
         }
         catch (e) {
             console.error('❌ POST /admin/persons/check-usernames:', e);

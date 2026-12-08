@@ -101,6 +101,8 @@ export const PersonsTab: React.FC = () => {
   const [namesResult, setNamesResult] = useState<RefreshPersonNamesResponse | null>(null);
   const [usernamesBusy, setUsernamesBusy] = useState(false);
   const [usernamesSummary, setUsernamesSummary] = useState('');
+  /** Курсор наступної порції «Знайти @username»; null — почати з найновіших. */
+  const [usernamesNext, setUsernamesNext] = useState<number | null>(null);
   const [phoneCheckBusy, setPhoneCheckBusy] = useState(false);
   const [phoneCheckSummary, setPhoneCheckSummary] = useState('');
   const [lookupPhone, setLookupPhone] = useState('');
@@ -240,8 +242,12 @@ export const PersonsTab: React.FC = () => {
     begin();
     setUsernamesSummary('');
     try {
-      const r = await apiClient.checkPersonUsernames();
-      setUsernamesSummary(`Перевірено ${r.total} без бота, оновлено @username: ${r.updated}.${r.errors?.length ? ` Помилки: ${r.errors.length}.` : ''}`);
+      const r = await apiClient.checkPersonUsernames(usernamesNext);
+      setUsernamesNext(r.nextBeforeId);
+      const rest = r.remaining > 0 ? ` Ще ${r.remaining} — натисніть ще раз.` : ' Перевірили всіх.';
+      setUsernamesSummary(
+        `Перевірено ${r.total} без бота, оновлено @username: ${r.updated}.${r.errors?.length ? ` Помилки: ${r.errors.length}.` : ''}${rest}`,
+      );
       if (r.updated > 0) void load(searched);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка перевірки номерів');
@@ -419,9 +425,9 @@ export const PersonsTab: React.FC = () => {
             className="admin-kit-btn admin-kit-btn--quiet"
             disabled={usernamesBusy}
             onClick={() => void checkUsernames()}
-            title="Люди без бота: знайти @username через ResolvePhone (ваш акаунт)"
+            title="Люди без бота: знайти @username через ResolvePhone (ваш акаунт). По 25 за раз, новіші спершу — поки йде перевірка, Джура й обіди стоять."
           >
-            {usernamesBusy ? 'Перевірка…' : 'Знайти @username'}
+            {usernamesBusy ? 'Перевірка…' : usernamesNext ? 'Знайти @username: далі' : 'Знайти @username'}
           </button>
           <button
             type="button"
