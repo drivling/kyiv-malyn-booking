@@ -28,6 +28,8 @@ const transport_city_1 = require("../transport-city");
 const transport_source_watch_1 = require("../transport-source-watch");
 const transport_live_1 = require("../transport-live");
 const transport_live_settings_1 = require("../transport-live-settings");
+const public_live_1 = require("../rides/public-live");
+const settings_1 = require("../rides/settings");
 function createTransportRouter(deps) {
     const { prisma } = deps;
     const now = deps.now ?? (() => new Date());
@@ -53,6 +55,7 @@ function createTransportRouter(deps) {
     const gtfs = (0, gtfs_feed_1.createGtfsFeedProvider)(prisma);
     const lvivGtfsSync = deps.lvivGtfsSync ?? (0, lviv_gtfs_sync_1.createLvivGtfsSync)(prisma, (0, lviv_gtfs_sync_1.defaultLvivGtfsSyncDeps)(async () => false));
     const liveSettings = deps.liveSettings ?? (0, transport_live_settings_1.createLiveSettings)(prisma);
+    const ridersLive = deps.ridersLive ?? (0, public_live_1.createRidersLive)({ prisma, settings: (0, settings_1.createRidesSettings)(prisma), loadDataset: (cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode) });
     /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
     const openDataHeaders = (revision) => ({
         'Cache-Control': 'public, max-age=300',
@@ -697,16 +700,25 @@ function createTransportRouter(deps) {
     };
     /**
      * Публічний: живе табло міста (src/transport-live.ts) — поправка часу рейсів і попередження «автобуса не було» з
-     * позначок пасажирів за київську добу. Що показувати, вирішують галочки в адмінці; вимкнено — порожні списки.
-     * `extra` — місце для рейсів поза графіком із поїздок «Маячка» (фаза 5).
+     * позначок пасажирів за київську добу, а з фази 5 «Маячка» — ще й із GPS пасажирів (`source: 'rider'`) і рейси поза
+     * графіком (`extra`). Що показувати, вирішують галочки в адмінці («Факт прибуття» — позначки, «Поїздки» — GPS);
+     * вимкнено — порожні списки. Збій поїздок табло позначок не ламає.
      */
     r.get('/transport/live', async (req, res) => {
         try {
             const city = await cityFor(req, res, req.query.city);
             if (!city)
                 return;
+            const at = now();
             const cfg = (await liveSettings.get(city.cityCode)).arrivals;
-            const live = await (0, transport_live_1.transportLive)(prisma, city.cityCode, now(), cfg);
+            const [base, riders] = await Promise.all([
+                (0, transport_live_1.transportLive)(prisma, city.cityCode, at, cfg),
+                ridersLive.forCity(city.cityCode, at).catch((e) => {
+                    console.error('[GET /transport/live] поїздки:', e instanceof Error ? e.message : e);
+                    return null;
+                }),
+            ]);
+            const live = riders ? { ...base, ...(0, transport_live_1.mergeLive)(base, riders.view, riders), ridesOpen: riders.open } : base;
             res.set(cacheFor(city, { 'Cache-Control': 'public, max-age=15' }));
             res.json(live);
         }

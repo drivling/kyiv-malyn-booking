@@ -4,6 +4,7 @@ exports.NOT_SEEN_MIN_REPORTS = exports.SHIFT_EARLY_MIN = exports.SHIFT_LATE_MIN 
 exports.dayTypeOf = dayTypeOf;
 exports.findingsModel = findingsModel;
 exports.scheduleFindings = scheduleFindings;
+exports.seenBeforeOf = seenBeforeOf;
 const gtfs_stop_times_1 = require("../gtfs-stop-times");
 const kyiv_time_1 = require("../kyiv-time");
 const service_calendar_1 = require("../service-calendar");
@@ -168,6 +169,33 @@ function unscheduledFindings(model, rides, reports) {
         flush();
     }
     return out.sort((a, b) => b.dates.length - a.dates.length || b.sightings - a.sightings || exports.DAY_TYPES.indexOf(a.dayType) - exports.DAY_TYPES.indexOf(b.dayType) || a.routeId.localeCompare(b.routeId) || a.departure.localeCompare(b.departure));
+}
+/** Відстань між двома часами доби з переходом через північ, хв */
+const clockGap = (a, b) => {
+    const d = (((a - b) % 1440) + 1440) % 1440;
+    return Math.min(d, 1440 - d);
+};
+/**
+ * Фаза 5: чи рейс поза графіком, що їде зараз, уже бачили в цей тип дня. Відправлення від першої зупинки лінії
+ * відновлюється назад нашими сегментами (як у знахідках); такий самий — та сама лінія й тип дня, відправлення не далі
+ * `CLUSTER_GAP_MIN` від кластера знахідки, і бачили його в іншу дату, ніж сьогоднішня поїздка.
+ */
+function seenBeforeOf(model, found) {
+    return (x) => {
+        const offset = model.offsets.get(`${x.routeId}|${x.chainKey}`)?.get(x.stopId);
+        if (offset === undefined)
+            return false;
+        const { serviceDate, mins } = serviceClock(x.at - offset * 1000);
+        const dayType = dayTypeOf(serviceDate);
+        return found.some((f) => f.dayType === dayType &&
+            f.routeId === x.routeId &&
+            f.chainKey === x.chainKey &&
+            f.dates.some((d) => d !== serviceDate) &&
+            [f.earliest, f.departure, f.latest].some((t) => {
+                const m = (0, trip_timing_1.parseClockMins)(t);
+                return m !== null && clockGap(m, mins) <= exports.CLUSTER_GAP_MIN;
+            }));
+    };
 }
 function shiftFindings(model, rides, reports) {
     // рейс + тип дня → дата → свідчення «факт − розклад», хв

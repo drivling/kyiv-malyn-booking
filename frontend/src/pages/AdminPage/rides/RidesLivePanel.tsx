@@ -70,7 +70,8 @@ export const RidesLivePanel: React.FC<{ city: string; stopName: (stopId: string)
         <div className="admin-rides-settings-row" aria-label="Що бачать люди">
           <StatusPill tone={view.shown.reportsDelay ? 'ok' : 'off'}>{view.shown.reportsDelay ? 'Позначки зсувають табло' : 'Позначки табло не зсувають'}</StatusPill>
           <StatusPill tone={view.shown.reportsMissed ? 'ok' : 'off'}>{view.shown.reportsMissed ? '«Не було» — на табло' : '«Не було» — не на табло'}</StatusPill>
-          <StatusPill tone={view.shown.ridesDelays ? 'ok' : 'off'}>{view.shown.ridesDelays ? 'Поїздки — на табло' : 'Поїздки — лише тут'}</StatusPill>
+          <StatusPill tone={view.shown.ridesDelays ? 'ok' : 'off'}>{view.shown.ridesDelays ? 'Час за GPS — на табло' : 'Час за GPS — лише тут'}</StatusPill>
+          <StatusPill tone={view.shown.ridesUnscheduled ? 'ok' : 'off'}>{view.shown.ridesUnscheduled ? 'Поза графіком — на табло' : 'Поза графіком — лише тут'}</StatusPill>
           <span className="admin-rides-dim">Рейс поза графіком показали б: {THRESHOLD_LABEL[view.shown.unscheduledConfidence]}</span>
         </div>
       ) : null}
@@ -129,7 +130,8 @@ export const RidesLivePanel: React.FC<{ city: string; stopName: (stopId: string)
               <li key={x.rideIds.join('-')}>
                 № {routeNo(x.routeId)} {lineText(x.direction, x.variantId)} · від «{stopName(x.lastStopId)}» о {kyivClock(x.lastStopAt)} · {agoText(x.lastSeenAt, view.asOf)} · зупинок
                 із зупинкою біля них: {x.stopsWithDwell}
-                {x.riders > 1 ? ` · пасажирів: ${x.riders}` : ''} · поїздка № {x.rideIds.join(', ')} ·{' '}
+                {x.riders > 1 ? ` · пасажирів: ${x.riders}` : ''}
+                {x.seenBefore ? ' · такий рейс уже бачили в цей тип дня' : ''} · поїздка № {x.rideIds.join(', ')} ·{' '}
                 <StatusPill tone={x.shown ? 'ok' : 'off'}>{x.shown ? 'показали б' : 'ще не показали б'}</StatusPill>
               </li>
             ))}

@@ -4,7 +4,7 @@
  * Підсумки поїздок зібрано вручну: звіт бере з них лише відрізки, привʼязку й проїзди зупинок.
  */
 import { describe, expect, it } from 'vitest';
-import { dayTypeOf, findingsModel, scheduleFindings, type FindingsReport, type FindingsRide } from './findings';
+import { dayTypeOf, findingsModel, scheduleFindings, seenBeforeOf, type FindingsReport, type FindingsRide } from './findings';
 import type { BindStatus } from './bind';
 import type { RideSummary, RideSummaryLeg } from './session';
 import type { StopPass } from './track';
@@ -151,5 +151,32 @@ describe('рейс, якого не бачили', () => {
     expect(scheduleFindings(model, [seen], reports).notSeen).toEqual([
       { kind: 'not_seen', dayType: 'sunday', routeId: '9', tripId: '9-10', direction: 'there', departure: '16:00', dates: ['2026-12-06'], reports: 2 },
     ]);
+  });
+});
+
+describe('фаза 5: «такий самий рейс уже бачили в цей тип дня»', () => {
+  // суботній рейс поза графіком ≈ 14:02 бачили 5 і 12 грудня
+  const found = scheduleFindings(model, [unscheduledRide(1, '2026-12-05', '14:02'), unscheduledRide(2, '2026-12-12', '14:05')], []).unscheduled;
+  const seen = seenBeforeOf(model, found);
+  /** автобус на зупинці st_0257 (за 207 с від початку лінії) о `hhmm:ss` */
+  const at257 = (date: string, clock: string) => ({ routeId: '9', chainKey: 'there', stopId: 'st_0257', at: kyiv(`${date} ${clock}`) });
+
+  it('та сама лінія й тип дня, відправлення в межах 10 хв від бачених — так', () => {
+    // 14:10:27 на st_0257 → відправлення від першої зупинки 14:07
+    expect(seen(at257('2026-12-19', '14:10:27'))).toBe(true);
+    expect(seen(at257('2026-12-19', '14:00:27'))).toBe(true);
+  });
+
+  it('далі ніж 10 хв, інший тип дня, інша лінія чи зупинка поза нею — ні', () => {
+    expect(seen(at257('2026-12-19', '14:30:27'))).toBe(false);
+    expect(seen(at257('2026-12-21', '14:10:27'))).toBe(false);
+    expect(seen({ ...at257('2026-12-19', '14:10:27'), chainKey: 'back' })).toBe(false);
+    expect(seen({ ...at257('2026-12-19', '14:10:27'), stopId: 'st_9999' })).toBe(false);
+  });
+
+  it('бачили лише сьогодні (поїздка, що їде зараз, уже в історії) — ще ні', () => {
+    const today = seenBeforeOf(model, scheduleFindings(model, [unscheduledRide(3, '2026-12-19', '14:02')], []).unscheduled);
+    expect(today(at257('2026-12-19', '14:10:27'))).toBe(false);
+    expect(today(at257('2026-12-26', '14:10:27'))).toBe(true);
   });
 });

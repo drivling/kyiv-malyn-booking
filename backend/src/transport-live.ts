@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
+import type { Direction } from './gtfs-stop-times';
 import { DEFAULT_BIND, DEFAULT_ESTIMATE, type RideBindConfig, type RideEstimateConfig } from './rides/config';
-import { clampDelaySec } from './rides/estimate';
+import { clampDelaySec, type Freshness } from './rides/estimate';
+import type { RiderLiveView, StopAt } from './rides/live';
 import { tripRunsOnDate } from './service-calendar';
 import { hhmmToMins, kyivClock, kyivServiceTimeMs, shiftDate } from './kyiv-time';
 
@@ -16,6 +19,8 @@ import { hhmmToMins, kyivClock, kyivServiceTimeMs, shiftDate } from './kyiv-time
  * - «Автобуса не було» рейс не ховає: на наступних зупинках того рейсу — попередження, поки його не перекриє «Автобус
  *   тут» на тій самій чи пізнішій зупинці.
  * - Позначка живе не довше `ttlMin` від події; що рейс уже пройшов кінцеву, вирішує табло (воно знає час рейсу).
+ * - Фаза 5 «Маячка»: поїздки — друге джерело (`mergeLive`): на рейс одна поправка, свіжіша; «автобуса не було» знімає
+ *   будь-яка GPS-поправка того рейсу; рейси поза графіком — `extra`. Що показувати, вирішують перемикачі поїздок.
  *
  * Чисті функції + одне читання бази на кожну дію.
  */
@@ -100,6 +105,12 @@ export interface LiveTripView {
   lastStopAt: string;
   lastSeenAt: string;
   source: LiveSource;
+  /** лише GPS: `live` — дані свіжі, `recent` — «за GPS N хв тому» */
+  freshness?: Exclude<Freshness, 'stale'>;
+  /** лише GPS: скільки пасажирів у цьому автобусі */
+  riders?: number;
+  /** лише GPS: пройдені зупинки з миттю проїзду — табло пише «проїхав о …» на кожній */
+  passed?: StopAt[];
 }
 
 export interface LiveWarningView {
@@ -115,12 +126,107 @@ export interface LiveWarningView {
   source: LiveSource;
 }
 
+/** Рейс поза графіком із GPS пасажирів: картка від останньої пройденої зупинки до кінця лінії */
+export interface LiveExtraView {
+  /** сталий ключ картки, поки ті самі пасажири в автобусі (без номерів поїздок) */
+  id: string;
+  routeId: string;
+  direction: Direction;
+  variantId: string | null;
+  lastStopId: string;
+  lastStopAt: string;
+  lastSeenAt: string;
+  freshness: Exclude<Freshness, 'stale'>;
+  riders: number;
+  toStopId: string | null;
+  /** наступні зупинки з розрахунковим часом */
+  ahead: StopAt[];
+  source: 'rider';
+}
+
 export interface TransportLiveView {
   asOf: string;
   trips: LiveTripView[];
   warnings: LiveWarningView[];
-  /** рейси поза графіком (GPS-поїздки «Маячка», фаза 5); з позначок — ніколи */
-  extra: never[];
+  /** рейси поза графіком (GPS-поїздки «Маячка»); з позначок — ніколи */
+  extra: LiveExtraView[];
+  /** участь у «Маячку» відкрита всім, хто лишив номер на сайті (табло запрошує) */
+  ridesOpen: boolean;
+}
+
+export interface MergeLiveOptions {
+  /** поправка часу рейсів із GPS (`publicDelays`) */
+  delays: boolean;
+  /** рейси поза графіком (`publicUnscheduled`; поріг уже враховано в `shown`) */
+  extra: boolean;
+}
+
+/** Ключ картки рейсу поза графіком: хеш номерів поїздок, щоб номери не виходили назовні */
+export function extraId(rideIds: number[]): string {
+  return createHash('sha256').update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
+}
+
+/**
+ * Позначки + поїздки → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS). Попередження
+ * «автобуса не було» знімає будь-яка GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише
+ * той, що пройшов поріг (`shown`) і має зупинки попереду. Номерів поїздок у відповіді немає.
+ */
+export function mergeLive(
+  reports: Pick<TransportLiveView, 'trips' | 'warnings'>,
+  riders: RiderLiveView | null,
+  opts: MergeLiveOptions
+): Pick<TransportLiveView, 'trips' | 'warnings' | 'extra'> {
+  const byKey = new Map<string, LiveTripView>(reports.trips.map((t) => [tripKey(t), t]));
+  const gps = new Set<string>();
+  if (riders && opts.delays) {
+    for (const t of riders.trips) {
+      if (!t.lastStopId || !t.lastStopScheduled || !t.lastStopAt || t.freshness === 'stale') continue;
+      const key = tripKey(t);
+      gps.add(key);
+      const report = byKey.get(key);
+      if (report && report.lastSeenAt > t.lastSeenAt) continue;
+      byKey.set(key, {
+        serviceDate: t.serviceDate,
+        tripId: t.tripId,
+        routeId: t.routeId,
+        delaySec: t.delaySec,
+        lastStopId: t.lastStopId,
+        lastStopScheduled: t.lastStopScheduled,
+        lastStopAt: t.lastStopAt,
+        lastSeenAt: t.lastSeenAt,
+        source: 'rider',
+        freshness: t.freshness,
+        riders: t.riders,
+        passed: t.passed,
+      });
+    }
+  }
+  const extra: LiveExtraView[] =
+    riders && opts.extra
+      ? riders.extra
+          .filter((x) => x.shown && x.ahead.length && x.freshness !== 'stale')
+          .map((x) => ({
+            id: extraId(x.rideIds),
+            routeId: x.routeId,
+            direction: x.direction,
+            variantId: x.variantId,
+            lastStopId: x.lastStopId,
+            lastStopAt: x.lastStopAt,
+            lastSeenAt: x.lastSeenAt,
+            freshness: x.freshness as Exclude<Freshness, 'stale'>,
+            riders: x.riders,
+            toStopId: x.toStopId,
+            ahead: x.ahead,
+            source: 'rider' as const,
+          }))
+      : [];
+  const byTrip = (a: { serviceDate: string; tripId: string }, b: { serviceDate: string; tripId: string }) =>
+    a.serviceDate.localeCompare(b.serviceDate) || a.tripId.localeCompare(b.tripId);
+  return {
+    trips: [...byKey.values()].sort(byTrip),
+    warnings: reports.warnings.filter((w) => !gps.has(tripKey(w))),
+    extra,
+  };
 }
 
 export interface LiveReportRow {
@@ -169,7 +275,7 @@ const tripKey = (r: { serviceDate: string; tripId: string }) => `${r.serviceDate
  * зі статусом `trip`; попередження — остання «не було», якщо після неї на ту саму чи пізнішу зупинку рейсу немає
  * «Автобус тут». Позначки, старші за `ttlMin`, не беруться.
  */
-export function liveFromReports(rows: LiveReportRow[], now: Date, opts: LiveFromReportsOptions): Omit<TransportLiveView, 'asOf' | 'extra'> {
+export function liveFromReports(rows: LiveReportRow[], now: Date, opts: LiveFromReportsOptions): Pick<TransportLiveView, 'trips' | 'warnings'> {
   const base = opts.estimate ?? DEFAULT_ESTIMATE;
   // позначка «раніше» пройшла вікно привʼязки (до earlyMaxMin) — межа оцінки не має її зрізати
   const est = { ...base, delayMinSec: Math.min(base.delayMinSec, -DEFAULT_BIND.earlyMaxMin * 60) };
@@ -230,7 +336,7 @@ export function liveServiceDates(now: Date): string[] {
 
 /** Живий стан міста з позначок (вимкнено обидва — нічого не читаємо) */
 export async function transportLive(prisma: PrismaClient, cityCode: string, now: Date, opts: LiveFromReportsOptions): Promise<TransportLiveView> {
-  const empty: TransportLiveView = { asOf: now.toISOString(), trips: [], warnings: [], extra: [] };
+  const empty: TransportLiveView = { asOf: now.toISOString(), trips: [], warnings: [], extra: [], ridesOpen: false };
   if (!opts.delay && !opts.missed) return empty;
   const rows = await prisma.transportArrivalReport.findMany({
     where: { cityCode, serviceDate: { in: liveServiceDates(now) }, liveStatus: 'trip' },

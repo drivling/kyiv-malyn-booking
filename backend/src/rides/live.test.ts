@@ -3,8 +3,8 @@
  * привʼязка, рейс поза графіком і поріг його показу. Поїздки — синтетичні треки вздовж лінії №9 (`testkit.ts`).
  */
 import { describe, expect, it } from 'vitest';
-import { CONFLICT_GAP_M, liveFromRides, tripSpeedMps, type RideLiveSource } from './live';
-import { findPlanTrip } from './plan';
+import { CONFLICT_GAP_M, FALLBACK_DWELL_SEC, TYPICAL_SPEED_MPS, aheadOf, liveFromRides, tripSpeedMps, type RideLiveSource } from './live';
+import { chainStops, findPlanTrip, tripTimeAtStop } from './plan';
 import type { RideSummary, RideSummaryLeg } from './session';
 import { RideSim, planOf, scheduledAt, summaryOf } from './testkit';
 
@@ -99,6 +99,17 @@ describe('рейс із розкладу', () => {
     expect(liveFromRides([source(1, base)], NOW + 16 * MIN)).toEqual({ trips: [], held: [], extra: [] });
   });
 
+  it('фаза 5: мить на останній зупинці й усі пройдені зупинки відрізка в порядку руху — «проїхав о …» на кожній', () => {
+    const trip = liveFromRides([source(1, base)], NOW).trips[0];
+    const ids = trip.passed.map((x) => x.stopId);
+    expect(ids[0]).toBe('st_0049');
+    expect(ids[ids.length - 1]).toBe('st_0063');
+    expect(trip.lastStopAt).toBe(trip.passed[trip.passed.length - 1].at);
+    const times = trip.passed.map((x) => Date.parse(x.at));
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it('поїздка без відрізків (ще чекає автобус) нічого не дає', () => {
     expect(liveFromRides([source(4, { ...base, legs: [] })], NOW)).toEqual({ trips: [], held: [], extra: [] });
   });
@@ -127,5 +138,49 @@ describe('рейс поза графіком', () => {
     const view = liveFromRides([source(5, noDwell), source(6, withLeg(noDwell, earlier(20, 0)))], NOW);
     expect(view.extra).toHaveLength(1);
     expect(view.extra[0]).toMatchObject({ rideIds: [5, 6], riders: 2, shown: true });
+  });
+});
+
+describe('фаза 5: рейс поза графіком на публічному табло', () => {
+  const unscheduled = withLeg(base, (leg) => ({ ...leg, binding: { status: 'unscheduled', trip: null, lateMin: null, cost: null, runnerUp: null } }));
+  const noDwell = withLeg(unscheduled, (leg) => ({ ...leg, passes: leg.passes.map((p) => ({ ...p, departedAt: p.arrivedAt })) }));
+  const chain = base.legs[0].chain;
+
+  it('кінець лінії й час на наступних зупинках: мить на останній пройденій + наш час у дорозі найближчого рейсу', () => {
+    const x = liveFromRides([source(5, unscheduled)], NOW).extra[0];
+    const stops = chainStops(plan, chain).map((st) => st.stopId);
+    expect(x.toStopId).toBe(stops[stops.length - 1]);
+    expect(x.ahead[0].stopId).toBe(stops[stops.indexOf('st_0063') + 1]);
+    expect(x.ahead.every((a) => Date.parse(a.at) > Date.parse(x.lastStopAt))).toBe(true);
+    // найближчий за часом на st_0063 — рейс 9-03: різниця часу між зупинками як у нього
+    const trip = findPlanTrip(plan, '9-03', '2026-12-08')!;
+    const next = x.ahead[0];
+    expect(Date.parse(next.at) - Date.parse(x.lastStopAt)).toBe(tripTimeAtStop(plan, trip, next.stopId)! - tripTimeAtStop(plan, trip, 'st_0063')!);
+  });
+
+  it('рейсу плану на цьому ланцюжку немає — час за відстанню зі звичайною швидкістю й стоянкою', () => {
+    const bare = { ...plan, trips: [] };
+    const stops = chainStops(bare, chain);
+    const i = stops.findIndex((st) => st.stopId === 'st_0063');
+    const at0 = 1_000_000;
+    const ahead = aheadOf(bare, chain, 'st_0063', at0);
+    expect(ahead).toHaveLength(stops.length - i - 1);
+    expect(Date.parse(ahead[0].at) - at0).toBe(Math.round(((stops[i + 1].s - stops[i].s) / TYPICAL_SPEED_MPS + FALLBACK_DWELL_SEC) * 1000));
+    expect(aheadOf(bare, chain, 'st_nowhere', at0)).toEqual([]);
+  });
+
+  it('поріг `two_stops`: «уже бачили в цей тип дня» показує рейс без двох зупинок зі стоянкою; `off` — ні', () => {
+    const asked: string[] = [];
+    const seenBefore = (x: { routeId: string; chainKey: string; stopId: string }) => {
+      asked.push(`${x.routeId}|${x.chainKey}|${x.stopId}`);
+      return true;
+    };
+    expect(liveFromRides([source(5, noDwell)], NOW).extra[0]).toMatchObject({ shown: false, seenBefore: false });
+    expect(liveFromRides([source(5, noDwell)], NOW, { seenBefore }).extra[0]).toMatchObject({ shown: true, seenBefore: true });
+    expect(asked).toEqual(['9|there|st_0063']);
+    expect(liveFromRides([source(5, noDwell)], NOW, { seenBefore, unscheduledConfidence: 'off' }).extra[0].shown).toBe(false);
+    // упевнений і без знахідок (дві зупинки зі стоянкою) — знахідки не питаємо
+    liveFromRides([source(5, unscheduled)], NOW, { seenBefore });
+    expect(asked).toHaveLength(1);
   });
 });

@@ -3039,6 +3039,46 @@
   }
 }
 
+/*
+ * «Маячок», фаза 5: GPS пасажира. Дані старші за 2 хв — порожня крапка без пульсу, час звичайним кольором
+ * («за GPS пасажира N хв тому» каже це словами). Рейс поза графіком — окрема картка з пунктирною рамкою й «≈».
+ */
+.lt-live-dot--stale {
+  background: transparent;
+  border: 1.5px solid currentColor;
+  box-sizing: border-box;
+  animation: none;
+}
+
+.lt-board-card__live--stale,
+.lt-live-note--stale {
+  color: var(--lt-text-muted);
+  font-weight: 400;
+}
+
+.lt-board-card--extra {
+  border-style: dashed;
+  border-color: var(--lt-origin);
+}
+
+.lt-board-card__live--extra {
+  color: var(--lt-origin-ink);
+}
+
+.lt-live-about {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: var(--lt-fs-xs);
+  line-height: 1.4;
+  color: var(--lt-origin-ink);
+}
+
+.lt-live-about .lt-live-dot {
+  transform: translateY(-1px);
+}
+
 /* Сторінка маршруту: чип рейсу й стрічка зупинок обраного рейсу */
 .lt-departure-chip__sched,
 /* у стрічці зупинок колонка часу вузька: графік — під новим часом, а не поруч */
@@ -3086,6 +3126,8 @@
 @media print {
   .lt-board-card__live,
   .lt-board-card__warn,
+  .lt-board-cards > li:has(> .lt-board-card--extra),
+  .lt-live-about,
   .lt-live-note,
   .lt-departure-chip__sched,
   .lt-stop-time-sched {

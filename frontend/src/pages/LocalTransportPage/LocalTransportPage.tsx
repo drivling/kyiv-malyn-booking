@@ -1464,6 +1464,8 @@ export const LocalTransportPage: React.FC = () => {
                             ? liveAt(live, { tripId: row.tripId, serviceDate: liveServiceDate, stopId: row.fromKey, scheduledMins: clockToMins(row.dep), nowMs: liveNowMs })
                             : null;
                           const chipMoved = chipLive !== null && chipLive.state !== 'passed' && chipLive.shownMins !== chipLive.scheduledMins;
+                          // GPS «Маячка» вже не свіжий — час той самий, звичайним кольором, крапка порожня
+                          const chipStale = chipLive?.stale ?? false;
                           const chipAria = chipLive
                             ? `${chipMoved ? `${formatTime(chipLive.shownMins)}, за розкладом ${row.dep}` : row.dep}, ${chipLive.state === 'passed' ? `проїхав о ${formatTime(chipLive.shownMins)}` : liveStateText(chipLive)}, ${liveSourceText(chipLive)}`
                             : undefined;
@@ -1471,7 +1473,7 @@ export const LocalTransportPage: React.FC = () => {
                             <button
                               key={`${row.dep}-${row.arr}-${i}`}
                               type="button"
-                              className={`lt-chip lt-departure-chip lt-long-press ${row.variant ? 'lt-departure-chip--variant' : ''} ${chipMoved ? `lt-departure-chip--${chipLive?.state}` : ''}`}
+                              className={`lt-chip lt-departure-chip lt-long-press ${row.variant ? 'lt-departure-chip--variant' : ''} ${chipMoved && !chipStale ? `lt-departure-chip--${chipLive?.state}` : ''}`}
                               aria-pressed={pressed}
                               aria-label={chipAria}
                               onClick={() => pickDeparture(row, 'strip')}
@@ -1480,7 +1482,7 @@ export const LocalTransportPage: React.FC = () => {
                               <span className="lt-departure-chip__dep">
                                 {chipMoved && chipLive ? formatTime(chipLive.shownMins) : row.dep}
                                 {chipMoved ? <s className="lt-departure-chip__sched">{row.dep}</s> : null}
-                                {chipLive ? <span className="lt-live-dot" aria-hidden /> : null}
+                                {chipLive ? <span className={`lt-live-dot ${chipStale ? 'lt-live-dot--stale' : ''}`} aria-hidden /> : null}
                                 {variantMark(row)}
                               </span>
                               {fromStop && toStop ? <span className="lt-departure-chip__arr">→ {row.arr}</span> : null}
@@ -1626,8 +1628,8 @@ export const LocalTransportPage: React.FC = () => {
                       return (
                         <>
                           {note ? (
-                            <p className={`lt-live-note lt-live-note--${note.state}`}>
-                              <span className="lt-live-dot" aria-hidden />
+                            <p className={`lt-live-note lt-live-note--${note.stale ? 'stale' : note.state}`}>
+                              <span className={`lt-live-dot ${note.stale ? 'lt-live-dot--stale' : ''}`} aria-hidden />
                               Рейс {formatTime(selectedTrip.baseTime)}{' '}
                               {liveStateText({ ...note, scheduledMins: 0, shownMins: 0 })} · з зупинки «{displayNameForStopKey(note.lastStopId, stopsCatalog)}»
                               {' · '}
@@ -1696,7 +1698,7 @@ export const LocalTransportPage: React.FC = () => {
                                     }
                                     return (
                                       <span
-                                        className={`lt-stop-time lt-stop-time--${stopLive.state === 'passed' ? (stopLive.delayMin > 0 ? 'late' : 'early') : stopLive.state}`}
+                                        className={`lt-stop-time lt-stop-time--${stopLive.state === 'passed' ? (stopLive.shownMins > arrivalMins ? 'late' : 'early') : stopLive.state}`}
                                         aria-label={`${stopLive.state === 'passed' ? 'проїхав о' : 'очікується о'} ${formatTime(stopLive.shownMins)}, за розкладом ${formatTime(arrivalMins)}`}
                                       >
                                         {formatTime(stopLive.shownMins)}

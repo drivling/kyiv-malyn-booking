@@ -291,6 +291,40 @@ function unscheduledFindings(model: FindingsModel, rides: FindingsRide[], report
   return out.sort((a, b) => b.dates.length - a.dates.length || b.sightings - a.sightings || DAY_TYPES.indexOf(a.dayType) - DAY_TYPES.indexOf(b.dayType) || a.routeId.localeCompare(b.routeId) || a.departure.localeCompare(b.departure));
 }
 
+/** Відстань між двома часами доби з переходом через північ, хв */
+const clockGap = (a: number, b: number): number => {
+  const d = (((a - b) % 1440) + 1440) % 1440;
+  return Math.min(d, 1440 - d);
+};
+
+/**
+ * Фаза 5: чи рейс поза графіком, що їде зараз, уже бачили в цей тип дня. Відправлення від першої зупинки лінії
+ * відновлюється назад нашими сегментами (як у знахідках); такий самий — та сама лінія й тип дня, відправлення не далі
+ * `CLUSTER_GAP_MIN` від кластера знахідки, і бачили його в іншу дату, ніж сьогоднішня поїздка.
+ */
+export function seenBeforeOf(
+  model: FindingsModel,
+  found: UnscheduledFinding[]
+): (x: { routeId: string; chainKey: string; stopId: string; at: number }) => boolean {
+  return (x) => {
+    const offset = model.offsets.get(`${x.routeId}|${x.chainKey}`)?.get(x.stopId);
+    if (offset === undefined) return false;
+    const { serviceDate, mins } = serviceClock(x.at - offset * 1000);
+    const dayType = dayTypeOf(serviceDate);
+    return found.some(
+      (f) =>
+        f.dayType === dayType &&
+        f.routeId === x.routeId &&
+        f.chainKey === x.chainKey &&
+        f.dates.some((d) => d !== serviceDate) &&
+        [f.earliest, f.departure, f.latest].some((t) => {
+          const m = parseClockMins(t);
+          return m !== null && clockGap(m, mins) <= CLUSTER_GAP_MIN;
+        })
+    );
+  };
+}
+
 function shiftFindings(model: FindingsModel, rides: FindingsRide[], reports: FindingsReport[]): ShiftFinding[] {
   // рейс + тип дня → дата → свідчення «факт − розклад», хв
   const groups = new Map<string, { routeId: string; tripId: string; dayType: DayType; byDate: Map<string, number[]>; rides: number; reports: number }>();

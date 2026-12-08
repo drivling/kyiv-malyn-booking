@@ -135,7 +135,7 @@ export function heldText(h: AdminLiveHeld): string {
 
 export const THRESHOLD_LABEL: Record<AdminTransportLive['shown']['unscheduledConfidence'], string> = {
   off: 'не показувати',
-  two_stops: 'після двох зупинок або двох пасажирів',
+  two_stops: 'після двох зупинок, двох пасажирів або якщо такий рейс уже бачили',
   immediate: 'одразу',
 };
 

@@ -10,16 +10,19 @@
  *   миттю проїзду спільної зупинки, а без неї — за зсувами, виміряними майже водночас (`busGapM`); інакше не знаємо.
  * - Пасажири одного рейсу, що погоджуються, — одна картка: найсвіжіша поправка, `riders` — скільки їх.
  * - Відрізок поза графіком — рейс поза графіком від останньої пройденої зупинки. Показали б його лише після порога
- *   `unscheduledConfidence`: `two_stops` — дві пройдені зупинки із зупинкою біля них або два пасажири в одному
- *   автобусі; `immediate` — одразу; `off` — ніколи.
+ *   `unscheduledConfidence`: `two_stops` — дві пройдені зупинки із зупинкою біля них, два пасажири в одному
+ *   автобусі або такий самий рейс уже бачили в цей тип дня (`seenBefore`, знахідки графіка); `immediate` — одразу;
+ *   `off` — ніколи.
+ * - Фаза 5 (публічне табло): рейс несе `passed` — зупинки останнього відрізка з миттю проїзду (табло пише «проїхав о …»
+ *   на кожній), рейс поза графіком — `ahead`: час на наступних зупинках до кінця лінії за нашим часом у дорозі.
  *
  * Чистий модуль: «зараз» — параметр.
  */
 import type { Direction } from '../gtfs-stop-times';
 import { kyivClock, minsToHhmm } from '../kyiv-time';
 import { DEFAULT_ESTIMATE, type RideEstimateConfig, type UnscheduledConfidence } from './config';
-import { delayAt, liveExtra, liveTrip, type Freshness } from './estimate';
-import { findPlanTrip, planLines, tripTimeAtStop, type PlanTrip, type RidePlan } from './plan';
+import { delayAt, lastStopOf, liveExtra, liveTrip, type Freshness } from './estimate';
+import { chainStops, findPlanTrip, planLines, tripTimeAtStop, type PlanTrip, type RidePlan } from './plan';
 import type { RideSummary, RideSummaryLeg } from './session';
 
 /** автобуси двох пасажирів «одного рейсу» далі за це один від одного за лінією — одна привʼязка хибна, м */
@@ -45,11 +48,21 @@ export interface RiderTripView {
   lastStopId: string | null;
   /** час рейсу на тій зупинці за розкладом, HH:MM */
   lastStopScheduled: string | null;
+  /** коли автобус був на тій зупинці, ISO */
+  lastStopAt: string | null;
+  /** пройдені зупинки відрізка в порядку руху з миттю проїзду (відправлення, а без нього — прибуття), ISO */
+  passed: StopAt[];
   lastSeenAt: string;
   freshness: Freshness;
   source: 'rider';
   rideIds: number[];
   riders: number;
+}
+
+/** Зупинка й мить на ній, ISO */
+export interface StopAt {
+  stopId: string;
+  at: string;
 }
 
 export type HeldReason = 'ambiguous' | 'conflict';
@@ -81,8 +94,23 @@ export interface RiderExtraView {
   freshness: Freshness;
   stopsWithDwell: number;
   riders: number;
+  /** такий самий рейс уже бачили в цей тип дня (знахідки графіка) */
+  seenBefore: boolean;
+  /** кінець лінії, якою автобус їде */
+  toStopId: string | null;
+  /** наступні зупинки до кінця лінії з розрахунковим часом: мить на останній пройденій + наш час у дорозі */
+  ahead: StopAt[];
   /** показали б людям за порогом `unscheduledConfidence` */
   shown: boolean;
+}
+
+/** Що треба знати, щоб спитати знахідки графіка, чи такий рейс уже бачили: лінія, зупинка й мить на ній */
+export interface ExtraSighting {
+  routeId: string;
+  /** `there` | `back` | id варіанта шляху */
+  chainKey: string;
+  stopId: string;
+  at: number;
 }
 
 export interface RiderLiveView {
@@ -94,6 +122,52 @@ export interface RiderLiveView {
 export interface LiveFromRidesOptions {
   estimate?: RideEstimateConfig;
   unscheduledConfidence?: UnscheduledConfidence;
+  /** чи такий самий рейс поза графіком уже бачили в цей тип дня; немає — не бачили */
+  seenBefore?: (x: ExtraSighting) => boolean;
+}
+
+/** звичайна стоянка на зупинці, коли рейсу плану на цьому ланцюжку немає й час рахуємо за відстанню, с */
+export const FALLBACK_DWELL_SEC = 20;
+
+/**
+ * Час рейсу поза графіком на наступних зупинках його ланцюжка: мить на останній пройденій + наш час у дорозі між
+ * зупинками за рейсом плану того самого ланцюжка, найближчим за часом на цій зупинці (укорочений — лише до свого
+ * кінця). Рейсу, що обслуговує зупинку, немає — за відстанню зі звичайною швидкістю й стоянкою.
+ */
+export function aheadOf(plan: RidePlan, chain: number, lastStopId: string, lastStopAt: number): StopAt[] {
+  const stops = chainStops(plan, chain);
+  const i = stops.findIndex((x) => x.stopId === lastStopId);
+  if (i < 0) return [];
+  const index = stops[i].index;
+  let best: PlanTrip | null = null;
+  let bestGap = Infinity;
+  for (const t of plan.trips) {
+    if (t.chain !== chain || index < t.from || index >= t.to) continue;
+    const gap = Math.abs(t.departMs + t.sec[index - t.from] * 1000 - lastStopAt);
+    if (gap < bestGap) {
+      best = t;
+      bestGap = gap;
+    }
+  }
+  const out: StopAt[] = [];
+  for (const next of stops.slice(i + 1)) {
+    let ms: number;
+    if (best) {
+      if (next.index > best.to) break;
+      ms = lastStopAt + (best.sec[next.index - best.from] - best.sec[index - best.from]) * 1000;
+    } else {
+      const hops = out.length + 1;
+      ms = lastStopAt + Math.round(((next.s - stops[i].s) / TYPICAL_SPEED_MPS + hops * FALLBACK_DWELL_SEC) * 1000);
+    }
+    out.push({ stopId: next.stopId, at: iso(ms) });
+  }
+  return out;
+}
+
+/** Кінцева ланцюжка (остання справжня зупинка) */
+function chainEnd(plan: RidePlan, chain: number): string | null {
+  const stops = chainStops(plan, chain);
+  return stops.length ? stops[stops.length - 1].stopId : null;
 }
 
 /** Середня швидкість рейсу за розкладом на його зрізі, м/с */
@@ -123,6 +197,8 @@ interface TripCandidate {
   seen: Map<string, [number | null, number | null]>;
   lastStopId: string | null;
   lastStopScheduled: string | null;
+  lastStopAt: number | null;
+  passed: StopAt[];
   lastSeenAt: number;
   freshness: Freshness;
 }
@@ -154,6 +230,8 @@ function busGapM(a: TripCandidate, b: TripCandidate): number | null {
 interface ExtraCandidate {
   rideId: number;
   routeId: string;
+  plan: RidePlan;
+  chain: number;
   key: string;
   direction: Direction;
   variantId: string | null;
@@ -168,6 +246,16 @@ interface ExtraCandidate {
 }
 
 const lastLeg = (summary: RideSummary): RideSummaryLeg | undefined => summary.legs[summary.legs.length - 1];
+
+/** Пройдені зупинки відрізка з миттю проїзду, у порядку руху (і через прогалину — автобус таки проїхав) */
+function passedOf(leg: RideSummaryLeg): StopAt[] {
+  const out: StopAt[] = [];
+  for (const p of leg.passes) {
+    const at = p.departedAt ?? p.arrivedAt;
+    if (p.chain === leg.chain && at !== null) out.push({ stopId: p.stopId, at: iso(at) });
+  }
+  return out;
+}
 
 /** Чи два пасажири поза графіком в одному автобусі: та сама лінія, і за `TYPICAL_SPEED_MPS` вони поруч */
 function sameBus(a: ExtraCandidate, b: ExtraCandidate): boolean {
@@ -189,7 +277,7 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
     if (leg.binding.status === 'unscheduled' || !leg.binding.trip) {
       const extra = liveExtra(src.plan, leg, now, est);
       if (!extra || !leg.lastMoving) continue;
-      extras.push({ rideId: src.rideId, key: leg.key, ...extra, s: leg.lastMoving.s, t: leg.lastMoving.t });
+      extras.push({ rideId: src.rideId, plan: src.plan, chain: leg.chain, key: leg.key, ...extra, s: leg.lastMoving.s, t: leg.lastMoving.t });
       continue;
     }
     const trip = findPlanTrip(src.plan, leg.binding.trip.tripId, leg.binding.trip.serviceDate);
@@ -209,6 +297,8 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
       seen: new Map(leg.passes.filter((p) => p.chain === leg.chain && !p.interpolated).map((p): [string, [number | null, number | null]] => [p.stopId, [p.arrivedAt, p.departedAt]])),
       lastStopId: live.lastStopId,
       lastStopScheduled: live.lastStopId ? hhmmAt(tripTimeAtStop(src.plan, trip, live.lastStopId)) : null,
+      lastStopAt: lastStopOf(leg)?.at ?? null,
+      passed: passedOf(leg),
       lastSeenAt: live.lastSeenAt,
       freshness: live.freshness,
     };
@@ -242,6 +332,8 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
       delaySec: fresh.delaySec,
       lastStopId: fresh.lastStopId,
       lastStopScheduled: fresh.lastStopScheduled,
+      lastStopAt: fresh.lastStopAt === null ? null : iso(fresh.lastStopAt),
+      passed: fresh.passed,
       lastSeenAt: iso(fresh.lastSeenAt),
       freshness: fresh.freshness,
       source: 'rider',
@@ -257,7 +349,12 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
     const group = [head, ...left.filter((c) => sameBus(head, c))];
     for (const c of group.slice(1)) left.splice(left.indexOf(c), 1);
     const stopsWithDwell = Math.max(...group.map((c) => c.stopsWithDwell));
-    const shown = threshold === 'immediate' || (threshold === 'two_stops' && (stopsWithDwell >= EXTRA_DWELL_STOPS || group.length >= 2));
+    const sure = stopsWithDwell >= EXTRA_DWELL_STOPS || group.length >= 2;
+    // знахідки графіка питаємо лише тоді, коли від них щось залежить
+    const seenBefore = threshold !== 'off' && !sure && opts.seenBefore
+      ? opts.seenBefore({ routeId: head.routeId, chainKey: head.key, stopId: head.lastStopId, at: head.lastStopAt })
+      : false;
+    const shown = threshold === 'immediate' || (threshold === 'two_stops' && (sure || seenBefore));
     extra.push({
       rideIds: group.map((c) => c.rideId).sort((a, b) => a - b),
       routeId: head.routeId,
@@ -269,6 +366,9 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
       freshness: head.freshness,
       stopsWithDwell,
       riders: group.length,
+      seenBefore,
+      toStopId: chainEnd(head.plan, head.chain),
+      ahead: aheadOf(head.plan, head.chain, head.lastStopId, head.lastStopAt),
       shown,
     });
   }

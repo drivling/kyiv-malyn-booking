@@ -38,6 +38,9 @@ const site_settings_1 = require("./routes/site-settings");
 const admin_notification_settings_1 = require("./routes/admin-notification-settings");
 const transport_1 = require("./routes/transport");
 const transport_rides_1 = require("./routes/transport-rides");
+const settings_1 = require("./rides/settings");
+const public_live_1 = require("./rides/public-live");
+const local_transport_1 = require("./local-transport");
 const request_timing_1 = require("./middleware/request-timing");
 const telegram_user_session_1 = require("./telegram-user-session");
 const require_admin_1 = require("./middleware/require-admin");
@@ -137,15 +140,26 @@ function createApp(deps) {
     app.use((0, admin_notification_settings_1.createAdminNotificationSettingsRouter)({ prisma }));
     // подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
     app.use((0, passenger_gift_1.createPassengerGiftRouter)({ prisma, notifyAdmin: deps.notifyPassengerGift ?? telegram_1.sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
+    // «Маячок», фаза 5: одні налаштування поїздок і один кеш поїздок на табло — для публічного табло й адмінки
+    const ridesSettings = deps.rides?.settings ?? (0, settings_1.createRidesSettings)(prisma);
+    const ridersLive = (0, public_live_1.createRidersLive)({ prisma, settings: ridesSettings, loadDataset: (cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode) });
     app.use((0, transport_1.createTransportRouter)({
         prisma,
         adminPassword: ADMIN_PASSWORD,
+        ridersLive,
         sourceWatch: { notify: telegram_1.sendAdminAlertHtml, ...deps.sourceWatch },
         ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
         ...(deps.now ? { now: deps.now } : {}),
     }));
     // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
-    app.use((0, transport_rides_1.createTransportRidesRouter)({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
+    app.use((0, transport_rides_1.createTransportRidesRouter)({
+        prisma,
+        settings: ridesSettings,
+        ridersLive,
+        ...(deps.rides ? { rides: deps.rides.rides } : {}),
+        ...(deps.now ? { now: deps.now } : {}),
+        ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}),
+    }));
     // Глобальний обробник помилок — завжди повертаємо JSON
     app.use((err, _req, res, _next) => {
         console.error('❌ Unhandled error:', err);

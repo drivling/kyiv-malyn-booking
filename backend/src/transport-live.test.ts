@@ -4,7 +4,8 @@
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { arrivalLiveStatus, headwayMin, liveFromReports, liveServiceDates, reportWindow, type LiveReportRow } from './transport-live';
+import { arrivalLiveStatus, extraId, headwayMin, liveFromReports, liveServiceDates, mergeLive, reportWindow, type LiveReportRow, type LiveTripView, type LiveWarningView } from './transport-live';
+import type { RiderExtraView, RiderLiveView, RiderTripView } from './rides/live';
 import { liveConfigOf } from './transport-live-settings';
 
 const kyiv = (hhmm: string, date = '2026-12-08') => new Date(`${date}T${hhmm}:00+02:00`);
@@ -127,4 +128,112 @@ test('liveFromReports: рейс 23:55 із позначкою о 00:05 — мо�
 test('liveConfigOf: зіпсоване й поза межами — типове (усе вимкнено, 90 хв)', () => {
   assert.deepEqual(liveConfigOf({}), { arrivals: { delay: false, missed: false, ttlMin: 90 } });
   assert.deepEqual(liveConfigOf({ 'arrivals.delay': true, 'arrivals.missed': 'так', 'arrivals.ttlMin': 9999 }), { arrivals: { delay: true, missed: false, ttlMin: 90 } });
+});
+
+// ── «Маячок», фаза 5: поїздки як друге джерело табло ──
+
+const reportTrip = (over: Partial<LiveTripView> = {}): LiveTripView => ({
+  serviceDate: '2026-12-08',
+  tripId: '9-03',
+  routeId: '9',
+  delaySec: 300,
+  lastStopId: 'st_0063',
+  lastStopScheduled: '08:20',
+  lastStopAt: kyiv('08:25').toISOString(),
+  lastSeenAt: kyiv('08:25').toISOString(),
+  source: 'report',
+  ...over,
+});
+const riderTrip = (over: Partial<RiderTripView> = {}): RiderTripView => ({
+  serviceDate: '2026-12-08',
+  tripId: '9-03',
+  routeId: '9',
+  delaySec: 420,
+  lastStopId: 'st_0255',
+  lastStopScheduled: '08:24',
+  lastStopAt: kyiv('08:31').toISOString(),
+  passed: [{ stopId: 'st_0049', at: kyiv('08:20').toISOString() }, { stopId: 'st_0255', at: kyiv('08:31').toISOString() }],
+  lastSeenAt: kyiv('08:31').toISOString(),
+  freshness: 'live',
+  source: 'rider',
+  rideIds: [11, 12],
+  riders: 2,
+  ...over,
+});
+const riderExtra = (over: Partial<RiderExtraView> = {}): RiderExtraView => ({
+  rideIds: [21],
+  routeId: '9',
+  direction: 'there',
+  variantId: null,
+  lastStopId: 'st_0063',
+  lastStopAt: kyiv('14:02').toISOString(),
+  lastSeenAt: kyiv('14:03').toISOString(),
+  freshness: 'live',
+  stopsWithDwell: 2,
+  riders: 1,
+  seenBefore: false,
+  toStopId: 'st_0300',
+  ahead: [{ stopId: 'st_0255', at: kyiv('14:05').toISOString() }],
+  shown: true,
+  ...over,
+});
+const riders = (over: Partial<RiderLiveView> = {}): RiderLiveView => ({ trips: [riderTrip()], held: [], extra: [riderExtra()], ...over });
+const missed = (over: Partial<LiveWarningView> = {}): LiveWarningView => ({
+  serviceDate: '2026-12-08',
+  tripId: '9-03',
+  routeId: '9',
+  stopId: 'st_0300',
+  scheduledTime: '08:40',
+  at: kyiv('08:20').toISOString(),
+  waitedMin: 20,
+  source: 'report',
+  ...over,
+});
+const BOTH = { delays: true, extra: true };
+
+test('mergeLive: свіжіша поправка рейсу — GPS; номерів поїздок у відповіді немає', () => {
+  const out = mergeLive({ trips: [reportTrip()], warnings: [] }, riders(), BOTH);
+  assert.equal(out.trips.length, 1);
+  assert.deepEqual(
+    [out.trips[0].source, out.trips[0].delaySec, out.trips[0].lastStopId, out.trips[0].freshness, out.trips[0].riders, out.trips[0].passed?.length],
+    ['rider', 420, 'st_0255', 'live', 2, 2]
+  );
+  assert.doesNotMatch(JSON.stringify(out), /rideIds|"held"|"shown"|stopsWithDwell/);
+});
+
+test('mergeLive: позначка «Автобус тут» новіша за останні GPS-дані — лишається позначка', () => {
+  const later = reportTrip({ lastSeenAt: kyiv('08:40').toISOString(), lastStopAt: kyiv('08:40').toISOString(), lastStopId: 'st_0300' });
+  assert.equal(mergeLive({ trips: [later], warnings: [] }, riders(), BOTH).trips[0].source, 'report');
+  // рівні миті — GPS
+  const same = reportTrip({ lastSeenAt: kyiv('08:31').toISOString() });
+  assert.equal(mergeLive({ trips: [same], warnings: [] }, riders(), BOTH).trips[0].source, 'rider');
+});
+
+test('mergeLive: «автобуса не було» знімає GPS-поправка того самого рейсу (автобус є, він запізнюється); чужий рейс — ні', () => {
+  const warnings = [missed(), missed({ tripId: '9-04' })];
+  assert.deepEqual(mergeLive({ trips: [], warnings }, riders(), BOTH).warnings.map((w) => w.tripId), ['9-04']);
+  // показ GPS вимкнено — попередження лишаються
+  assert.equal(mergeLive({ trips: [], warnings }, riders(), { delays: false, extra: true }).warnings.length, 2);
+});
+
+test('mergeLive: GPS без останньої зупинки чи часу на ній не показується; перемикачі окремо', () => {
+  const blind = riders({ trips: [riderTrip({ lastStopId: null, lastStopScheduled: null, lastStopAt: null })] });
+  assert.deepEqual(mergeLive({ trips: [], warnings: [] }, blind, BOTH).trips, []);
+  assert.deepEqual(mergeLive({ trips: [reportTrip()], warnings: [] }, riders(), { delays: false, extra: false }), { trips: [reportTrip()], warnings: [], extra: [] });
+  assert.deepEqual(mergeLive({ trips: [], warnings: [] }, null, BOTH), { trips: [], warnings: [], extra: [] });
+});
+
+test('mergeLive: рейс поза графіком — лише після порога й із зупинками попереду; ключ — хеш, не номер поїздки', () => {
+  const view = riders({ trips: [], extra: [riderExtra(), riderExtra({ rideIds: [22], shown: false }), riderExtra({ rideIds: [23], ahead: [] })] });
+  const out = mergeLive({ trips: [], warnings: [] }, view, BOTH).extra;
+  assert.equal(out.length, 1);
+  assert.deepEqual(
+    [out[0].routeId, out[0].direction, out[0].lastStopId, out[0].toStopId, out[0].ahead.length, out[0].riders, out[0].source],
+    ['9', 'there', 'st_0063', 'st_0300', 1, 1, 'rider']
+  );
+  assert.match(out[0].id, /^[0-9a-f]{12}$/);
+  assert.equal(out[0].id, extraId([21]));
+  assert.notEqual(extraId([21]), extraId([21, 22]));
+  assert.equal(extraId([22, 21]), extraId([21, 22]));
+  assert.deepEqual(mergeLive({ trips: [], warnings: [] }, view, { delays: true, extra: false }).extra, []);
 });
