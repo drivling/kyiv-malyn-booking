@@ -16,6 +16,7 @@ import { DEFAULT_TRANSPORT_CITY, parseTransportCity } from './transport-city';
 import { TRANSPORT_MODELS, createTransportTestStore, type StoreCall, type StoreRow, type TransportTestStore } from './transport-test-store';
 import { createRidesSettings } from './rides/settings';
 import { createRides } from './rides/store';
+import { RIDE_CONSENT_VERSION } from './rides/session';
 
 const ADMIN = 'tenancy-test-password';
 const auth = { Authorization: adminAuthToken(ADMIN) };
@@ -143,13 +144,13 @@ test('кожен запит до транспортних таблиць нес�
   // «Маячок»: поїздка від старту до завершення, адмінка й сторож
   await request(app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true } }).expect(200);
   await request(app).get('/transport/rides/config?clientId=abcd-1234-efgh').expect(200);
-  const started = (await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '2', stopId: 'st_0001', consent: true }).expect(201)).body;
+  const started = (await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '2', stopId: 'st_0001', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION }).expect(201)).body;
   const rideKey = { rideId: started.ride.rideId, secret: started.secret };
   const fixAt = Date.now();
   await request(app).post('/transport/rides/points').send({ ...rideKey, sentAt: fixAt, fixes: [{ t: fixAt - 2000, lat: 50.77, lng: 29.24, acc: 6 }, { t: fixAt - 1000, lat: 50.7701, lng: 29.2402, acc: 6 }] }).expect(200);
   await request(app).get(`/admin/transport/rides/${rideKey.rideId}`).set(auth).expect(200);
   // нова поїздка того самого браузера завершує попередню
-  await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0002-bbbb', routeId: '2', consent: true }).expect(201);
+  await request(app).post('/transport/rides').set(auth).send({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0002-bbbb', routeId: '2', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION }).expect(201);
   const ended = (await request(app).post('/transport/rides/end').send(rideKey).expect(200)).body;
   assert.equal(ended.ride.status, 'ended');
   const rideList = (await request(app).get('/admin/transport/rides').set(auth).expect(200)).body;

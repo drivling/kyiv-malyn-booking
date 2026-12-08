@@ -19,7 +19,7 @@
  * Координати нікуди, крім цих запитів, не йдуть: ні в GA, ні в адресу сторінки, ні в лог.
  */
 import type { RideEndReason, RideFix, RideView } from '@/types';
-import { RIDE_BUFFER_MAX, newClientRideId, type RideSession, type RideStore } from './rideSession';
+import { RIDE_BUFFER_MAX, RIDE_CONSENT_VERSION, newClientRideId, type RideSession, type RideStore } from './rideSession';
 
 export const RIDE_BATCH_MAX = 240;
 /** Розбір сервера не слухає точки частіше ніж раз на 4 с (`minStepSec`), а сирих точок на поїздку — до 3000 */
@@ -40,7 +40,8 @@ export type GpsState = 'asking' | 'ok' | 'weak' | 'denied' | 'unavailable' | 'si
 /** `moved` — поїздку тепер веде інша вкладка (або там її вже завершили): ця нічого не шле */
 export type RideStep = 'starting' | 'active' | 'ended' | 'failed' | 'moved';
 /** Чому поїздка не почалась: немає доступу, маршруту, забагато стартів, немає мережі, запит відхилено */
-export type RideFailure = 'access' | 'route' | 'limit' | 'network' | 'invalid';
+/** `consent` — сервер чекає новіший текст згоди (409): сторінка застаріла */
+export type RideFailure = 'access' | 'route' | 'limit' | 'network' | 'consent' | 'invalid';
 
 export interface RideState {
   step: RideStep;
@@ -60,7 +61,7 @@ export interface RideState {
 }
 
 export interface RideApi {
-  start(body: { clientId: string; clientRideId: string; routeId: string; tripId?: string; stopId?: string; consent: true; city?: string }): Promise<{ ride: RideView; secret: string }>;
+  start(body: { clientId: string; clientRideId: string; routeId: string; tripId?: string; stopId?: string; consent: true; age14: true; consentVersion: string; city?: string }): Promise<{ ride: RideView; secret: string }>;
   points(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; city?: string }): Promise<{ ride: RideView }>;
   end(body: { rideId: number; secret: string; pressedAt?: number; sentAt?: number; fixes?: RideFix[]; city?: string }): Promise<{ ride: RideView }>;
 }
@@ -325,7 +326,10 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
         routeId: session.routeId,
         ...(session.tripId ? { tripId: session.tripId } : {}),
         ...(session.stopId ? { stopId: session.stopId } : {}),
+        // поїздка є лише після екрана згоди з «Мені вже є 14 років» (RideScreen.tsx)
         consent: true,
+        age14: true,
+        consentVersion: RIDE_CONSENT_VERSION,
         ...city,
       });
       // скасували або екран розмонтовано, поки запит ішов: поїздку поверне повтор старту з тим самим clientRideId,
@@ -349,7 +353,7 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
           return;
         }
       }
-      const failure: RideFailure = status === 403 ? 'access' : status === 404 ? 'route' : status === 429 ? 'limit' : isTransient(status) ? 'network' : 'invalid';
+      const failure: RideFailure = status === 403 ? 'access' : status === 404 ? 'route' : status === 409 ? 'consent' : status === 429 ? 'limit' : isTransient(status) ? 'network' : 'invalid';
       stopWatch();
       // без мережі людина може спробувати ще раз — точки, зібрані поки чекали, лишаємо; решта відмов остаточні.
       // У сховищі поїздки немає (вона потрапляє туди лише після старту): закрили вкладку — нічого не почнеться саме

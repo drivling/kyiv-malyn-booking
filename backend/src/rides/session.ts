@@ -11,8 +11,12 @@ import { lastStopOf } from './estimate';
 import { chainStops, type RidePlan } from './plan';
 import { FIX_MAX_WAIT_MS, clockOffsetMs, correctFixTimes, matchRide, silentCutAt, type FixBatch, type KeptFix, type RideEndReason, type RideLeg, type RideMatch, type RidePhase } from './track';
 
-/** Версія тексту згоди на поїздку (екран згоди — фаза 2б); новий текст — нова версія */
-export const RIDE_CONSENT_VERSION = 'rides-2026-12';
+/**
+ * Версія тексту згоди на поїздку; новий текст — нова версія (копія у фронтенді — `ride/rideSession.ts`, тест у `ride/rideText.test.ts` звіряє).
+ * `rides-2026-12` — тестовий режим без балів (фаза 2б); `rides-2026-12-points` — бали, правила й «Мені вже є 14 років»
+ * (фаза 4б, рішення власника 2026-12-08: від 14 років самостійно).
+ */
+export const RIDE_CONSENT_VERSION = 'rides-2026-12-points';
 export const RIDE_SUMMARY_VERSION = 1;
 /** точок в одному пакеті не більше за це (зайві — 400: браузер ділить сам) */
 export const RIDE_BATCH_MAX = 240;
@@ -42,16 +46,23 @@ export interface RideStartInput {
 }
 
 /**
- * Тіло `POST /transport/rides`: `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, city? }`.
- * Без згоди, без id браузера чи маршруту — null (400).
+ * Тіло `POST /transport/rides`: `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, age14: true,
+ * consentVersion, city? }`. Без згоди, без «Мені вже є 14 років», без id браузера чи маршруту — null (400).
+ * Версію згоди перевіряє `consentIsCurrent` окремо й раніше: стара вкладка (`consent: true` без поточної версії, навіть
+ * без `age14`) — 409, а не 400.
  */
 export function parseRideStart(body: unknown): RideStartInput | null {
   const b = (body ?? {}) as Record<string, unknown>;
   const clientId = typeof b.clientId === 'string' && CLIENT_ID_RE.test(b.clientId.trim()) ? b.clientId.trim() : null;
   const clientRideId = typeof b.clientRideId === 'string' && RIDE_ID_RE.test(b.clientRideId) ? b.clientRideId : null;
   const routeId = datasetId(b.routeId);
-  if (!clientId || !clientRideId || !routeId || b.consent !== true) return null;
+  if (!clientId || !clientRideId || !routeId || b.consent !== true || b.age14 !== true) return null;
   return { clientId, clientRideId, routeId, tripId: datasetId(b.tripId), stopId: datasetId(b.stopId) };
+}
+
+/** Людина погодилась саме з тим текстом, який зараз на екрані згоди (`consentVersion` у тілі старту) */
+export function consentIsCurrent(body: unknown): boolean {
+  return ((body ?? {}) as Record<string, unknown>).consentVersion === RIDE_CONSENT_VERSION;
 }
 
 export interface RideKey {

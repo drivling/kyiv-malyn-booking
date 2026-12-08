@@ -107,6 +107,30 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* «Маячок» у аркуші дій: темна кнопка з маячком, як корінець «Я їду цим» на картці (ride/RideEntry.css) */
+.lt-arrival-ride {
+  padding-bottom: 12px;
+  border-bottom: 1px dashed #dde3e6;
+}
+.lt-arrival-btn--ride {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-color: #054752;
+  background: #054752;
+  color: #fff;
+  font-weight: 700;
+}
+.lt-arrival-ride__dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00aff5;
+  box-shadow: 0 0 0 3px rgba(0, 175, 245, 0.35);
+}
+
 .lt-arrival-btn:disabled,
 .lt-arrival-chip:disabled {
   opacity: 0.6;

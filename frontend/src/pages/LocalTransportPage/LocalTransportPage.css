@@ -2561,8 +2561,43 @@
 
 /* Справжній список: <li> — елемент, <a> усередині лишається лінком для скрінрідера */
 .lt-board-cards > li {
+  position: relative;
   margin: 0;
   padding: 0;
+}
+
+/* «⋯» — дії з рейсом (аркуш «Я їду цим» / «Автобус тут» / «Автобуса не було»): у правому верхньому куті картки,
+   поруч із лінком, а не в ньому (кнопка в лінку — недійсна розмітка) */
+.lt-board-cards > li:has(> .lt-board-card__more) > .lt-board-card {
+  padding-right: 52px;
+}
+.lt-board-card__more {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--lt-border);
+  border-radius: 50%;
+  background: var(--lt-card);
+  color: var(--lt-text);
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.lt-board-card__more:hover {
+  border-color: var(--lt-accent);
+}
+.lt-board-card__more:focus-visible {
+  outline: 2px solid var(--lt-accent);
+  outline-offset: 2px;
 }
 
 .lt-board-card {

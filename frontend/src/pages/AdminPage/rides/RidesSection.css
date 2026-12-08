@@ -181,3 +181,80 @@ details.admin-rides-block {
   font-weight: 600;
   background: #f6f8f9;
 }
+
+/* ── Фаза 4б: доступ, відключені номери, правила балів, «Бали й виплати» ── */
+.admin-rides-inline {
+  font-size: 14px;
+}
+.admin-rides-inline select {
+  font: inherit;
+  padding: 4px 6px;
+}
+.admin-rides-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px 24px;
+}
+.admin-rides-settings-grid > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.admin-rides-rules {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--pb-border, #e5e7eb);
+  border-radius: 8px;
+}
+.admin-rides-rules legend {
+  padding: 0 4px;
+  font-size: 13px;
+  color: var(--pb-muted, #6b7280);
+}
+.admin-rides-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 12px;
+  width: 100%;
+}
+.admin-rides-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--pb-muted, #6b7280);
+}
+.admin-rides-rule input {
+  width: 100%;
+  max-width: 120px;
+  padding: 5px 8px;
+  border: 1px solid var(--pb-border, #d1d5db);
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--pb-text, #111827);
+  font-variant-numeric: tabular-nums;
+}
+.admin-rides-rewards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--pb-border, #e5e7eb);
+  border-radius: 8px;
+  scroll-margin-top: 80px;
+}
+.admin-rides-subtitle {
+  margin: 8px 0 0;
+  font-size: 0.95rem;
+}
+.admin-rides-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

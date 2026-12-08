@@ -1509,6 +1509,10 @@ class ApiClient {
     tripId?: string;
     stopId?: string;
     consent: true;
+    /** «Мені вже є 14 років» на екрані згоди */
+    age14: true;
+    /** версія тексту згоди, який людина бачила */
+    consentVersion: string;
     city?: string;
   }): Promise<{ ride: RideView; secret: string }> {
     return this.request('/transport/rides', { method: 'POST', body: JSON.stringify(body) });
@@ -1549,6 +1553,21 @@ class ApiClient {
   /** Адмінка: знахідки графіка (поза графіком, стійкий зсув, рейс, якого не бачили) за `days` діб */
   async getRideFindings(city: string, days: number): Promise<import('@/types').RideFindingsReport> {
     return this.request(`/admin/transport/rides/findings?city=${encodeURIComponent(city)}&days=${days}`);
+  }
+
+  /** Адмінка «Маячка»: бали й виплати міста */
+  async getRideRewards(city: string): Promise<import('@/types').AdminRideRewards> {
+    return this.request(`/admin/transport/rides/rewards?city=${encodeURIComponent(city)}`);
+  }
+
+  /** Адмінка: виплату поповнено (`paid`) чи скасовано (`cancel`, бали повертаються в баланс); не чекає — 409 */
+  async setRidePayout(id: number, action: 'paid' | 'cancel', city: string, note?: string): Promise<{ payout: unknown }> {
+    return this.request(`/admin/transport/rides/payouts/${id}`, { method: 'POST', body: JSON.stringify({ action, city, ...(note ? { note } : {}) }) });
+  }
+
+  /** Адмінка: анулювати бали поїздки (`void`) чи повернути (`restore`) */
+  async setRideReward(rideId: number, action: 'void' | 'restore', city: string, reason?: string): Promise<{ reward: unknown }> {
+    return this.request(`/admin/transport/rides/${rideId}/reward`, { method: 'POST', body: JSON.stringify({ action, city, ...(reason ? { reason } : {}) }) });
   }
 
   async getRideSettings(): Promise<RideSettingsView> {

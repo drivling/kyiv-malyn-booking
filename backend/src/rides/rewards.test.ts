@@ -239,6 +239,25 @@ describe('нарахування в базі', () => {
     expect(await rewards.setPayout('Malyn', next!.payout!.id, 'paid', null, DAY)).toMatchObject({ status: 'paid', paidAt: DAY });
   });
 
+  it('підсумок поїздки обіцяє поповнення лише тій поїздці, що створила виплату; від’ємний баланс після анулювання — не обіцянка', async () => {
+    const { rewards } = db();
+    const cfg = cfgWith({ payoutPoints: 2, payoutUah: 20, perTripLimit: null });
+    const first = await rewards.award(ride(7, 6), cfg, null);
+    expect(first?.payout).toMatchObject({ rideId: first!.reward.rideId, status: 'due' });
+    expect(await rewards.viewOf('Malyn', first!.reward.rideId, cfg)).toMatchObject({ status: 'credited', balance: 0, payout: { points: 2, uah: 20, status: 'due' } });
+    // бали поїздки, що вже пішли у виплату, анулювали: баланс −2
+    await rewards.setVoid('Malyn', first!.reward.rideId, 'void', 'машина', DAY);
+    expect(await rewards.viewOf('Malyn', first!.reward.rideId, cfg)).toMatchObject({ status: 'void', payout: null });
+    const next = await rewards.award(ride(7, 4), cfgWith({ payoutPoints: 2, payoutUah: 20, perTripLimit: null, tiers: [{ minStops: 3, points: 1 }] }), null);
+    expect(next?.payout).toBeNull();
+    // баланс (−1) менший за бали поїздки (1), але виплати ця поїздка не створила
+    expect(await rewards.viewOf('Malyn', next!.reward.rideId, cfg)).toMatchObject({ status: 'credited', points: 1, balance: -1, payout: null });
+    // скасована виплата — теж не обіцянка
+    await rewards.setPayout('Malyn', first!.payout!.id, 'cancel', null, DAY);
+    await rewards.setVoid('Malyn', first!.reward.rideId, 'restore', null, DAY, 5);
+    expect(await rewards.viewOf('Malyn', first!.reward.rideId, cfg)).toMatchObject({ status: 'credited', payout: null });
+  });
+
   it('журнал адмінки: баланс і виплата, що чекає, — з усіх рядків, навіть коли виплат більше за 500', async () => {
     const reward = (id: number, personId: number, points: number) => ({ cityCode: 'Malyn', id, rideId: id, personId, day: '2026-12-01', month: '2026-12', slot: null, status: 'credited', points, stops: 6, tripKey: null, createdAt: DAY });
     const store = createTransportTestStore({

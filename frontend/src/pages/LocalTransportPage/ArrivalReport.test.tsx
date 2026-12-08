@@ -269,7 +269,7 @@ describe('stop board: long press on a departure card', () => {
     const user = userEvent.setup();
     renderAt(`/transport/stop/st_a?d=${TODAY}&h=08%3A00`);
     const card = await screen.findByRole('link', { name: /Маршрут 2, відправлення 08:30/ }, { timeout: 5000 });
-    expect(screen.getByText(/Утримайте картку/)).toBeInTheDocument();
+    expect(screen.getByText(/Натисніть «⋯» на картці/)).toBeInTheDocument();
     const before = location();
 
     fireEvent.contextMenu(card);

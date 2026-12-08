@@ -864,7 +864,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б, 3 and 4а built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, and server-side points / limits / payouts — for the owner and tester phones only, switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б, 3, 4а and 4б built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin — for the owner and tester phones only, switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -962,11 +962,20 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `POST /admin/transport/rides/:id/reward { void | restore }`; `GET /transport/rides/config` adds `reward` and `points`, a
   finished ride's view adds `reward`. Person export lists rides with track, points and payouts; erase and archive share
   `detachPersonRides` (`person-erase.ts`: rider positions deleted, rides `personId: null` / `clientId: 'erased'`, due
-  payouts cancelled, rewards kept; a ride still running is ended there — raw fixes gone, no track, no `ride` event), per transport city (`transportCityCodes()` in `site-domains.ts`). Phase 4б (consent
-  with the age checkbox and a new `RIDE_CONSENT_VERSION`, card action sheet, points on the summary, admin rewards UI and
-  `access: 'phone'`, rules and policy texts) is not done.
+  payouts cancelled, rewards kept; a ride still running is ended there — raw fixes gone, no track, no `ride` event), per
+  transport city (`transportCityCodes()` in `site-domains.ts`). Phase 4б: the consent
+  screen shows the points rules (`config.reward`, fallback `DEFAULT_RIDE_RULES` in `ride/rideText.ts` = backend
+  `DEFAULT_REWARD`, a test diffs them) and «Мені вже є 14 років» — «Почати» stays disabled without it; the start carries
+  `age14: true` and `consentVersion` (`RIDE_CONSENT_VERSION` = `rides-2026-12-points`, copy in `ride/rideSession.ts`,
+  tested), the server answers 400 without `age14` and 409 `reason: 'consent'` to another version. The summary shows the
+  ride's points (`rewardLines`). Every card of today's stop board has a «⋯» button (a sibling of the card link) that
+  opens `ArrivalReportSheet`, which starts with «Я їду цим — увімкнути Маячок» when the browser may ride that trip now
+  (`onRide`); long press stays. Admin: «Хто може їхати» (`access`), blocked phones, points rules and «Бали й виплати»
+  (`#rewards`, `AdminPage/rides/RidesRewardsPanel.tsx`: payouts «Поповнено» / «Скасувати», people «Відключити», rides
+  «Анулювати»). The participation rules and the privacy text for rides are the owner's, written with lawyers (2026-12-08);
+  phase 4б does not change `/about`, and the consent screen links nowhere until those texts exist.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
-  or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
+  or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
   dataset is replaced wholesale; route/stop/scheduled time are stored as text). Actual time is the server's
   Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Admin tab `/admin/arrivals`

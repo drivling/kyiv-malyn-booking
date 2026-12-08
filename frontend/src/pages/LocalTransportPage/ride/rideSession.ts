@@ -10,6 +10,12 @@
  */
 import type { RideFix, RideView } from '@/types';
 
+/**
+ * Версія тексту екрана згоди (RideScreen.tsx) — та сама, що `RIDE_CONSENT_VERSION` у backend/src/rides/session.ts
+ * (тест звіряє). Новий текст згоди = нова версія тут і там: сервер приймає старт лише з поточною (старій вкладці — 409).
+ */
+export const RIDE_CONSENT_VERSION = 'rides-2026-12-points';
+
 export const RIDE_SESSION_KEY = 'transport-ride:v1';
 export const RIDE_BUFFER_KEY = 'transport-ride-buf:v1';
 /** Поїздка, старша за це, вже не поновлюється (сервер завершує її раніше — `maxRideSec` 3 год) */
