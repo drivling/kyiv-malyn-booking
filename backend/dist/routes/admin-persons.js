@@ -148,12 +148,15 @@ function createAdminPersonsRouter(deps) {
                 }
             }
             console.log(`[refresh-names] Підсумок: total=${persons.length}, updated=${updated}, skipped=${skipped}, errors=${errors.length}`);
+            // Імена з Telegram цього разу не шукались (обмеження) — скажемо, а не мовчки «пропущено»
+            const flooded = (0, telegram_1.resolvePhoneFloodLeft)();
             res.json({
                 total: persons.length,
                 updated,
                 skipped,
                 errors: errors.length > 0 ? errors : undefined,
                 changes,
+                telegramBlocked: flooded ? (0, phone_lookup_1.telegramLookupErrorText)(flooded) : undefined,
             });
         }
         catch (e) {
@@ -171,6 +174,12 @@ function createAdminPersonsRouter(deps) {
         try {
             const rawBefore = req.body?.beforeId;
             const beforeId = typeof rawBefore === 'number' && Number.isInteger(rawBefore) && rawBefore > 0 ? rawBefore : null;
+            // Telegram обмежив пошук за номером: кожна відповідь була б «не знайдено», а курсор пішов би далі
+            const flooded = (0, telegram_1.resolvePhoneFloodLeft)();
+            if (flooded) {
+                res.status(429).json({ error: (0, phone_lookup_1.telegramLookupErrorText)(flooded) });
+                return;
+            }
             const pending = {
                 telegramChatId: null,
                 OR: [{ telegramUsername: null }, { telegramUsername: '' }],
@@ -193,6 +202,13 @@ function createAdminPersonsRouter(deps) {
                     if (i > 0)
                         await new Promise((r) => setTimeout(r, 1500));
                     const username = await (0, telegram_1.resolveUsernameByPhoneFromTelegram)(p.phoneNormalized);
+                    const floodNow = (0, telegram_1.resolvePhoneFloodLeft)();
+                    if (floodNow) {
+                        // Курсор не рухаємо: знайдені вже випали з черги, решту порції перевіримо наступного разу
+                        console.log(`[check-usernames] Зупинено на #${p.id}: ${floodNow}, оновлено ${updated}`);
+                        res.status(429).json({ error: `${(0, phone_lookup_1.telegramLookupErrorText)(floodNow)} Цього разу оновлено @username: ${updated}.` });
+                        return;
+                    }
                     if (username?.trim()) {
                         await prisma.person.update({
                             where: { id: p.id },

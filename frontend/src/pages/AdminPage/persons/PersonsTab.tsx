@@ -228,7 +228,9 @@ export const PersonsTab: React.FC = () => {
     try {
       const r = await apiClient.refreshPersonNames(opts);
       setNamesResult(r);
-      setSuccess(`Перевірено ${r.total}: оновлено ${r.updated}, пропущено ${r.skipped}.${r.errors?.length ? ` Помилки: ${r.errors.length}.` : ''}`);
+      setSuccess(
+        `Перевірено ${r.total}: оновлено ${r.updated}, пропущено ${r.skipped}.${r.errors?.length ? ` Помилки: ${r.errors.length}.` : ''}${r.telegramBlocked ? ` ${r.telegramBlocked}` : ''}`,
+      );
       if (r.updated > 0) void load(searched);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Помилка оновлення імен');

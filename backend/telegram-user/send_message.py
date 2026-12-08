@@ -18,6 +18,9 @@
   Виводить у stdout ім'я (first_name + last_name) або порожньо. Код виходу 0 — знайдено, 1 — не знайдено.
   python3 send_message.py --resolve-username <phone>
   Виводить у stdout JSON {"phone":"...","telegramUsername":"..."} або порожньо. Код виходу 0 — знайдено, 1 — не знайдено.
+  Для обох: код 3 — Telegram відмовив (обмеження FLOOD_WAIT, збій), у stderr «RESOLVE_ERROR <причина>».
+  python3 send_message.py --resolve-json <phone>
+  Виводить у stdout JSON {"name":"...","username":"...","error":null|"flood_wait:<с>"|"<помилка>"}, код 0.
 
 Локальна перевірка форматів номерів (без Telegram):
   python3 send_message.py --test
@@ -114,83 +117,77 @@ async def connect_with_retry(client, attempts: int = 6, base_delay: float = 0.4)
     raise RuntimeError("connect failed")
 
 
-async def resolve_phone_to_username(phone_arg: str) -> str:
-    """Пошук контакту в Telegram по номеру; повертає @username (без @) або порожній рядок."""
-    from telethon import TelegramClient
+async def resolve_phone_user(client, phone: str):
+    """ResolvePhone по кількох форматах номера. Повертає (user | None, error | None).
+
+    error — чому Telegram не відповів по суті: "flood_wait:<секунд>" (обмеження на пошук за номером: далі не
+    пробуємо — кожен зайвий запит лише подовжує штраф) або назва іншої помилки. PhoneNotOccupied
+    (номера немає в Telegram або його сховано налаштуваннями) — не помилка, а «не знайдено».
+    Раніше всі винятки ковталися, і обмеження Telegram виглядало як «не знайдено» (08.12.2026).
+    """
+    from telethon import errors as tg_errors
     from telethon.tl.functions.contacts import ResolvePhoneRequest
 
-    session_path = get_session_path()
-    api_id, api_hash = get_api_credentials()
+    error = None
+    for phone_for_api in get_phone_formats_for_resolve(phone):
+        if not phone_for_api:
+            continue
+        try:
+            result = await client(ResolvePhoneRequest(phone=phone_for_api))
+        except tg_errors.FloodWaitError as e:
+            return None, f"flood_wait:{int(getattr(e, 'seconds', 0) or 0)}"
+        except tg_errors.PhoneNotOccupiedError:
+            continue
+        except Exception as e:  # noqa: BLE001
+            error = type(e).__name__
+            continue
+        if result and result.users:
+            return result.users[0], None
+    return None, error
+
+
+async def resolve_phone_info(phone_arg: str) -> dict:
+    """Пошук контакту в Telegram по номеру: {"name", "username", "error"} (порожні рядки, error — None або текст)."""
+    from telethon import TelegramClient
+
+    info = {"name": "", "username": "", "error": None}
     phone = normalize_phone(phone_arg)
     if not phone:
-        return ""
-
+        return info
+    session_path = get_session_path()
+    api_id, api_hash = get_api_credentials()
     client = TelegramClient(session_path, api_id, api_hash)
     try:
         await connect_with_retry(client)
         if not await client.is_user_authorized():
-            return ""
-        result = None
-        for phone_for_api in get_phone_formats_for_resolve(phone):
-            if not phone_for_api:
-                continue
-            try:
-                result = await client(ResolvePhoneRequest(phone=phone_for_api))
-                if result and result.users:
-                    break
-            except Exception:
-                continue
-        if not result or not result.users:
-            return ""
-        user = result.users[0]
-        return (getattr(user, "username", "") or "").strip()
-    except Exception:
-        return ""
+            info["error"] = "not_authorized"
+            return info
+        user, error = await resolve_phone_user(client, phone)
+        info["error"] = error
+        if user is not None:
+            first = getattr(user, "first_name", "") or ""
+            last = getattr(user, "last_name", "") or ""
+            info["name"] = f"{first} {last}".strip()
+            info["username"] = (getattr(user, "username", "") or "").strip()
+        return info
+    except Exception as e:  # noqa: BLE001
+        info["error"] = type(e).__name__
+        return info
     finally:
         await client.disconnect()
 
 
-async def resolve_phone_to_name(phone_arg: str) -> str:
-    """Пошук контакту в Telegram по номеру; повертає first_name + last_name або порожній рядок."""
-    from telethon import TelegramClient
-    from telethon.tl.functions.contacts import ResolvePhoneRequest
-
-    session_path = get_session_path()
-    api_id, api_hash = get_api_credentials()
-    phone = normalize_phone(phone_arg)
-    if not phone:
-        return ""
-
-    client = TelegramClient(session_path, api_id, api_hash)
-    try:
-        await connect_with_retry(client)
-        if not await client.is_user_authorized():
-            return ""
-        result = None
-        for phone_for_api in get_phone_formats_for_resolve(phone):
-            if not phone_for_api:
-                continue
-            try:
-                result = await client(ResolvePhoneRequest(phone=phone_for_api))
-                if result and result.users:
-                    break
-            except Exception:
-                continue
-        if not result or not result.users:
-            return ""
-        user = result.users[0]
-        first = getattr(user, "first_name", "") or ""
-        last = getattr(user, "last_name", "") or ""
-        return f"{first} {last}".strip()
-    except Exception:
-        return ""
-    finally:
-        await client.disconnect()
+def exit_with_resolve_error(error) -> None:
+    """Не знайдено: код 1. Telegram відмовив (обмеження, збій): код 3 і причина в stderr — бекенд її логує."""
+    if error:
+        print(f"RESOLVE_ERROR {error}", file=sys.stderr)
+        sys.stderr.flush()
+        sys.exit(3)
+    sys.exit(1)
 
 
 async def main():
     from telethon import TelegramClient
-    from telethon.tl.functions.contacts import ResolvePhoneRequest
 
     if len(sys.argv) < 2:
         print("Використання: send_message.py <phone>", file=sys.stderr)
@@ -205,11 +202,11 @@ async def main():
         resolve_phone = sys.argv[2].strip()
         if not resolve_phone:
             sys.exit(1)
-        name = await resolve_phone_to_name(resolve_phone)
-        if name:
-            print(name)
+        info = await resolve_phone_info(resolve_phone)
+        if info["name"]:
+            print(info["name"])
             sys.exit(0)
-        sys.exit(1)
+        exit_with_resolve_error(info["error"])
 
     # Режим --resolve-username: вивести @username по номеру (JSON)
     if phone_arg == "--resolve-username" and len(sys.argv) >= 3:
@@ -217,11 +214,17 @@ async def main():
         if not resolve_phone:
             sys.exit(1)
         phone_norm = normalize_phone(resolve_phone)
-        username = await resolve_phone_to_username(resolve_phone)
-        if phone_norm and username:
-            print(json.dumps({"phone": phone_norm, "telegramUsername": username}))
+        info = await resolve_phone_info(resolve_phone)
+        if phone_norm and info["username"]:
+            print(json.dumps({"phone": phone_norm, "telegramUsername": info["username"]}))
             sys.exit(0)
-        sys.exit(1)
+        exit_with_resolve_error(info["error"])
+
+    # Режим --resolve-json: ім'я, @username і причину відмови одним запуском (детальний пошук за номером)
+    if phone_arg == "--resolve-json" and len(sys.argv) >= 3:
+        info = await resolve_phone_info(sys.argv[2].strip())
+        print(json.dumps(info, ensure_ascii=False))
+        sys.exit(0)
 
     # Режим --report-name: відправка по телефону + вивід @username в stdout для оновлення Person.telegramUsername
     report_name = False
@@ -312,20 +315,15 @@ async def main():
                         sys.exit(2)
 
                     # Пробуємо кілька форматів — API приймає по-різному (E.164, +380(XX), з пробілами)
-                    result = None
-                    for phone_for_api in get_phone_formats_for_resolve(phone):
-                        if not phone_for_api:
-                            continue
-                        try:
-                            result = await client(ResolvePhoneRequest(phone=phone_for_api))
-                            if result and result.users:
-                                break
-                        except Exception:
-                            continue
-                    if not result or not result.users:
-                        print("Користувача не знайдено або номер приховано (перепробовано всі формати)", file=sys.stderr)
+                    user, resolve_error = await resolve_phone_user(client, phone)
+                    if user is None and resolve_error and resolve_error.startswith("flood_wait:"):
+                        print(f"RESOLVE_ERROR {resolve_error}: Telegram обмежив пошук за номером", file=sys.stderr)
+                        sys.stderr.flush()
+                        sys.exit(2)
+                    if user is None:
+                        suffix = f" ({resolve_error})" if resolve_error else ""
+                        print(f"Користувача не знайдено або номер приховано (перепробовано всі формати){suffix}", file=sys.stderr)
                         sys.exit(1)
-                    user = result.users[0]
                     tg_username = (getattr(user, "username", "") or "").strip()
                     await client.send_message(user, message, parse_mode="html")
                     if report_name and tg_username:

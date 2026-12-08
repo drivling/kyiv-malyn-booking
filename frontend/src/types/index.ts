@@ -390,6 +390,8 @@ export interface RefreshPersonNamesResponse {
   skipped: number;
   errors?: string[];
   changes: RefreshPersonNamesChange[];
+  /** Telegram обмежив пошук за номером — імена з вашого акаунта цього разу не шукались */
+  telegramBlocked?: string;
 }
 
 /** Одна порція «Знайти @username» (POST /admin/persons/check-usernames). */
@@ -482,6 +484,8 @@ export interface PhoneLookupReport {
   telegram: {
     name: string | null;
     username: string | null;
+    /** Чому Telegram не відповів по суті (`flood_wait:<с>`, сесія…); старий бекенд поля не має */
+    error?: string | null;
   };
   opendatabot: {
     url: string;
