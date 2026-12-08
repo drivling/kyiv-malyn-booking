@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, stopsCount } from './rideText';
+import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, stopsCount, summaryText } from './rideText';
 import { inRideWindow } from './useRideEntry';
 
 const stops = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id, name: id.toUpperCase() }));
@@ -16,6 +16,13 @@ describe('rideText', () => {
     expect(progressText({ stopsCounted: 2, minStops: 3 })).toBe('2 зупинки з 3 · ще одна, і поїздку зараховано');
     expect(progressText({ stopsCounted: 3, minStops: 3 })).toBe('Проїхали: 3 зупинки — поїздку зараховано');
     expect(progressText({ stopsCounted: 4, minStops: 0 })).toBe('Проїхали: 4 зупинки');
+  });
+
+  it('підсумок на корінці: без «ще одна, і…», поріг названо', () => {
+    expect(summaryText({ stopsCounted: 2, minStops: 3 })).toBe('Проїхали: 2 зупинки · зараховуємо від 3');
+    expect(summaryText({ stopsCounted: 0, minStops: 3 })).toBe('Проїхали: 0 зупинок · зараховуємо від 3');
+    expect(summaryText({ stopsCounted: 3, minStops: 3 })).toBe('Проїхали: 3 зупинки — поїздку зараховано');
+    expect(summaryText({ stopsCounted: 1, minStops: 0 })).toBe('Проїхали: 1 зупинка');
   });
 
   it('шматок лінії: остання пройдена, наступна і кілька попереду', () => {

@@ -205,6 +205,45 @@ describe('RideScreen', () => {
     expect(sent).not.toMatch(/50\.77|29\.24|st_a|st_d|s3cret|visitor-0001/);
   });
 
+  it('«Назад» посеред поїздки лишає людину на екрані поїздки й підказує, як вийти', async () => {
+    renderScreen();
+    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    await advance(0);
+    expect(window.history.state).toMatchObject({ rideGuard: true });
+    const length = window.history.length;
+    // «Назад» забрав запис-запобіжник: браузер уже на попередньому записі тієї самої адреси
+    window.history.replaceState(null, '');
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(window.history.state).toMatchObject({ rideGuard: true });
+    expect(window.history.length).toBe(length + 1);
+    expect(screen.getByText('Щоб вийти, спершу натисніть «Завершити поїздку»')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Чекаємо автобус' })).toBeInTheDocument();
+    expect(navigator.geolocation.clearWatch).not.toHaveBeenCalled();
+  });
+
+  it('поїздку забрала інша вкладка — ця знімає GPS і каже, де поїздка', async () => {
+    const resume = { clientRideId: 'ride-0001', clientId: 'visitor-0001', city: 'Malyn', routeId: '2', stopId: 'st_a', startedAt: Date.now(), rideId: 7, secret: 's3cret', view: view({ phase: 'riding' }) };
+    renderScreen({ resume, target: resume });
+    await advance(0);
+    const calls = api.sendRidePoints.mock.calls.length;
+    // інша вкладка відкрила табло й записала себе власником
+    localStorage.setItem(RIDE_SESSION_KEY, JSON.stringify({ ...resume, owner: 'other-tab-0001' }));
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: RIDE_SESSION_KEY }));
+    });
+    await advance(0);
+    expect(screen.getByRole('heading', { name: 'Поїздка в іншій вкладці' })).toBeInTheDocument();
+    expect(navigator.geolocation.clearWatch).toHaveBeenCalled();
+    await advance(20_000);
+    expect(api.sendRidePoints).toHaveBeenCalledTimes(calls);
+    expect(JSON.parse(localStorage.getItem(RIDE_SESSION_KEY) ?? '{}').owner).toBe('other-tab-0001');
+    fireEvent.click(screen.getByRole('button', { name: 'До розкладу' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(RIDE_SESSION_KEY)).not.toBeNull();
+  });
+
   it('поки екран відкрито, сторінка під ним недоступна', () => {
     const root = document.createElement('div');
     root.id = 'root';

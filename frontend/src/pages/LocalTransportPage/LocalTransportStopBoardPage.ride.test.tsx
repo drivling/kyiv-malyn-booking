@@ -203,6 +203,18 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(starts).toHaveLength(0);
   });
 
+  it('старт, якого сервер так і не прийняв, на наступному табло сам не починається', async () => {
+    localStorage.setItem(
+      RIDE_SESSION_KEY,
+      JSON.stringify({ clientRideId: 'ride-0001', clientId: 'visitor-0001', city: 'Malyn', routeId: '2', tripId: 't1', stopId: 'st_a', startedAt: Date.now() }),
+    );
+    renderBoard();
+    await boardReady();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(starts).toHaveLength(0);
+    expect(localStorage.getItem(RIDE_SESSION_KEY)).toBeNull();
+  });
+
   it('поїздка іншого міста на цьому табло не відкривається', async () => {
     localStorage.setItem(
       RIDE_SESSION_KEY,

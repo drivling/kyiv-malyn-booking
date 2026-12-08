@@ -100,6 +100,8 @@ describe('rideTracker — старт', () => {
   it('begin вмикає GPS і шле старт; відповідь робить поїздку активною й лягає у сховище', async () => {
     const s = setup();
     s.tracker.begin();
+    // до відповіді сервера поїздки у сховищі немає
+    expect(s.local.data.has(RIDE_SESSION_KEY)).toBe(false);
     expect(s.geo.watchPosition).toHaveBeenCalledWith(expect.any(Function), expect.any(Function), expect.objectContaining({ enableHighAccuracy: true }));
     await s.tracker.tick();
     expect(s.api.start).toHaveBeenCalledWith({ clientId: 'visitor-0001', clientRideId: 'ride-0001', routeId: '9', tripId: 't-9-1', stopId: 'st_0004', consent: true });
@@ -145,7 +147,8 @@ describe('rideTracker — старт', () => {
     }
     expect(s.tracker.getState()).toMatchObject({ step: 'failed', failure: 'network' });
     expect(s.watching()).toBe(false);
-    expect(s.local.data.has(RIDE_SESSION_KEY)).toBe(true);
+    // старт не дійшов — у сховищі поїздки немає: закриють вкладку, і наступне табло нічого не почне саме
+    expect(s.local.data.has(RIDE_SESSION_KEY)).toBe(false);
     s.api.start.mockResolvedValue({ ride: view(), secret: 's3cret' });
     await s.tracker.retryStart();
     expect(s.tracker.getState().step).toBe('active');
@@ -464,5 +467,83 @@ describe('rideTracker — поновлення після перезаванта
     expect(s.store.load(T0 + 3600_000)).not.toBeNull();
     expect(s.store.load(T0 + 5 * 3600_000)).toBeNull();
     expect(s.local.data.has(RIDE_SESSION_KEY)).toBe(false);
+  });
+});
+
+describe('rideTracker — одна поїздка, одна вкладка', () => {
+  /** Друга вкладка того самого браузера: спільний localStorage, свій sessionStorage */
+  function secondTab(first: Awaited<ReturnType<typeof started>>) {
+    const tab = memoryStorage();
+    const store = createRideStore(first.local, tab);
+    const api = {
+      start: vi.fn<RideApi['start']>(),
+      points: vi.fn<RideApi['points']>(async () => ({ ride: view({ phase: 'riding' }) })),
+      end: vi.fn<RideApi['end']>(async () => ({ ride: view({ status: 'ended', phase: 'ended', endReason: 'user' }) })),
+    };
+    const geo: GeoLike = { watchPosition: vi.fn(() => 3), clearWatch: vi.fn() };
+    const session = store.load(first.now()) as RideSession;
+    const tracker = createRideTracker({ api, geo, store, now: first.now, cityField: () => ({}) }, session);
+    return { tracker, api, geo, store };
+  }
+
+  it('табло відкрили в новій вкладці — поїздку веде вона, а стара знімає GPS і нічого не шле', async () => {
+    const first = await started();
+    first.fix();
+    const second = secondTab(first);
+    second.tracker.begin();
+    first.advance(20_000);
+    await first.tracker.tick();
+    expect(first.tracker.getState()).toMatchObject({ step: 'moved' });
+    expect(first.watching()).toBe(false);
+    expect(first.api.points).not.toHaveBeenCalled();
+    expect(first.tab.data.size).toBe(0);
+    await second.tracker.tick();
+    expect(second.api.points).toHaveBeenCalledTimes(1);
+    expect(second.tracker.getState().step).toBe('active');
+  });
+
+  it('стара вкладка, що вже шле пакет, не повертає собі поїздку: відповідь лише переводить її в moved', async () => {
+    const first = await started();
+    let answer: (v: { ride: RideView }) => void = () => {};
+    first.api.points.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    first.fix();
+    first.advance(20_000);
+    const sending = first.tracker.tick();
+    const second = secondTab(first);
+    second.tracker.begin();
+    const owner = (second.store.load(first.now()) as RideSession).owner;
+    answer({ ride: view({ phase: 'riding' }) });
+    await sending;
+    expect(first.tracker.getState().step).toBe('moved');
+    expect((second.store.load(first.now()) as RideSession).owner).toBe(owner);
+    await second.tracker.tick();
+    expect(second.tracker.getState().step).toBe('active');
+  });
+
+  it('поїздку завершили в іншій вкладці — ця не повертає її у сховище', async () => {
+    const first = await started();
+    const second = secondTab(first);
+    second.tracker.begin();
+    await second.tracker.end();
+    expect(second.tracker.getState().step).toBe('ended');
+    expect(first.local.data.has(RIDE_SESSION_KEY)).toBe(false);
+    first.advance(20_000);
+    await first.tracker.tick();
+    expect(first.tracker.getState().step).toBe('moved');
+    expect(first.local.data.has(RIDE_SESSION_KEY)).toBe(false);
+  });
+
+  it('сховище не працює (приватний режим) — поїздка просто триває у своїй вкладці', async () => {
+    const s = setup();
+    s.local.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    s.tracker.begin();
+    await s.tracker.tick();
+    s.fix();
+    s.advance(20_000);
+    await s.tracker.tick();
+    expect(s.tracker.getState().step).toBe('active');
+    expect(s.api.points).toHaveBeenCalledTimes(1);
   });
 });

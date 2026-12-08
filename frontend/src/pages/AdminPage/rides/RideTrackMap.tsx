@@ -34,7 +34,8 @@ export default function RideTrackMap({ detail, passes, stopName }: { detail: Adm
     for (const c of detail.plan?.chains ?? []) c.ids.forEach((id, i) => { if (!c.technical[i] && !m.has(id)) m.set(id, [c.lat[i], c.lng[i]]); });
     return m;
   }, [detail.plan]);
-  const bounds = track.length ? track : chains.flatMap((c) => c.line);
+  // один масив на всі рендери: новий щоразу змусив би FitBounds знову підганяти карту під лінії
+  const bounds = useMemo(() => (track.length ? track : chains.flatMap((c) => c.line)), [track, chains]);
   if (!bounds.length) return <p className="admin-rides-dim">Немає ні треку, ні ліній маршруту, щоб показати карту.</p>;
 
   return (

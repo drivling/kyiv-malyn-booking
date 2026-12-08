@@ -1,6 +1,7 @@
 /**
  * «Маячок» на табло зупинки: чи показувати кнопки (вирішує сервер, rideAccess.ts) і який екран поїздки відкрито.
- * Поїздка, що лежить у сховищі (перезавантаження, нова вкладка), відкриває екран сама. Самі кнопки — RideEntry.tsx.
+ * Поїздка, що лежить у сховищі (перезавантаження, нова вкладка), відкриває екран сама — лише та, чий старт сервер
+ * прийняв. Самі кнопки — RideEntry.tsx.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
@@ -44,8 +45,16 @@ export function useRideEntry(city: string): RideEntry {
 
   useEffect(() => {
     if (isPrerendering()) return;
-    const stored = createRideStore().load(Date.now());
-    if (stored && stored.city === city) setOpen({ target: stored, resume: stored });
+    const store = createRideStore();
+    const stored = store.load(Date.now());
+    if (!stored) return;
+    // поїздка без номера з сервера — старт так і не дійшов (запис старішої версії сторінки): сама вона не почнеться
+    if (stored.rideId == null) {
+      store.clear();
+      return;
+    }
+    // відкрили табло ще в одній вкладці — поїздку забирає вона, а та, що вела, зупиняється (rideTracker.ts)
+    if (stored.city === city) setOpen({ target: stored, resume: stored });
   }, [city]);
 
   const start = useCallback((target: RideTarget, source: 'card' | 'other') => {

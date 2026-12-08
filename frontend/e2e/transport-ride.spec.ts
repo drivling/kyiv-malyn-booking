@@ -152,8 +152,15 @@ test.describe('transport ride («Маячок»)', () => {
     const dialog = page.getByRole('dialog');
     await dialog.getByRole('button', { name: 'Почати' }).click();
     await expect(dialog.getByRole('heading', { name: 'Чекаємо автобус' })).toBeVisible();
+    // «Назад» посеред поїздки не забирає табло (а з ним і GPS): людина лишається на екрані поїздки
+    await page.goBack();
+    await expect(dialog.getByText('Щоб вийти, спершу натисніть «Завершити поїздку»')).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Чекаємо автобус' })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/transport/stop/st_a');
     await dialog.getByRole('button', { name: 'Завершити поїздку' }).click();
     await expect(dialog.getByRole('heading', { name: 'Поїздку завершено' })).toBeVisible();
     expect(server.ends).toBe(1);
+    // поїздка скінчилась — запис-запобіжник прибрано з історії
+    await expect.poll(() => page.evaluate(() => (window.history.state as { rideGuard?: boolean } | null)?.rideGuard ?? false)).toBe(false);
   });
 });

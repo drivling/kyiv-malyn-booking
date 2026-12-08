@@ -36,6 +36,9 @@ describe('ridesText', () => {
     expect(legBindingText({ binding: 'confident', tripId: 't-9-07', lateMin: -2 })).toBe('рейс t-9-07 · −2 хв');
     expect(legBindingText({ binding: 'ambiguous', tripId: 't-9-07', lateMin: 0 })).toBe('рейс (непевно) t-9-07 · вчасно');
     expect(legBindingText({ binding: 'unscheduled', tripId: null, lateMin: null })).toBe('поза графіком');
+    // менше пів хвилини — це «вчасно», а не «+0 хв» чи «−0 хв»
+    expect(legBindingText({ binding: 'confident', tripId: 't-9-07', lateMin: 0.4 })).toBe('рейс t-9-07 · вчасно');
+    expect(legBindingText({ binding: 'confident', tripId: 't-9-07', lateMin: -0.3 })).toBe('рейс t-9-07 · вчасно');
   });
 
   it('зупинки з підсумку розбору; чужий формат — порожньо', () => {

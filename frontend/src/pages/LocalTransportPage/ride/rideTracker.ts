@@ -11,10 +11,15 @@
  *   лише кілька 404 поспіль означають, що поїздки на сервері немає;
  * - порожній пакет поїздку не тримає — ним ми лише зрідка питаємо, чи сервер її не завершив.
  *
+ * Сховище (rideSession.ts) отримує поїздку лише після того, як сервер прийняв старт: старт, що так і не дійшов,
+ * не повинен сам починатися знову при наступному відкритті табло. Поїздку веде одна вкладка — `owner` у сховищі:
+ * нова вкладка з табло забирає поїздку собі, а стара, побачивши чужого власника (чи порожнє сховище — поїздку
+ * завершили там), знімає GPS і переходить у `moved`. Так дві вкладки не шлють точки однієї поїздки.
+ *
  * Координати нікуди, крім цих запитів, не йдуть: ні в GA, ні в адресу сторінки, ні в лог.
  */
 import type { RideEndReason, RideFix, RideView } from '@/types';
-import { RIDE_BUFFER_MAX, type RideSession, type RideStore } from './rideSession';
+import { RIDE_BUFFER_MAX, newClientRideId, type RideSession, type RideStore } from './rideSession';
 
 export const RIDE_BATCH_MAX = 240;
 /** Розбір сервера не слухає точки частіше ніж раз на 4 с (`minStepSec`), а сирих точок на поїздку — до 3000 */
@@ -32,7 +37,8 @@ export const START_ATTEMPTS = 6;
 const DEFAULT_SEND_EVERY_SEC = 15;
 
 export type GpsState = 'asking' | 'ok' | 'weak' | 'denied' | 'unavailable' | 'silent';
-export type RideStep = 'starting' | 'active' | 'ended' | 'failed';
+/** `moved` — поїздку тепер веде інша вкладка (або там її вже завершили): ця нічого не шле */
+export type RideStep = 'starting' | 'active' | 'ended' | 'failed' | 'moved';
 /** Чому поїздка не почалась: немає доступу, маршруту, забагато стартів, немає мережі, запит відхилено */
 export type RideFailure = 'access' | 'route' | 'limit' | 'network' | 'invalid';
 
@@ -82,6 +88,8 @@ export interface RideTrackerDeps {
   /** поле `city` у тілі запитів: порожнє для типового міста (як у решти транспорту) */
   cityField: (city: string) => { city?: string };
   onEvent?: (e: RideEvent) => void;
+  /** id цієї вкладки як власника поїздки у сховищі; типово — випадковий на кожен трекер */
+  ownerId?: string;
 }
 
 export interface RideTracker {
@@ -113,6 +121,7 @@ const round = (v: number, digits: number) => Number(v.toFixed(digits));
 
 export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): RideTracker {
   const { api, geo, store, now } = deps;
+  const me = deps.ownerId ?? newClientRideId();
   const session: RideSession = { ...initial };
   const city = deps.cityField(session.city);
   let buffer: RideFix[] = store.loadBuffer();
@@ -139,6 +148,8 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
   let lastAnswerAt = 0;
   let notFound = 0;
   let startAttempts = 0;
+  /** сховище справжнє (записане читається назад); ні — власника не перевірити, і поїздка просто триває тут */
+  let storeWorks = true;
 
   function set(patch: Partial<RideState>): void {
     const next = { ...state, ...patch, pending: buffer.length };
@@ -197,11 +208,46 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
     );
   }
 
-  /** Поїздка скінчилась: GPS геть, сховище чисте */
+  /** Записати поїздку у сховище як свою (сервер прийняв старт або вкладка поновила її) */
+  function claim(): void {
+    session.owner = me;
+    store.save(session);
+    const cur = store.load(now());
+    storeWorks = !!cur && cur.clientRideId === session.clientRideId && cur.owner === me;
+  }
+
+  /** У сховищі досі ця поїздка, і веде її ця вкладка */
+  function mine(): boolean {
+    if (!storeWorks) return true;
+    const cur = store.load(now());
+    return !!cur && cur.clientRideId === session.clientRideId && cur.owner === me;
+  }
+
+  /** Поїздку забрала інша вкладка (або там її завершили): GPS геть, свої недослані точки — теж */
+  function yieldRide(): void {
+    stopWatch();
+    buffer = [];
+    store.saveBuffer(buffer);
+    set({ step: 'moved', ending: false, offline: false });
+  }
+
+  /** Зберегти поїздку, якщо її досі веде ця вкладка; ні — віддати */
+  function keep(): boolean {
+    if (!mine()) {
+      yieldRide();
+      return false;
+    }
+    store.save(session);
+    return true;
+  }
+
+  /** Поїздка скінчилась: GPS геть, сховище чисте (чужої поїздки в ньому не чіпаємо) */
   function finish(patch: Partial<RideState>, reason: RideEndReason | 'lost' | 'cancelled'): void {
     stopWatch();
     buffer = [];
-    store.clear();
+    const cur = store.load(now());
+    if (!cur || cur.clientRideId === session.clientRideId) store.clear();
+    else store.saveBuffer(buffer);
     const stops = patch.view?.stopsCounted ?? state.view?.stopsCounted ?? 0;
     set({ step: 'ended', ending: false, offline: false, ...patch });
     deps.onEvent?.({ action: 'end', routeId: session.routeId, reason, stops });
@@ -215,7 +261,7 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       return;
     }
     session.view = view;
-    store.save(session);
+    if (!keep()) return;
     set({ view, offline: false });
   }
 
@@ -287,7 +333,7 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       if (detached || state.step !== 'starting') return;
       session.rideId = ride.rideId;
       session.secret = secret;
-      store.save(session);
+      claim();
       set({ step: 'active', offline: false });
       deps.onEvent?.({ action: 'start', routeId: session.routeId, picked: !!session.tripId });
       applyView(ride);
@@ -305,8 +351,12 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       }
       const failure: RideFailure = status === 403 ? 'access' : status === 404 ? 'route' : status === 429 ? 'limit' : isTransient(status) ? 'network' : 'invalid';
       stopWatch();
-      // без мережі людина може спробувати ще раз — поїздку у сховищі лишаємо; решта відмов остаточні
-      if (failure !== 'network') store.clear();
+      // без мережі людина може спробувати ще раз — точки, зібрані поки чекали, лишаємо; решта відмов остаточні.
+      // У сховищі поїздки немає (вона потрапляє туди лише після старту): закрили вкладку — нічого не почнеться саме
+      if (failure !== 'network') {
+        buffer = [];
+        store.saveBuffer(buffer);
+      }
       set({ step: 'failed', failure, offline: failure === 'network' });
       deps.onEvent?.({ action: 'fail', routeId: session.routeId, reason: failure });
     }
@@ -343,6 +393,10 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
 
   async function tick(): Promise<void> {
     if (!live()) return;
+    if (session.rideId != null && !mine()) {
+      yieldRide();
+      return;
+    }
     if (watchId !== null && (state.gps === 'ok' || state.gps === 'weak') && now() - lastSeenAt > GPS_SILENT_MS) set({ gps: 'silent' });
     if (busy) return;
     busy = true;
@@ -369,7 +423,8 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
     },
     begin() {
       detached = false;
-      store.save(session);
+      // поїздку, яку сервер уже прийняв, ця вкладка забирає собі; нова чекає на відповідь старту
+      if (session.rideId != null) claim();
       if (session.endPressedAt == null) startWatch();
     },
     tick,
@@ -387,7 +442,7 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       }
       if (session.endPressedAt == null) {
         session.endPressedAt = now();
-        store.save(session);
+        if (!keep()) return;
       }
       stopWatch();
       set({ ending: true });
@@ -398,7 +453,6 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       if (state.step !== 'failed' || state.failure !== 'network') return;
       startAttempts = 0;
       nextStartAt = 0;
-      store.save(session);
       set({ step: 'starting', failure: null, offline: false });
       startWatch();
       await tick();
@@ -406,6 +460,11 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
     detach() {
       detached = true;
       stopWatch();
+      // поїздки без старту на сервері вже не поновити: недослані точки цієї вкладки не лишаємо
+      if (session.rideId == null) {
+        buffer = [];
+        store.saveBuffer(buffer);
+      }
     },
   };
 }

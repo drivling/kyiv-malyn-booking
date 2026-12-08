@@ -64,7 +64,8 @@ const BINDING_LABEL: Record<string, string> = { confident: 'рейс', ambiguous
 export function legBindingText(leg: Pick<AdminRideLeg, 'binding' | 'tripId' | 'lateMin'>): string {
   const label = BINDING_LABEL[leg.binding] ?? leg.binding;
   if (!leg.tripId) return label;
-  const late = leg.lateMin === null ? '' : leg.lateMin === 0 ? ' · вчасно' : ` · ${leg.lateMin > 0 ? '+' : '−'}${Math.abs(Math.round(leg.lateMin))} хв`;
+  const lateMin = leg.lateMin === null ? null : Math.round(leg.lateMin);
+  const late = lateMin === null ? '' : lateMin === 0 ? ' · вчасно' : ` · ${lateMin > 0 ? '+' : '−'}${Math.abs(lateMin)} хв`;
   return `${label} ${leg.tripId}${late}`;
 }
 

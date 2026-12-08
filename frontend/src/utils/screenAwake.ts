@@ -20,7 +20,13 @@ export function keepScreenAwake(onChange: (active: boolean) => void): () => void
   const request = async () => {
     if (stopped || document.visibilityState !== 'visible') return;
     try {
-      sentinel = await wakeLock.request('screen');
+      const got = await wakeLock.request('screen');
+      // відповідь прийшла, коли блокування вже не потрібне (екран закрито): одразу віддаємо, інакше екран не гасне ніколи
+      if (stopped) {
+        void got.release().catch(() => {});
+        return;
+      }
+      sentinel = got;
       onChange(true);
       sentinel.addEventListener?.('release', () => onChange(false));
     } catch {

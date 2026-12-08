@@ -4,10 +4,11 @@ import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { cityField } from '@/site/transportCity';
 import { keepScreenAwake } from '@/utils/screenAwake';
+import { coverRoot } from '@/utils/coverRoot';
 import { routeNo } from '@/utils/routeNames';
 import type { RideView } from '@/types';
 import { routeColorStyle } from '../routeColors';
-import { createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
+import { RIDE_SESSION_KEY, createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
 import { createRideTracker, type GeoLike, type RideEvent, type RideState, type RideTracker } from './rideTracker';
 import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, summaryText, type LineStop } from './rideText';
 import './RideScreen.css';
@@ -56,17 +57,58 @@ function useRideTracker(session: RideSession | null): { tracker: RideTracker | n
     const kick = () => {
       if (document.visibilityState === 'visible') void t.kick();
     };
+    // поїздку забрала інша вкладка чи завершила її — дізнаємось одразу, а не з наступним кроком
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === RIDE_SESSION_KEY || e.key === null) void t.tick();
+    };
     document.addEventListener('visibilitychange', kick);
     window.addEventListener('online', kick);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', kick);
       window.removeEventListener('online', kick);
+      window.removeEventListener('storage', onStorage);
       t.detach();
     };
   }, [session]);
   const state = useSyncExternalStore(tracker ? tracker.subscribe : noSubscribe, () => (tracker ? tracker.getState() : NO_STATE));
   return { tracker, state };
+}
+
+/** Скільки екранів зараз тримають запис-запобіжник в історії (StrictMode монтує ефект двічі) */
+let backGuards = 0;
+const guarded = () => !!(window.history.state as { rideGuard?: boolean } | null)?.rideGuard;
+
+/**
+ * «Назад» (жест Android, кнопка браузера) посеред поїздки не йде з табло: екран поїздки живе на ньому, і разом із
+ * табло зник би GPS. Поки поїздка триває, в історії лежить зайвий запис тієї самої адреси; «Назад» забирає його —
+ * кладемо знову й кажемо `onBack`. Адреса не змінюється, тож роутер нічого не перемальовує. Поїздка скінчилась —
+ * запис прибираємо (якщо людина ще на ньому).
+ */
+function useBackGuard(active: boolean, onBack: () => void): void {
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    if (!active) return undefined;
+    const guard = () => window.history.pushState({ ...(window.history.state ?? {}), rideGuard: true }, '');
+    if (!guarded()) guard();
+    backGuards += 1;
+    const onPop = () => {
+      if (guarded()) return;
+      guard();
+      back.current();
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      backGuards -= 1;
+      // перемонтування того самого екрана не повинно смикати історію: вирішуємо після нього
+      window.setTimeout(() => {
+        if (backGuards === 0 && guarded()) window.history.back();
+      }, 0);
+    };
+  }, [active]);
 }
 
 /** Найбільше клітинок компостера на корінці: поріг зупинок більший — решту каже текст */
@@ -110,23 +152,17 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   const title = useRef<HTMLHeadingElement>(null);
   const [awake, setAwake] = useState(false);
   const route = session ?? target;
-  const step: 'consent' | 'starting' | 'active' | 'ended' | 'failed' = !session ? 'consent' : (state?.step ?? 'starting');
+  const step: 'consent' | RideState['step'] = !session ? 'consent' : (state?.step ?? 'starting');
   const riding = step === 'starting' || step === 'active';
+  const [backTried, setBackTried] = useState(false);
 
   // табло під екраном недоступне для фокусу й читача екрана; після закриття фокус повертається туди, де був
   useEffect(() => {
     const active = document.activeElement;
     const before = active instanceof HTMLElement && active !== document.body ? active : null;
-    const root = document.getElementById('root');
-    if (root) {
-      root.inert = true;
-      root.setAttribute('aria-hidden', 'true');
-    }
+    const uncover = coverRoot();
     return () => {
-      if (root) {
-        root.inert = false;
-        root.removeAttribute('aria-hidden');
-      }
+      uncover();
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
@@ -141,15 +177,15 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     return keepScreenAwake(setAwake);
   }, [riding]);
 
+  useBackGuard(riding, () => setBackTried(true));
+
   const start = () => {
     setSession({ ...target, clientRideId: newClientRideId(), clientId, city, startedAt: Date.now() });
   };
 
-  const close = useCallback(() => {
-    // невдалий старт без мережі лишає поїздку у сховищі для «спробувати ще раз»; закрили екран — вона не потрібна
-    if (step === 'failed') createRideStore().clear();
-    onClose();
-  }, [step, onClose]);
+  // поїздка, якої сервер не прийняв, у сховище не потрапляє (rideTracker.ts), тож закриття нічого там не чистить:
+  // там може лежати поїздка, яку веде інша вкладка
+  const close = useCallback(() => onClose(), [onClose]);
 
   const latest = useRef({ step, close });
   latest.current = { step, close };
@@ -157,7 +193,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     // Esc закриває лише згоду й підсумок: поїздку, що триває, випадковою клавішею не обірвати
     const onKey = (e: KeyboardEvent) => {
       const s = latest.current.step;
-      if (e.key === 'Escape' && (s === 'consent' || s === 'ended' || s === 'failed')) latest.current.close();
+      if (e.key === 'Escape' && (s === 'consent' || s === 'ended' || s === 'failed' || s === 'moved')) latest.current.close();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -220,6 +256,16 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
             <button type="button" className="ride__btn ride__btn--primary" onClick={() => void tracker?.retryStart()}>Спробувати ще раз</button>
           ) : null}
           <button type="button" className="ride__btn" onClick={close}>Закрити</button>
+        </div>
+      </>
+    );
+  } else if (step === 'moved') {
+    body = (
+      <>
+        {top('Поїздка в іншій вкладці', false)}
+        <p className="ride__lead">Маячок веде одна вкладка — та, де табло відкрили останньою. Ця вже нічого не передає.</p>
+        <div className="ride__actions">
+          <button type="button" className="ride__btn ride__btn--primary" onClick={close}>До розкладу</button>
         </div>
       </>
     );
@@ -293,6 +339,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
           {state?.offline ? <li className="ride__status-item ride__status-item--warn">Немає мережі — точки збережено, надішлемо, щойно зʼявиться</li> : null}
           {state && state.pending > 12 ? <li className="ride__status-item ride__status-item--warn">{state.pending} точок чекають на мережу</li> : null}
           {riding && !awake ? <li className="ride__status-item ride__status-item--warn">Не дайте екрану згаснути: браузер тоді перестає передавати місце</li> : null}
+          {backTried ? <li className="ride__status-item ride__status-item--warn">Щоб вийти, спершу натисніть «Завершити поїздку»</li> : null}
         </ul>
         <div className="ride__actions">
           <button type="button" className="ride__btn ride__btn--primary" disabled={!!state?.ending} onClick={() => void tracker?.end()}>
