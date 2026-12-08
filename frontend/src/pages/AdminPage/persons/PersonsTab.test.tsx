@@ -103,4 +103,20 @@ describe('PersonsTab', () => {
     expect(api.archivePersonData).toHaveBeenCalledWith(1, 'скарга 20.11');
     expect(await screen.findByText(/заархівовано \(архів #9\)/)).toBeInTheDocument();
   });
+
+  it('«Знайти @username» іде порціями: наступне натискання продовжує з курсора', async () => {
+    const user = userEvent.setup();
+    api.checkPersonUsernames
+      .mockResolvedValueOnce({ total: 25, updated: 2, remaining: 40, nextBeforeId: 900 })
+      .mockResolvedValueOnce({ total: 25, updated: 0, remaining: 0, nextBeforeId: null });
+    renderAt();
+    await screen.findByRole('list', { name: 'Люди' });
+    await user.click(screen.getByRole('button', { name: 'Знайти @username' }));
+    expect(api.checkPersonUsernames).toHaveBeenLastCalledWith(null);
+    expect(await screen.findByText(/оновлено @username: 2\. Ще 40 — натисніть ще раз\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Знайти @username: далі' }));
+    expect(api.checkPersonUsernames).toHaveBeenLastCalledWith(900);
+    expect(await screen.findByText(/Перевірили всіх\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Знайти @username' })).toBeInTheDocument();
+  });
 });

@@ -710,7 +710,10 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
     and alerts the owner's admin chat.
 
   New Telethon call sites must go through `withTelegramUserSessionExclusive` or
-  `awaitTelegramSession()`.
+  `awaitTelegramSession()`. While a loop of such calls runs, the listener stays paused (each call clears the
+  resume timer of the previous one), so the lunch bot and «Джура» are deaf for the whole loop: an admin mass action
+  over the base works in small batches with a cursor (`POST /admin/persons/check-usernames`: 25 per press, newest
+  first, `beforeId`; a whole-base run took the listener down for half an hour on 2026-12-08).
 - **The PoDoroguem listener is a separate Railway service with its own Telegram account** (`podoroguem-listener/`,
   Dockerfile at the repo root context; it captures only the PoDoroguem group into `Dzhura*`, no relay). Railway redeploys
   it on every push to `main` and starts the new container ~15 s before stopping the old one, so it takes its own row

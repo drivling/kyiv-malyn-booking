@@ -24,6 +24,7 @@ import type {
   PersonWithCounts,
   TelegramUserSendError,
   RefreshPersonNamesResponse,
+  CheckPersonUsernamesResponse,
   UserProfile,
   ViberAnalyticsSummaryResponse,
   ViberAnalyticsPromoScenariosResponse,
@@ -428,10 +429,14 @@ class ApiClient {
     return this.request<PersonDataArchiveDetail>(`/admin/person-archives/${id}`);
   }
 
-  /** Перевірити номера: персони без telegramChatId — спробувати знайти @username через ResolvePhone і оновити telegramUsername. */
-  async checkPersonUsernames(): Promise<{ total: number; updated: number; errors?: string[] }> {
-    return this.request<{ total: number; updated: number; errors?: string[] }>('/admin/persons/check-usernames', {
+  /**
+   * Перевірити номера: персони без telegramChatId — спробувати знайти @username через ResolvePhone і оновити
+   * telegramUsername. Одна порція (новіші спершу); `beforeId` — `nextBeforeId` попередньої відповіді.
+   */
+  async checkPersonUsernames(beforeId?: number | null): Promise<CheckPersonUsernamesResponse> {
+    return this.request<CheckPersonUsernamesResponse>('/admin/persons/check-usernames', {
       method: 'POST',
+      body: JSON.stringify(beforeId ? { beforeId } : {}),
     });
   }
 

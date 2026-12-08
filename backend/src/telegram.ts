@@ -2491,6 +2491,29 @@ export function buildAuthorConfirmationSms(listing: {
 }
 
 /**
+ * До коли Telegram заборонив нашому акаунту пошук за номером (FLOOD_WAIT з send_message.py). Поки триває —
+ * не запускаємо Telethon зовсім: кожен запуск тримав би сесію (слухач обідів і Джура стоять) і лише
+ * дратував Telegram. Пам'ять процесу: після рестарту перший запит дізнається строк заново.
+ */
+let resolvePhoneFloodUntil = 0;
+
+/** Запам'ятати строк, якщо у відповіді скрипта є `flood_wait:<секунд>`. */
+function noteResolvePhoneFlood(text: string | null | undefined): void {
+  const m = /flood_wait:(\d+)/.exec(text ?? '');
+  if (m) resolvePhoneFloodUntil = Date.now() + Number(m[1]) * 1000;
+}
+
+/** `flood_wait:<секунд, що лишились>`, поки діє заборона Telegram; інакше null. */
+export function resolvePhoneFloodLeft(): string | null {
+  const left = resolvePhoneFloodUntil - Date.now();
+  return left > 0 ? `flood_wait:${Math.ceil(left / 1000)}` : null;
+}
+
+export function resetResolvePhoneFloodForTests(): void {
+  resolvePhoneFloodUntil = 0;
+}
+
+/**
  * Знайти ім'я в Telegram по номеру телефону (Python send_message.py --resolve).
  * Використовується перед збереженням Viber-оголошення/Person без імені.
  */
@@ -2501,6 +2524,7 @@ export async function resolveNameByPhoneFromTelegram(phone: string): Promise<str
   const apiId = process.env.TELEGRAM_API_ID;
   const apiHash = process.env.TELEGRAM_API_HASH;
   if (!sessionPath || !apiId || !apiHash || !phone?.trim()) return null;
+  if (resolvePhoneFloodLeft()) return null;
   const pythonCmd = process.env.TELEGRAM_USER_PYTHON?.trim() || 'python3';
   return withTelegramUserSessionExclusive(() => new Promise<string | null>((resolve) => {
     const child = spawnChild(pythonCmd, [scriptPath, '--resolve', phone.trim()], {
@@ -2521,6 +2545,7 @@ export async function resolveNameByPhoneFromTelegram(phone: string): Promise<str
         resolve(stdout.trim());
       } else {
         if (code !== 1) {
+          noteResolvePhoneFlood(stderr);
           console.error(`ℹ️ resolveNameByPhone (${phone}): код ${code}`, stderr.slice(0, 200));
         }
         resolve(null);
@@ -2541,6 +2566,7 @@ export async function resolveUsernameByPhoneFromTelegram(phone: string): Promise
   const apiId = process.env.TELEGRAM_API_ID;
   const apiHash = process.env.TELEGRAM_API_HASH;
   if (!sessionPath || !apiId || !apiHash || !phone?.trim()) return null;
+  if (resolvePhoneFloodLeft()) return null;
   const pythonCmd = process.env.TELEGRAM_USER_PYTHON?.trim() || 'python3';
   return withTelegramUserSessionExclusive(() => new Promise<string | null>((resolve) => {
     const child = spawnChild(pythonCmd, [scriptPath, '--resolve-username', phone.trim()], {
@@ -2567,6 +2593,7 @@ export async function resolveUsernameByPhoneFromTelegram(phone: string): Promise
         }
       } else {
         if (code !== 1) {
+          noteResolvePhoneFlood(stderr);
           console.error(`ℹ️ resolveUsernameByPhone (${phone}): код ${code}`, stderr.slice(0, 200));
         }
         resolve(null);
@@ -2574,6 +2601,66 @@ export async function resolveUsernameByPhoneFromTelegram(phone: string): Promise
     });
     child.on('error', () => resolve(null));
   }), () => null);
+}
+
+export type TelegramPhoneLookup = { name: string | null; username: string | null; error: string | null };
+
+/**
+ * Ім'я, @username і причина відмови одним запуском (send_message.py --resolve-json) — для детального пошуку
+ * за номером в адмінці. `error`: `flood_wait:<секунд>` (Telegram обмежив пошук за номером), `not_authorized`,
+ * `no_session` (бекенд без сесії), `bad_output` або назва помилки Python. Раніше будь-яка відмова Telegram
+ * виглядала як «не знайдено» (08.12.2026).
+ */
+export async function resolveTelegramByPhone(phone: string): Promise<TelegramPhoneLookup> {
+  const empty = (error: string | null): TelegramPhoneLookup => ({ name: null, username: null, error });
+  const sessionPath = process.env.TELEGRAM_USER_SESSION_PATH?.trim();
+  const apiId = process.env.TELEGRAM_API_ID;
+  const apiHash = process.env.TELEGRAM_API_HASH;
+  if (!phone?.trim()) return empty(null);
+  if (!sessionPath || !apiId || !apiHash) return empty('no_session');
+  const flooded = resolvePhoneFloodLeft();
+  if (flooded) return empty(flooded);
+  const scriptPath = path.join(path.dirname(sessionPath), 'send_message.py');
+  const pythonCmd = process.env.TELEGRAM_USER_PYTHON?.trim() || 'python3';
+  return withTelegramUserSessionExclusive(() => new Promise<TelegramPhoneLookup>((resolve) => {
+    const child = spawnChild(pythonCmd, [scriptPath, '--resolve-json', phone.trim()], {
+      env: {
+        ...process.env,
+        TELEGRAM_USER_SESSION_PATH: sessionPath,
+        TELEGRAM_API_ID: apiId,
+        TELEGRAM_API_HASH: apiHash,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+    child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.on('close', (code) => {
+      const parsed = parseTelegramPhoneLookup(stdout);
+      if (code === 0 && parsed) {
+        noteResolvePhoneFlood(parsed.error);
+        if (parsed.error) console.log(`ℹ️ resolveTelegramByPhone (${phone}): ${parsed.error}`);
+        resolve(parsed);
+        return;
+      }
+      console.error(`ℹ️ resolveTelegramByPhone (${phone}): код ${code}`, stderr.slice(0, 200));
+      resolve(empty(code === 0 ? 'bad_output' : `exit_${code}`));
+    });
+    child.on('error', () => resolve(empty('spawn_failed')));
+  }), () => empty('session_busy'));
+}
+
+/** Розібрати stdout `--resolve-json`; null — не той формат. */
+export function parseTelegramPhoneLookup(stdout: string): TelegramPhoneLookup | null {
+  try {
+    const raw = JSON.parse(stdout.trim()) as { name?: unknown; username?: unknown; error?: unknown };
+    if (!raw || typeof raw !== 'object') return null;
+    const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    return { name: text(raw.name), username: text(raw.username), error: text(raw.error) };
+  } catch {
+    return null;
+  }
 }
 
 /** Групи-джерела для fetch_telegram_messages.py. topicId 0 = плоска група без топіків. */

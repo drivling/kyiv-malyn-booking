@@ -1,16 +1,21 @@
 import express, { type Router } from 'express';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import {
   findOrCreatePersonByPhone,
   getResolvedNameForPerson,
   hasCyrillic,
   normalizePhone,
   pickBestNameFromCandidates,
+  resolvePhoneFloodLeft,
   resolveUsernameByPhoneFromTelegram,
 } from '../telegram';
-import { lookupPhoneReport } from '../phone-lookup';
+import { lookupPhoneReport, telegramLookupErrorText } from '../phone-lookup';
 import { requireAdmin } from '../middleware/require-admin';
 import { archivePersonData } from '../person-archive';
+import { ERASED_PHONE_PREFIX } from '../telegram-contact';
+
+/** Скільки людей перевіряє одне натискання «Знайти @username» (≈ 3–4 с на людину, слухач стоїть). */
+export const CHECK_USERNAMES_BATCH = 25;
 
 export function createAdminPersonsRouter(deps: { prisma: PrismaClient }): Router {
   const { prisma } = deps;
@@ -151,12 +156,15 @@ r.post('/admin/persons/refresh-names', requireAdmin, async (req, res) => {
       }
     }
     console.log(`[refresh-names] Підсумок: total=${persons.length}, updated=${updated}, skipped=${skipped}, errors=${errors.length}`);
+    // Імена з Telegram цього разу не шукались (обмеження) — скажемо, а не мовчки «пропущено»
+    const flooded = resolvePhoneFloodLeft();
     res.json({
       total: persons.length,
       updated,
       skipped,
       errors: errors.length > 0 ? errors : undefined,
       changes,
+      telegramBlocked: flooded ? telegramLookupErrorText(flooded) : undefined,
     });
   } catch (e) {
     console.error('❌ POST /admin/persons/refresh-names:', e);
@@ -164,21 +172,50 @@ r.post('/admin/persons/refresh-names', requireAdmin, async (req, res) => {
   }
 });
 
-/** Перевірити номера: знайти персон без telegramChatId, спробувати ResolvePhone і оновити telegramUsername. */
+/**
+ * Перевірити номера: персони без telegramChatId і без @username — ResolvePhone з особистого акаунта,
+ * знайдене пишемо в telegramUsername. Порціями по CHECK_USERNAMES_BATCH, від новіших до старіших:
+ * поки йде порція, слухач обідів і Джура стоять (одна Telethon-сесія), тож прохід по всій базі за одне
+ * натискання на години вимикав Джуру (08.12.2026). Наступну порцію дає `beforeId` з відповіді.
+ */
 r.post('/admin/persons/check-usernames', requireAdmin, async (req, res) => {
   try {
+    const rawBefore = (req.body as { beforeId?: unknown } | undefined)?.beforeId;
+    const beforeId = typeof rawBefore === 'number' && Number.isInteger(rawBefore) && rawBefore > 0 ? rawBefore : null;
+    // Telegram обмежив пошук за номером: кожна відповідь була б «не знайдено», а курсор пішов би далі
+    const flooded = resolvePhoneFloodLeft();
+    if (flooded) {
+      res.status(429).json({ error: telegramLookupErrorText(flooded) });
+      return;
+    }
+    const pending: Prisma.PersonWhereInput = {
+      telegramChatId: null,
+      OR: [{ telegramUsername: null }, { telegramUsername: '' }],
+      // Технічні номери (лише @username, стерті акаунти) у Telegram не шукаємо.
+      NOT: [{ phoneNormalized: { startsWith: '3800100' } }, { phoneNormalized: { startsWith: ERASED_PHONE_PREFIX } }],
+    };
     const persons = await prisma.person.findMany({
-      where: {
-        telegramChatId: null,
-        OR: [{ telegramUsername: null }, { telegramUsername: '' }],
-      },
-      orderBy: { id: 'asc' },
+      where: beforeId ? { ...pending, id: { lt: beforeId } } : pending,
+      orderBy: { id: 'desc' },
+      take: CHECK_USERNAMES_BATCH,
     });
+    const lastId = persons.length > 0 ? persons[persons.length - 1].id : null;
+    const remaining = lastId === null ? 0 : await prisma.person.count({ where: { ...pending, id: { lt: lastId } } });
+    console.log(`[check-usernames] Старт: порція=${persons.length}${beforeId ? ` до #${beforeId}` : ''}, далі ще ${remaining}`);
     let updated = 0;
     const errors: string[] = [];
-    for (const p of persons) {
+    for (const [i, p] of persons.entries()) {
       try {
+        // Пауза між запитами, щоб не перевищити rate limit ResolvePhone
+        if (i > 0) await new Promise((r) => setTimeout(r, 1500));
         const username = await resolveUsernameByPhoneFromTelegram(p.phoneNormalized);
+        const floodNow = resolvePhoneFloodLeft();
+        if (floodNow) {
+          // Курсор не рухаємо: знайдені вже випали з черги, решту порції перевіримо наступного разу
+          console.log(`[check-usernames] Зупинено на #${p.id}: ${floodNow}, оновлено ${updated}`);
+          res.status(429).json({ error: `${telegramLookupErrorText(floodNow)} Цього разу оновлено @username: ${updated}.` });
+          return;
+        }
         if (username?.trim()) {
           await prisma.person.update({
             where: { id: p.id },
@@ -187,15 +224,19 @@ r.post('/admin/persons/check-usernames', requireAdmin, async (req, res) => {
           updated++;
           console.log(`[check-usernames] #${p.id} ${p.phoneNormalized} → @${username}`);
         }
-        // Пауза між запитами, щоб не перевищити rate limit
-        await new Promise((r) => setTimeout(r, 1500));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         errors.push(`#${p.id} ${p.phoneNormalized}: ${msg}`);
       }
     }
-    console.log(`[check-usernames] Підсумок: total=${persons.length}, updated=${updated}`);
-    res.json({ total: persons.length, updated, errors: errors.length > 0 ? errors : undefined });
+    console.log(`[check-usernames] Підсумок: total=${persons.length}, updated=${updated}, далі ще ${remaining}`);
+    res.json({
+      total: persons.length,
+      updated,
+      remaining,
+      nextBeforeId: remaining > 0 ? lastId : null,
+      errors: errors.length > 0 ? errors : undefined,
+    });
   } catch (e) {
     console.error('❌ POST /admin/persons/check-usernames:', e);
     res.status(500).json({ error: 'Не вдалося перевірити номера' });

@@ -479,8 +479,17 @@ class Capture:
                     last_heartbeat = now
                 if first:
                     log(f"watching {len(self.watched)} chat(s): {', '.join(c['title'] for c in self.watched.values())}")
+                    # Спершу діалоги, потім gap-fill: свіжа сесія (після деплою чи рестарту) ще не знає
+                    # access_hash приватних чатів, і gap-fill падав «Could not find the input entity» —
+                    # пропущене за паузу в них губилося. iter_dialogs кладе ці сутності в сесію.
+                    try:
+                        stats = await sync_dialogs(self.client, self.db, self.me_id)
+                        last_dialogs = now
+                        log(f"dialogs synced: {stats}")
+                    except Exception as e:  # noqa: BLE001
+                        log(f"dialogs sync: {type(e).__name__}: {e}", err=True)
                     await gap_fill_all(self)
-                if first or now - last_dialogs >= DIALOGS_SYNC_SEC:
+                elif now - last_dialogs >= DIALOGS_SYNC_SEC:
                     stats = await sync_dialogs(self.client, self.db, self.me_id)
                     last_dialogs = now
                     log(f"dialogs synced: {stats}")

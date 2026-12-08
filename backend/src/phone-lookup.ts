@@ -8,8 +8,7 @@ import { peopleForPhone, type PhonePeopleSummary } from './people/admin';
 import {
   normalizePhone,
   pickBestNameFromCandidates,
-  resolveNameByPhoneFromTelegram,
-  resolveUsernameByPhoneFromTelegram,
+  resolveTelegramByPhone,
 } from './telegram';
 
 export interface OpendatabotFopEntry {
@@ -42,6 +41,8 @@ export interface PhoneLookupReport {
   telegram: {
     name: string | null;
     username: string | null;
+    /** Чому Telegram не відповів по суті (обмеження, сесія); null — відповів (знайшов або ні) */
+    error: string | null;
   };
   opendatabot: PhoneLookupOpendatabot;
   phonecheck: {
@@ -143,6 +144,20 @@ async function lookupOpendatabotDetailed(phone: string): Promise<PhoneLookupOpen
   });
 }
 
+/** Причина відмови Telegram людською мовою (код з send_message.py --resolve-json). */
+export function telegramLookupErrorText(error: string): string {
+  const flood = /^flood_wait:(\d+)$/.exec(error);
+  if (flood) {
+    const sec = Number(flood[1]);
+    const left = sec >= 3600 ? `≈ ${Math.ceil(sec / 3600)} год` : `≈ ${Math.max(1, Math.ceil(sec / 60))} хв`;
+    return `Telegram тимчасово обмежив пошук за номером з нашого акаунта — ще ${left}. Імена й @username зараз не знайдуться.`;
+  }
+  if (error === 'not_authorized') return 'сесія Telegram не авторизована — потрібно увійти заново.';
+  if (error === 'no_session') return 'на сервері не налаштовано сесію Telegram.';
+  if (error === 'session_busy') return 'сесію Telegram зараз тримає інший процес — спробуйте за хвилину.';
+  return `Telegram не відповів (${error}).`;
+}
+
 function buildReportText(report: Omit<PhoneLookupReport, 'reportText'>): string {
   const lines: string[] = [];
   lines.push(`Телефон: +${report.phone}`);
@@ -180,12 +195,20 @@ function buildReportText(report: Omit<PhoneLookupReport, 'reportText'>): string 
   lines.push('— Telegram (ResolvePhone) —');
   lines.push(`Ім'я: ${report.telegram.name || '—'}`);
   lines.push(`@username: ${report.telegram.username ? `@${report.telegram.username}` : '—'}`);
+  if (report.telegram.error) {
+    lines.push(`Помилка: ${telegramLookupErrorText(report.telegram.error)}`);
+  } else if (!report.telegram.name && !report.telegram.username) {
+    lines.push('Не знайдено: номера немає в Telegram або власник сховав пошук за номером.');
+  }
   lines.push('');
 
   lines.push('— Opendatabot (ФОП) —');
   lines.push(`URL: ${report.opendatabot.url}`);
   if (report.opendatabot.error) {
     lines.push(`Помилка: ${report.opendatabot.error}`);
+    if (/\b403\b/.test(report.opendatabot.error)) {
+      lines.push('Opendatabot не пускає автоматичні запити з нашого сервера (403) — ім\'я звідси зараз не отримати.');
+    }
   }
   if (report.opendatabot.foundCountDeclared != null) {
     lines.push(`Знайдено (заявлено): ${report.opendatabot.foundCountDeclared}`);
@@ -250,9 +273,9 @@ export async function lookupPhoneReport(
     return null;
   });
 
-  const [nameFromTelegram, usernameFromTelegram, opendatabot, phoneCheck] = await Promise.all([
-    resolveNameByPhoneFromTelegram(phone),
-    resolveUsernameByPhoneFromTelegram(phone),
+  // ім'я й @username одним запуском Telethon (раніше — два, і кожен ще раз питав Telegram)
+  const [fromTelegram, opendatabot, phoneCheck] = await Promise.all([
+    resolveTelegramByPhone(phone),
     lookupOpendatabotDetailed(phone),
     runPhoneCheckForPhone(phone),
   ]);
@@ -260,17 +283,14 @@ export async function lookupPhoneReport(
   const { newName } = pickBestNameFromCandidates(
     person?.fullName ?? null,
     null,
-    nameFromTelegram,
+    fromTelegram.name,
     opendatabot.shortName,
   );
 
   const draft: Omit<PhoneLookupReport, 'reportText'> = {
     phone,
     person,
-    telegram: {
-      name: nameFromTelegram?.trim() || null,
-      username: usernameFromTelegram?.trim() || null,
-    },
+    telegram: fromTelegram,
     opendatabot,
     phonecheck: phoneCheck
       ? { url: phoneCheck.url, hasData: phoneCheck.hasData }
