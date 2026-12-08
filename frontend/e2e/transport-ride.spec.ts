@@ -80,6 +80,10 @@ async function phoneLeft(page: Page) {
 }
 
 test.describe('transport ride («Маячок»)', () => {
+  // Табло бере дату за годинником браузера, а «сьогодні» — за Києвом: у браузері в UTC між 22:00 і 24:00 це різні дні,
+  // і вхід у поїздку (лише сьогодні) зникав. Пасажири — в київському часі.
+  test.use({ timezoneId: 'Europe/Kyiv' });
+
   test.beforeEach(async ({ page, context }) => {
     await dismissCookieNotice(page);
     await mockBackendApi(page);
