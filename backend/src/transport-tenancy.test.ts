@@ -156,6 +156,11 @@ test('кожен запит до транспортних таблиць нес�
   const rides = createRides({ prisma: store.prisma, settings: createRidesSettings(store.prisma) });
   await rides.watch(new Date(Date.now() + 3 * 3600_000 + 60_000));
   assert.ok(store.tables.transportRide.every((row) => row.status === 'ended'));
+  // фаза 3 «у тіні»: живий шар із поїздок і позначок, звіт точності, знахідки графіка, час у дорозі з поїздок
+  await request(app).get('/admin/transport/live').set(auth).expect(200);
+  await request(app).get('/admin/transport/rides/accuracy').set(auth).expect(200);
+  await request(app).get('/admin/transport/rides/findings').set(auth).expect(200);
+  await request(app).get('/admin/transport/gps/run-times').set(auth).expect(200);
 
   const transportCalls = store.calls.filter((c) => (TRANSPORT_MODELS as readonly string[]).includes(c.model));
   assert.ok(transportCalls.length > 40, `calls: ${transportCalls.length}`);

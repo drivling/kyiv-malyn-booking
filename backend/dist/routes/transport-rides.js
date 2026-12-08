@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.parseReportDays = parseReportDays;
 exports.createTransportRidesRouter = createTransportRidesRouter;
 /**
  * «Маячок» (Docs/transport-rides-roadmap.md, фаза 2а): поїздка пасажира з GPS телефона — `src/rides/store.ts`.
@@ -22,6 +23,12 @@ exports.createTransportRidesRouter = createTransportRidesRouter;
  *   планом і треком.
  * - GET / PUT /admin/transport/rides/settings — налаштування `transport.rides` (`{ value }`, `null` — типові);
  *   ключ, якого розбір не прийняв би, — 400 зі списком.
+ *
+ * Адмін, фаза 3 («у тіні»: людям нічого не показується):
+ * - GET /admin/transport/live?city= — що табло показало б із поїздок, що зараз на лінії (`rides/live.ts`), поруч із
+ *   тим, що воно показує (чи показало б) із позначок «Факт прибуття» (`transport-live.ts`), і які перемикачі ввімкнено.
+ * - GET /admin/transport/rides/accuracy?city=&days= (1–90, типово 30) — звіт точності (`rides/accuracy.ts`).
+ * - GET /admin/transport/rides/findings?city=&days= (7–180, типово 56) — знахідки графіка (`rides/findings.ts`).
  */
 const express_1 = require("express");
 const require_admin_1 = require("../middleware/require-admin");
@@ -32,12 +39,30 @@ const transport_city_1 = require("../transport-city");
 const session_1 = require("../rides/session");
 const settings_1 = require("../rides/settings");
 const store_2 = require("../rides/store");
+const accuracy_1 = require("../rides/accuracy");
+const findings_1 = require("../rides/findings");
+const live_1 = require("../rides/live");
+const local_transport_1 = require("../local-transport");
+const kyiv_time_1 = require("../kyiv-time");
+const transport_live_1 = require("../transport-live");
+const transport_live_settings_1 = require("../transport-live-settings");
+/** `?days=`: ціле в межах; немає — типове; інше — null (400) */
+function parseReportDays(raw, def, min, max) {
+    if (raw === undefined || raw === null || raw === '')
+        return def;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+/** позначок «Факт прибуття» за період у звіті не більше за це */
+const REPORTS_MAX = 20000;
 function createTransportRidesRouter(deps) {
     const r = (0, express_1.Router)();
     const { prisma } = deps;
     const now = deps.now ?? (() => new Date());
     const settings = deps.settings ?? (0, settings_1.createRidesSettings)(prisma);
     const rides = deps.rides ?? (0, store_2.createRides)({ prisma, settings });
+    const liveSettings = deps.liveSettings ?? (0, transport_live_settings_1.createLiveSettings)(prisma);
+    const loadDataset = deps.loadDataset ?? ((cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode));
     const startsPerAddress = (0, site_phone_1.createAttemptLimiter)(60, 3600000, () => now().getTime());
     const startsPerBrowser = (0, site_phone_1.createAttemptLimiter)(30, 24 * 3600000, () => now().getTime());
     /** Чи може цей браузер почати поїздку в цьому місті; `personId` — людина з номером (у власника з адмін-токеном може не бути) */
@@ -204,6 +229,135 @@ function createTransportRidesRouter(deps) {
         catch (e) {
             console.error('[GET /admin/transport/rides]', e instanceof Error ? e.message : e);
             res.status(500).json({ error: 'Failed to load rides' });
+        }
+    });
+    /** Що табло показало б із поїздок, що зараз на лінії, поруч із позначками «Факт прибуття» */
+    r.get('/admin/transport/live', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.query.city);
+        if (!cityCode) {
+            res.status(404).json({ error: 'Unknown city' });
+            return;
+        }
+        try {
+            const at = now();
+            const [cfg, live] = await Promise.all([settings.get(), liveSettings.get(cityCode)]);
+            const [sources, reports] = await Promise.all([
+                (0, store_2.listRidesOnLine)(prisma, cityCode, at, cfg.estimate.recentSec),
+                // позначки — як табло показало б їх із обома галочками; що ввімкнено насправді — у `shown`
+                (0, transport_live_1.transportLive)(prisma, cityCode, at, { delay: true, missed: true, ttlMin: live.arrivals.ttlMin }),
+            ]);
+            res.set('Cache-Control', 'private, no-store');
+            res.json({
+                cityCode,
+                asOf: at.toISOString(),
+                rides: (0, live_1.liveFromRides)(sources, at.getTime(), { estimate: cfg.estimate, unscheduledConfidence: cfg.unscheduledConfidence }),
+                reports: { trips: reports.trips, warnings: reports.warnings },
+                shown: {
+                    reportsDelay: live.arrivals.delay,
+                    reportsMissed: live.arrivals.missed,
+                    ridesDelays: cfg.publicDelays,
+                    ridesUnscheduled: cfg.publicUnscheduled,
+                    unscheduledConfidence: cfg.unscheduledConfidence,
+                },
+            });
+        }
+        catch (e) {
+            console.error('[GET /admin/transport/live]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to load the live layer' });
+        }
+    });
+    r.get('/admin/transport/rides/accuracy', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.query.city);
+        if (!cityCode) {
+            res.status(404).json({ error: 'Unknown city' });
+            return;
+        }
+        const days = parseReportDays(req.query.days, 30, 1, 90);
+        if (!days) {
+            res.status(400).json({ error: 'days: ціле від 1 до 90' });
+            return;
+        }
+        try {
+            const since = new Date(now().getTime() - days * 86400000);
+            const [history, rows] = await Promise.all([
+                (0, store_2.listRideHistory)(prisma, cityCode, since, { plan: true }),
+                prisma.transportArrivalReport.findMany({
+                    where: { cityCode, kind: 'arrived', liveStatus: 'trip', serviceDate: { gte: (0, kyiv_time_1.kyivClock)(since).date } },
+                    orderBy: { id: 'desc' },
+                    take: REPORTS_MAX,
+                    select: { id: true, kind: true, serviceDate: true, tripId: true, stopId: true, scheduledTime: true, actualTime: true, delayMin: true, occurredAt: true, createdAt: true },
+                }),
+            ]);
+            const reports = rows
+                .filter((row) => row.delayMin !== null)
+                .map((row) => ({ id: row.id, serviceDate: row.serviceDate, tripId: row.tripId, stopId: row.stopId, delayMin: row.delayMin, at: (0, transport_live_1.reportAt)(row) }));
+            const report = (0, accuracy_1.accuracyReport)(history.rides.map((ride) => ({ rideId: ride.rideId, plan: ride.plan, summary: ride.summary })), reports);
+            res.set('Cache-Control', 'private, no-store');
+            res.json({ cityCode, days, truncated: history.truncated, ...report });
+        }
+        catch (e) {
+            console.error('[GET /admin/transport/rides/accuracy]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to build the accuracy report' });
+        }
+    });
+    r.get('/admin/transport/rides/findings', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.query.city);
+        if (!cityCode) {
+            res.status(404).json({ error: 'Unknown city' });
+            return;
+        }
+        const days = parseReportDays(req.query.days, 56, 7, 180);
+        if (!days) {
+            res.status(400).json({ error: 'days: ціле від 7 до 180' });
+            return;
+        }
+        try {
+            const since = new Date(now().getTime() - days * 86400000);
+            const [dataset, history, rows] = await Promise.all([
+                loadDataset(cityCode),
+                (0, store_2.listRideHistory)(prisma, cityCode, since),
+                prisma.transportArrivalReport.findMany({
+                    where: { cityCode, serviceDate: { gte: (0, kyiv_time_1.kyivClock)(since).date } },
+                    orderBy: { id: 'desc' },
+                    take: REPORTS_MAX,
+                    select: {
+                        id: true,
+                        kind: true,
+                        routeId: true,
+                        tripId: true,
+                        direction: true,
+                        stopId: true,
+                        serviceDate: true,
+                        scheduledTime: true,
+                        actualTime: true,
+                        delayMin: true,
+                        liveStatus: true,
+                        clientId: true,
+                        occurredAt: true,
+                        createdAt: true,
+                    },
+                }),
+            ]);
+            const reports = rows.map((row) => ({
+                id: row.id,
+                kind: row.kind,
+                routeId: row.routeId,
+                tripId: row.tripId,
+                direction: row.direction,
+                stopId: row.stopId,
+                serviceDate: row.serviceDate,
+                delayMin: row.delayMin,
+                liveStatus: row.liveStatus,
+                clientId: row.clientId,
+                at: (0, transport_live_1.reportAt)(row),
+            }));
+            const findings = (0, findings_1.scheduleFindings)((0, findings_1.findingsModel)(dataset), history.rides.map((ride) => ({ rideId: ride.rideId, routeId: ride.routeId, summary: ride.summary })), reports);
+            res.set('Cache-Control', 'private, no-store');
+            res.json({ cityCode, days, rides: history.rides.length, reports: reports.length, truncated: history.truncated || rows.length >= REPORTS_MAX, ...findings });
+        }
+        catch (e) {
+            console.error('[GET /admin/transport/rides/findings]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to build schedule findings' });
         }
     });
     r.get('/admin/transport/rides/:id', require_admin_1.requireAdmin, async (req, res) => {

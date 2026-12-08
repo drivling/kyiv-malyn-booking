@@ -29,6 +29,8 @@ import { arrivalReportStats, buildArrivalRow, parseArrivalReport, parseReportDay
 import { GTFS_ZIP_FILENAME, createGtfsFeedProvider, isGtfsFeedFile } from '../gtfs-feed';
 import { listGpsPointsSince, listGpsPositions, parseGpsRange, parseRunTimesDays, RUN_TIMES_DAYS_MAX } from '../transport-gps';
 import { buildRunTimes } from '../transport-gps-times';
+import { rideRunObservations } from '../rides/runs';
+import { listRideHistory } from '../rides/store';
 import { timeCandidates } from '../transport-time-check';
 import { latestCheckResults } from '../dovede/city-campaign';
 import { createLvivGtfsSync, defaultLvivGtfsSyncDeps, type LvivGtfsSync } from '../lviv-gtfs-sync';
@@ -524,7 +526,13 @@ export function createTransportRouter(deps: {
       const days = parseRunTimesDays(req.query.days);
       if (!days) return res.status(400).json({ error: `days: ціле від 1 до ${RUN_TIMES_DAYS_MAX}` });
       const since = new Date(Date.now() - days * 86_400_000);
-      const [dataset, points] = await Promise.all([loadTransportDataset(prisma, cityCode), listGpsPointsSince(prisma, { cityCode, since })]);
+      const [dataset, points, history] = await Promise.all([
+        loadTransportDataset(prisma, cityCode),
+        listGpsPointsSince(prisma, { cityCode, since }),
+        // «Маячок» (фаза 3): проїзди між зупинками з поїздок пасажирів — у Малині трекерів немає
+        listRideHistory(prisma, cityCode, since),
+      ]);
+      const observations = history.rides.flatMap((ride) => rideRunObservations(ride.routeId, ride.summary));
       // без Math.min(...): точок буває сотні тисяч
       let first = Infinity;
       let last = -Infinity;
@@ -533,7 +541,7 @@ export function createTransportRouter(deps: {
         if (t < first) first = t;
         if (t > last) last = t;
       }
-      const runTimes = buildRunTimes(dataset, points);
+      const runTimes = buildRunTimes(dataset, points, observations);
       // друга думка — остання звірка розкладу з Google (Коростень); не прочиталась — картка без неї
       const check = await latestCheckResults(prisma, cityCode).catch((e) => {
         console.error('[GET /admin/transport/gps/run-times] звірка з Google:', e);
@@ -544,6 +552,7 @@ export function createTransportRouter(deps: {
         cityCode,
         days,
         points: points.length,
+        rides: history.rides.length,
         from: points.length ? new Date(first).toISOString() : null,
         to: points.length ? new Date(last).toISOString() : null,
         revision: dataset.revision ?? null,

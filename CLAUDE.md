@@ -864,7 +864,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1, 2а and 2б built: the pure core, the ride server, the ride screen and the admin section — for the owner and tester phones only, switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б and 3 built: the pure core, the ride server, the ride screen, the admin section and the admin-only («у тіні») live layer, accuracy and timetable-findings reports — for the owner and tester phones only, switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -931,6 +931,23 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   phase 4), the latest rides, and one ride with «частина маршруту A → B», its legs bound to timetable trips, its stops
   and a lazy Leaflet map (`RideTrackMap.tsx`: plan lines grey, the phone's track blue). Not done yet: people
   event and reward at finalization, rides in person erase / archive / export (phase 4, before participation opens).
+  Phase 3 «у тіні» (nothing reaches people; pure `rides/live.ts`, `accuracy.ts`, `findings.ts`, `runs.ts`, readers
+  `listRidesOnLine` / `listRideHistory` in `store.ts`): `GET /admin/transport/live?city=` — what the board would show from
+  rides on the line now (active or ended ≤ `recentSec` ago; only the last leg; one card per trip with `riders`; two riders of
+  one trip more than 500 m apart by `|delay difference| × trip speed` → the worse binding is held as `conflict`, `ambiguous`
+  is held too; an unscheduled leg is an `extra` that would be shown by `unscheduledConfidence`: `two_stops` = two passed
+  stops with a dwell ≥ 15 s or two riders in one bus) next to the arrival-report layer computed with both switches on, plus
+  which switches are really on; `GET /admin/transport/rides/accuracy?days=` (1–90) — ride prediction vs the same ride's fact
+  and vs «schedule only», the board's prediction from an «Автобус тут» report vs a later ride fact, and report vs GPS at the
+  same stop, by horizon (≤ 5 / 5–10 / 10–20 / 20+ min); `better` only from 20 pairs — public ride delays stay off until
+  it says better; `GET /admin/transport/rides/findings?days=` (7–180, default 56) — per weekday / Saturday / Sunday:
+  unscheduled trips (ride legs `unscheduled` and `other_bus` reports, departure from the line's first stop rebuilt with our
+  segment minutes, clustered within 10 min, nearest timetable trip beside it), steady shifts (≥ 3 dates, median ≥ +5 or
+  ≤ −3 min, a suggested departure) and trips nobody saw (`missed` from ≥ 2 people on dates no ride or `arrived` report saw
+  the trip); the dataset is never changed. Ended rides also feed «Час у дорозі за GPS» (`rideRunObservations` →
+  `buildRunTimes(…, observations)`: consecutive directly seen stops of main chains, departure to departure, `riderPasses`,
+  `rides` in the answer) — Malyn has no trackers. Admin blocks in the «Поїздки» section: `RidesLivePanel.tsx` (polls every
+  30 s while visible), `RidesAccuracyPanel.tsx`, `RidesFindingsPanel.tsx` (load on open), texts in `shadowText.ts`.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

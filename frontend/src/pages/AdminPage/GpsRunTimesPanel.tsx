@@ -65,14 +65,24 @@ export const GpsRunTimesPanel: React.FC<{ city: string; defaultOpen?: boolean }>
             </p>
           ) : null}
           {!data && !error ? <p className="gps-times-hint">Рахую…</p> : null}
-          {data && !data.points ? <EmptyState>Даних ще немає: GPS-точок автобусів цього міста за вибраний період немає.</EmptyState> : null}
-          {data && data.points ? (
+          {data && !data.points && !data.rides ? (
+            <EmptyState>Даних ще немає: за вибраний період немає ні GPS-точок автобусів цього міста, ні поїздок пасажирів «Маячка».</EmptyState>
+          ) : null}
+          {data && (data.points || data.rides) ? (
             <>
-              <p className="gps-times-hint">
-                {data.points.toLocaleString('uk-UA')} точок за {day(data.from)}–{day(data.to)}. Точка автобуса приходить раз на кілька хвилин, тому час
-                сусідніх коротких відрізків згладжений: число надійне для ділянки 1–2 км, а не для кожних 300 м окремо. Тут лише порівняння — сегменти не
-                змінюються.
-              </p>
+              {data.points ? (
+                <p className="gps-times-hint">
+                  {data.points.toLocaleString('uk-UA')} точок за {day(data.from)}–{day(data.to)}. Точка автобуса приходить раз на кілька хвилин, тому час
+                  сусідніх коротких відрізків згладжений: число надійне для ділянки 1–2 км, а не для кожних 300 м окремо. Тут лише порівняння — сегменти
+                  не змінюються.
+                </p>
+              ) : null}
+              {data.rides ? (
+                <p className="gps-times-hint">
+                  Поїздок пасажирів «Маячка»: {data.rides}. Час між сусідніми зупинками з них точний (від відправлення до відправлення); відрізок отримує
+                  час за GPS від трьох проїздів. Тут лише порівняння — сегменти не змінюються.
+                </p>
+              ) : null}
               {data.unknownRouteNos.length ? <p className="gps-times-hint">Номери з GPS, яких немає серед маршрутів: {data.unknownRouteNos.join(', ')}.</p> : null}
               {data.timeCheck ? <TimeCheck check={data.timeCheck} /> : null}
               {data.routes.map((route) => (
@@ -87,6 +97,7 @@ export const GpsRunTimesPanel: React.FC<{ city: string; defaultOpen?: boolean }>
                           {minutes(d.gpsSec)}
                           {d.gpsSec !== null && d.covered < 1 ? ` (дані для ${Math.round(d.covered * 100)} % шляху)` : ''}
                           {d.timetableSec !== null ? ` · у розкладі ${minutes(d.timetableSec)}` : ''}
+                          {d.riderPasses ? ` · проїздів із поїздок: ${d.riderPasses}` : ''}
                         </p>
                         {spans.length ? (
                           <table className="gps-times-table dovede-log-table dovede-log-table--cards">

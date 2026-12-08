@@ -1,0 +1,267 @@
+/**
+ * «Маячок», фаза 3 (Docs/transport-rides-roadmap.md, «Калібрування й розрахунок „у тіні“»): живий шар із поїздок —
+ * що табло показало б, якби поїздки були джерелом `GET /transport/live` (`source: 'rider'`). Поки його бачить лише
+ * адмінка (`GET /admin/transport/live`); людям — у фазі 5, перемикачами `publicDelays` / `publicUnscheduled`.
+ *
+ * - Рахується лише останній відрізок поїздки: попередні рейси вже позаду (автобус поїхав далі через кінцеву).
+ * - Відрізок, привʼязаний до рейсу `confident`, — поправка часу цього рейсу; `ambiguous` — у списку «не показали б».
+ * - Два пасажири на одному рейсі, чиї автобуси за лінією далі ніж `CONFLICT_GAP_M` один від одного, — одна з
+ *   привʼязок хибна: гірша (більша ціна привʼязки) теж іде в «не показали б» з причиною `conflict`.
+ * - Пасажири одного рейсу, що погоджуються, — одна картка: найсвіжіша поправка, `riders` — скільки їх.
+ * - Відрізок поза графіком — рейс поза графіком від останньої пройденої зупинки. Показали б його лише після порога
+ *   `unscheduledConfidence`: `two_stops` — дві пройдені зупинки із зупинкою біля них або два пасажири в одному
+ *   автобусі; `immediate` — одразу; `off` — ніколи.
+ *
+ * Чистий модуль: «зараз» — параметр.
+ */
+import type { Direction } from '../gtfs-stop-times';
+import { kyivClock, minsToHhmm } from '../kyiv-time';
+import { DEFAULT_ESTIMATE, type RideEstimateConfig, type UnscheduledConfidence } from './config';
+import { delayAt, liveExtra, liveTrip, type Freshness } from './estimate';
+import { findPlanTrip, planLines, tripTimeAtStop, type PlanTrip, type RidePlan } from './plan';
+import type { RideSummary, RideSummaryLeg } from './session';
+
+/** автобуси двох пасажирів «одного рейсу» далі за це один від одного за лінією — одна привʼязка хибна, м */
+export const CONFLICT_GAP_M = 500;
+/** звичайна швидкість міського автобуса з зупинками, коли рейс її не підказує, м/с (≈ 20 км/год) */
+export const TYPICAL_SPEED_MPS = 5.5;
+/** скільки пройдених зупинок із зупинкою біля них треба рейсу поза графіком на порозі `two_stops` */
+export const EXTRA_DWELL_STOPS = 2;
+
+export interface RideLiveSource {
+  rideId: number;
+  routeId: string;
+  plan: RidePlan;
+  summary: RideSummary;
+}
+
+export interface RiderTripView {
+  serviceDate: string;
+  tripId: string;
+  routeId: string;
+  /** обмежене запізнення найсвіжішого з пасажирів, с */
+  delaySec: number;
+  lastStopId: string | null;
+  /** час рейсу на тій зупинці за розкладом, HH:MM */
+  lastStopScheduled: string | null;
+  lastSeenAt: string;
+  freshness: Freshness;
+  source: 'rider';
+  rideIds: number[];
+  riders: number;
+}
+
+export type HeldReason = 'ambiguous' | 'conflict';
+
+/** Відрізок, якого табло не показало б: привʼязка непевна або суперечить іншому пасажирові */
+export interface RiderHeldView {
+  rideId: number;
+  routeId: string;
+  serviceDate: string;
+  tripId: string;
+  delaySec: number;
+  lastSeenAt: string;
+  freshness: Freshness;
+  reason: HeldReason;
+  /** другий кандидат (`ambiguous`) або пасажир, з яким не зійшлися (`conflict`) */
+  other: { tripId: string; serviceDate: string } | { rideId: number } | null;
+  /** на скільки метрів за лінією розійшлися автобуси (`conflict`) */
+  gapM: number | null;
+}
+
+export interface RiderExtraView {
+  rideIds: number[];
+  routeId: string;
+  direction: Direction;
+  variantId: string | null;
+  lastStopId: string;
+  lastStopAt: string;
+  lastSeenAt: string;
+  freshness: Freshness;
+  stopsWithDwell: number;
+  riders: number;
+  /** показали б людям за порогом `unscheduledConfidence` */
+  shown: boolean;
+}
+
+export interface RiderLiveView {
+  trips: RiderTripView[];
+  held: RiderHeldView[];
+  extra: RiderExtraView[];
+}
+
+export interface LiveFromRidesOptions {
+  estimate?: RideEstimateConfig;
+  unscheduledConfidence?: UnscheduledConfidence;
+}
+
+/** Середня швидкість рейсу за розкладом на його зрізі, м/с */
+export function tripSpeedMps(plan: RidePlan, trip: PlanTrip): number {
+  const at = planLines(plan)[trip.chain]?.at;
+  const sec = trip.sec[trip.sec.length - 1] - trip.sec[0];
+  if (!at || !(sec > 0)) return TYPICAL_SPEED_MPS;
+  const v = (at[trip.to] - at[trip.from]) / sec;
+  return Number.isFinite(v) && v > 0 ? v : TYPICAL_SPEED_MPS;
+}
+
+const iso = (ms: number) => new Date(ms).toISOString();
+const hhmmAt = (ms: number | null) => (ms === null ? null : minsToHhmm(kyivClock(new Date(ms)).mins));
+
+interface TripCandidate {
+  rideId: number;
+  routeId: string;
+  serviceDate: string;
+  tripId: string;
+  delaySec: number;
+  rawDelaySec: number;
+  speed: number;
+  cost: number;
+  lastStopId: string | null;
+  lastStopScheduled: string | null;
+  lastSeenAt: number;
+  freshness: Freshness;
+}
+
+interface ExtraCandidate {
+  rideId: number;
+  routeId: string;
+  key: string;
+  direction: Direction;
+  variantId: string | null;
+  lastStopId: string;
+  lastStopAt: number;
+  lastSeenAt: number;
+  freshness: Freshness;
+  stopsWithDwell: number;
+  /** останнє місце руху на лінії: за ним вирішуємо, чи два пасажири в одному автобусі */
+  s: number;
+  t: number;
+}
+
+const lastLeg = (summary: RideSummary): RideSummaryLeg | undefined => summary.legs[summary.legs.length - 1];
+
+/** Чи два пасажири поза графіком в одному автобусі: та сама лінія, і за `TYPICAL_SPEED_MPS` вони поруч */
+function sameBus(a: ExtraCandidate, b: ExtraCandidate): boolean {
+  if (a.routeId !== b.routeId || a.key !== b.key) return false;
+  const projected = b.s + (TYPICAL_SPEED_MPS * (a.t - b.t)) / 1000;
+  return Math.abs(a.s - projected) <= CONFLICT_GAP_M;
+}
+
+export function liveFromRides(sources: RideLiveSource[], now: number, opts: LiveFromRidesOptions = {}): RiderLiveView {
+  const est = opts.estimate ?? DEFAULT_ESTIMATE;
+  const threshold = opts.unscheduledConfidence ?? 'two_stops';
+  const confident: TripCandidate[] = [];
+  const extras: ExtraCandidate[] = [];
+  const held: RiderHeldView[] = [];
+
+  for (const src of sources) {
+    const leg = lastLeg(src.summary);
+    if (!leg) continue;
+    if (leg.binding.status === 'unscheduled' || !leg.binding.trip) {
+      const extra = liveExtra(src.plan, leg, now, est);
+      if (!extra || !leg.lastMoving) continue;
+      extras.push({ rideId: src.rideId, key: leg.key, ...extra, s: leg.lastMoving.s, t: leg.lastMoving.t });
+      continue;
+    }
+    const trip = findPlanTrip(src.plan, leg.binding.trip.tripId, leg.binding.trip.serviceDate);
+    if (!trip) continue;
+    const live = liveTrip(src.plan, trip, leg, now, est);
+    if (!live || !leg.lastMoving) continue;
+    const cand: TripCandidate = {
+      rideId: src.rideId,
+      routeId: src.routeId,
+      serviceDate: live.serviceDate,
+      tripId: live.tripId,
+      delaySec: live.delaySec,
+      rawDelaySec: delayAt(src.plan, trip, leg.lastMoving.s, leg.lastMoving.t),
+      speed: tripSpeedMps(src.plan, trip),
+      cost: leg.binding.cost ?? 0,
+      lastStopId: live.lastStopId,
+      lastStopScheduled: live.lastStopId ? hhmmAt(tripTimeAtStop(src.plan, trip, live.lastStopId)) : null,
+      lastSeenAt: live.lastSeenAt,
+      freshness: live.freshness,
+    };
+    if (leg.binding.status === 'ambiguous') {
+      held.push({ ...heldOf(cand, 'ambiguous'), other: leg.binding.runnerUp ? { tripId: leg.binding.runnerUp.tripId, serviceDate: leg.binding.runnerUp.serviceDate } : null });
+      continue;
+    }
+    confident.push(cand);
+  }
+
+  const trips: RiderTripView[] = [];
+  const byTrip = new Map<string, TripCandidate[]>();
+  for (const c of confident) {
+    const key = `${c.serviceDate}|${c.tripId}`;
+    byTrip.set(key, [...(byTrip.get(key) ?? []), c]);
+  }
+  for (const group of byTrip.values()) {
+    group.sort((a, b) => a.cost - b.cost || b.lastSeenAt - a.lastSeenAt || a.rideId - b.rideId);
+    const best = group[0];
+    const agree: TripCandidate[] = [best];
+    for (const c of group.slice(1)) {
+      // однаковий зсув від розкладу — той самий автобус; різниця зсувів × швидкість — відстань між автобусами
+      const gapM = Math.abs(c.rawDelaySec - best.rawDelaySec) * ((c.speed + best.speed) / 2);
+      if (gapM > CONFLICT_GAP_M) held.push({ ...heldOf(c, 'conflict'), other: { rideId: best.rideId }, gapM: Math.round(gapM) });
+      else agree.push(c);
+    }
+    const fresh = agree.reduce((a, b) => (b.lastSeenAt > a.lastSeenAt ? b : a));
+    trips.push({
+      serviceDate: fresh.serviceDate,
+      tripId: fresh.tripId,
+      routeId: fresh.routeId,
+      delaySec: fresh.delaySec,
+      lastStopId: fresh.lastStopId,
+      lastStopScheduled: fresh.lastStopScheduled,
+      lastSeenAt: iso(fresh.lastSeenAt),
+      freshness: fresh.freshness,
+      source: 'rider',
+      rideIds: agree.map((c) => c.rideId).sort((a, b) => a - b),
+      riders: agree.length,
+    });
+  }
+
+  const extra: RiderExtraView[] = [];
+  const left = [...extras].sort((a, b) => b.lastSeenAt - a.lastSeenAt || a.rideId - b.rideId);
+  while (left.length) {
+    const head = left.shift()!;
+    const group = [head, ...left.filter((c) => sameBus(head, c))];
+    for (const c of group.slice(1)) left.splice(left.indexOf(c), 1);
+    const stopsWithDwell = Math.max(...group.map((c) => c.stopsWithDwell));
+    const shown = threshold === 'immediate' || (threshold === 'two_stops' && (stopsWithDwell >= EXTRA_DWELL_STOPS || group.length >= 2));
+    extra.push({
+      rideIds: group.map((c) => c.rideId).sort((a, b) => a - b),
+      routeId: head.routeId,
+      direction: head.direction,
+      variantId: head.variantId,
+      lastStopId: head.lastStopId,
+      lastStopAt: iso(head.lastStopAt),
+      lastSeenAt: iso(head.lastSeenAt),
+      freshness: head.freshness,
+      stopsWithDwell,
+      riders: group.length,
+      shown,
+    });
+  }
+
+  const byKey = (a: { serviceDate: string; tripId: string }, b: { serviceDate: string; tripId: string }) => a.serviceDate.localeCompare(b.serviceDate) || a.tripId.localeCompare(b.tripId);
+  return {
+    trips: trips.sort(byKey),
+    held: held.sort((a, b) => byKey(a, b) || a.rideId - b.rideId),
+    extra: extra.sort((a, b) => a.routeId.localeCompare(b.routeId) || a.lastStopAt.localeCompare(b.lastStopAt)),
+  };
+}
+
+function heldOf(c: TripCandidate, reason: HeldReason): RiderHeldView {
+  return {
+    rideId: c.rideId,
+    routeId: c.routeId,
+    serviceDate: c.serviceDate,
+    tripId: c.tripId,
+    delaySec: c.delaySec,
+    lastSeenAt: iso(c.lastSeenAt),
+    freshness: c.freshness,
+    reason,
+    other: null,
+    gapM: null,
+  };
+}

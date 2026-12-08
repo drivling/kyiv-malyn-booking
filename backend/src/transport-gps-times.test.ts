@@ -173,6 +173,12 @@ test('GET /admin/transport/gps/run-times: лише адмін, лише міст
       { id: 2, cityCode: 'Korosten', vehicleId: 'a', plate: 'P', routeNo: '1', at: new Date(now - 40 * 86_400_000), lat: 50.9, lng: 28.6, speed: 10, satellites: 8, createdAt: new Date() },
       { id: 3, cityCode: 'Malyn', vehicleId: 'm', plate: 'P', routeNo: '1', at: new Date(now - 3_600_000), lat: 50.7, lng: 29.2, speed: 10, satellites: 8, createdAt: new Date() },
     ],
+    // «Маячок»: завершена поїздка Коростеня за період рахується, давніша й не завершена — ні
+    transportRide: [
+      { cityCode: 'Korosten', id: 1, routeId: '1', status: 'ended', startedAt: new Date(now - 3_600_000), summary: { v: 1, legs: [] } },
+      { cityCode: 'Korosten', id: 2, routeId: '1', status: 'ended', startedAt: new Date(now - 40 * 86_400_000), summary: { v: 1, legs: [] } },
+      { cityCode: 'Korosten', id: 3, routeId: '1', status: 'active', startedAt: new Date(now - 60_000), summary: { v: 1, legs: [] } },
+    ],
   });
   const app = await listenLocal(createApp({ prisma: store.prisma as unknown as PrismaClient, adminPassword: 'gps-times' }));
   const auth = { Authorization: adminAuthToken('gps-times') };
@@ -183,9 +189,11 @@ test('GET /admin/transport/gps/run-times: лише адмін, лише міст
   assert.equal(res.headers['cache-control'], 'private, no-store');
   assert.equal(res.body.cityCode, 'Korosten');
   assert.equal(res.body.points, 1);
+  assert.equal(res.body.rides, 1);
   assert.deepEqual(res.body.routes, []);
   assert.ok(!JSON.stringify(res.body).includes('plate'));
   const empty = await request(app).get('/admin/transport/gps/run-times?city=Malyn&days=1').set(auth).expect(200);
   assert.equal(empty.body.points, 1);
+  assert.equal(empty.body.rides, 0);
   assert.equal(typeof empty.body.from, 'string');
 });

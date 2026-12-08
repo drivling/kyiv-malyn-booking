@@ -147,8 +147,11 @@ export interface LiveFromReportsOptions {
   estimate?: RideEstimateConfig;
 }
 
-/** Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла) */
-function reportAt(r: LiveReportRow): number {
+/**
+ * Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла).
+ * Її ж беруть звіти «Маячка» (точність, знахідки графіка — `rides/accuracy.ts`, `rides/findings.ts`).
+ */
+export function reportAt(r: Pick<LiveReportRow, 'kind' | 'serviceDate' | 'scheduledTime' | 'actualTime' | 'delayMin' | 'occurredAt' | 'createdAt'>): number {
   if (r.kind === 'arrived' && r.actualTime) {
     const sched = hhmmToMins(r.scheduledTime);
     // фактичний час поруч із розкладом: якщо північ між ними, рахуємо від хвилин розкладу + запізнення

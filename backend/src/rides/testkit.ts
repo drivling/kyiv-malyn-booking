@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import type { TransportDataset } from '../local-transport';
 import { kyivLocalToUtc } from '../kyiv-time';
 import { fromXY, type ChainLine } from '../transport-gps-times';
+import { DEFAULT_RIDES_CONFIG } from './config';
 import { buildRidePlan, chainStops, findPlanTrip, planLines, tripTimeAtStop, type RidePlan } from './plan';
+import { computeRide, type RawFix, type RideSummary } from './session';
 import type { RideFix } from './track';
 
 let cached: TransportDataset | null = null;
@@ -212,4 +214,14 @@ export class RideSim {
     }
     return out;
   }
+}
+
+/**
+ * Підсумок поїздки, як його пише сервер (`computeRide`): усі точки симуляції одним пакетом, отриманим одразу.
+ * `endedAt` — мить «Завершити» (null — поїздка триває).
+ */
+export function summaryOf(plan: RidePlan, sim: RideSim, opts: { boardStopId: string | null; startedAt: number; now?: number; endedAt?: number | null }): RideSummary {
+  const now = opts.now ?? sim.t + 1000;
+  const rows: RawFix[] = sim.fixes().map((f) => ({ deviceAt: new Date(f.t), lat: f.lat, lng: f.lng, accuracy: f.accuracy ?? null, sentAt: new Date(now), receivedAt: new Date(now) }));
+  return computeRide(plan, rows, { boardStopId: opts.boardStopId, now, startedAt: opts.startedAt, endedAt: opts.endedAt ?? null, flushing: true, cfg: DEFAULT_RIDES_CONFIG }).summary;
 }

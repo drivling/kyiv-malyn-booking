@@ -38,6 +38,16 @@ export const handlers = [
   http.get(`${TEST_API_URL}/transport/live`, () => HttpResponse.json({ asOf: new Date().toISOString(), trips: [], warnings: [], extra: [] })),
   // Галочки «Показ на табло» у вкладці «Факт прибуття»: за замовчуванням порожньо
   http.get(`${TEST_API_URL}/admin/transport/live/settings`, () => HttpResponse.json({ items: [] })),
+  // «Маячок», фаза 3 «у тіні» (розділ «Поїздки»): нікого на лінії, звітам ще нема з чого рахувати
+  http.get(`${TEST_API_URL}/admin/transport/live`, () =>
+    HttpResponse.json({
+      cityCode: 'Malyn',
+      asOf: new Date().toISOString(),
+      rides: { trips: [], held: [], extra: [] },
+      reports: { trips: [], warnings: [] },
+      shown: { reportsDelay: false, reportsMissed: false, ridesDelays: false, ridesUnscheduled: false, unscheduledConfidence: 'two_stops' },
+    })
+  ),
   // телефони «Зубастика»: сервер відповідає типовими — сторінки показують ті самі, що в коді
   http.get(`${TEST_API_URL}/site/zubastyk-phones`, () => HttpResponse.json({ phones: ZUBASTYK_PHONES })),
   // Блок «Джерела розкладу» в редакторі графіка: за замовчуванням джерел немає

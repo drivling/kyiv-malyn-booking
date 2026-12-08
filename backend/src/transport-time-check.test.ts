@@ -15,7 +15,7 @@ const span = (fromName: string, toName: string, ourMin: number, gpsMin: number |
 });
 
 const report = (spans: RunSpan[], routeNo = '4'): RunTimesReport => ({
-  routes: [{ routeId: routeNo, routeNo, points: 100, directions: [{ direction: 'there', meters: 3000, ourSec: 0, gpsSec: 0, covered: 1, timetableSec: null, passes: 20, spans }] }],
+  routes: [{ routeId: routeNo, routeNo, points: 100, directions: [{ direction: 'there', meters: 3000, ourSec: 0, gpsSec: 0, covered: 1, timetableSec: null, passes: 20, riderPasses: 0, spans }] }],
   unknownRouteNos: [],
 });
 

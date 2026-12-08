@@ -130,6 +130,18 @@ describe('GpsRunTimesPanel', () => {
     expect(rows.map((r) => r.className)).toEqual(['is-notable', 'is-weak']);
   });
 
+  it('Малин: трекерів немає, а поїздки «Маячка» є — картка з відрізками й рядком про поїздки, а не «Даних ще немає»', async () => {
+    const direction = { ...REPORT.routes[0].directions[0], passes: 9, riderPasses: 9 };
+    server.use(http.get(RUN_TIMES_URL, () => HttpResponse.json({ ...REPORT, cityCode: 'Malyn', points: 0, rides: 3, from: null, to: null, unknownRouteNos: [], routes: [{ ...REPORT.routes[0], points: 0, directions: [direction] }] })));
+    const user = userEvent.setup();
+    render(<GpsRunTimesPanel city="Malyn" />);
+    await user.click(screen.getByText('Час у дорозі за GPS'));
+    expect(await screen.findByText(/Поїздок пасажирів «Маячка»: 3/)).toBeTruthy();
+    expect(screen.queryByText(/Даних ще немає/)).toBeNull();
+    expect(screen.queryByText(/точок за/)).toBeNull();
+    expect(screen.getByText(/проїздів із поїздок: 9/)).toBeTruthy();
+  });
+
   it('точок немає — «Даних ще немає»; помилка сервера — текстом', async () => {
     server.use(http.get(RUN_TIMES_URL, () => HttpResponse.json({ ...REPORT, points: 0, from: null, to: null, routes: [], unknownRouteNos: [] })));
     const user = userEvent.setup();

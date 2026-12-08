@@ -1536,6 +1536,21 @@ class ApiClient {
     return this.request(`/admin/transport/rides/${id}?city=${encodeURIComponent(city)}`);
   }
 
+  /** Адмінка, фаза 3 «у тіні»: що табло показало б із поїздок, що зараз на лінії, поруч із позначками */
+  async getAdminTransportLive(city: string): Promise<import('@/types').AdminTransportLive> {
+    return this.request(`/admin/transport/live?city=${encodeURIComponent(city)}`);
+  }
+
+  /** Адмінка: точність прогнозу з поїздок і з позначок проти GPS за `days` діб */
+  async getRideAccuracy(city: string, days: number): Promise<import('@/types').RideAccuracyReport> {
+    return this.request(`/admin/transport/rides/accuracy?city=${encodeURIComponent(city)}&days=${days}`);
+  }
+
+  /** Адмінка: знахідки графіка (поза графіком, стійкий зсув, рейс, якого не бачили) за `days` діб */
+  async getRideFindings(city: string, days: number): Promise<import('@/types').RideFindingsReport> {
+    return this.request(`/admin/transport/rides/findings?city=${encodeURIComponent(city)}&days=${days}`);
+  }
+
   async getRideSettings(): Promise<RideSettingsView> {
     return this.request('/admin/transport/rides/settings');
   }

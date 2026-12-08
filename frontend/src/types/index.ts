@@ -1915,6 +1915,8 @@ export interface GpsRunDirection {
   covered: number;
   timetableSec: number | null;
   passes: number;
+  /** з них — проїзди між зупинками з поїздок «Маячка»; немає — старіший бекенд */
+  riderPasses?: number;
   spans: GpsRunSpan[];
 }
 export interface GpsRunRoute {
@@ -1927,6 +1929,8 @@ export interface GpsRunTimesReport {
   cityCode: string;
   days: number;
   points: number;
+  /** завершених поїздок «Маячка» за період; немає — старіший бекенд */
+  rides?: number;
   from: string | null;
   to: string | null;
   revision: string | null;
@@ -2143,4 +2147,156 @@ export interface RideSettingsView {
   };
   defaults: RideSettingsView['config'];
   updatedAt: string | null;
+}
+
+/* ── «Маячок», фаза 3 «у тіні» (backend/src/rides/live.ts, accuracy.ts, findings.ts) ── */
+
+export type RideFreshness = 'live' | 'recent' | 'stale';
+
+/** Рейс із розкладу, час якого табло виправило б за поїздками */
+export interface AdminLiveRiderTrip {
+  serviceDate: string;
+  tripId: string;
+  routeId: string;
+  delaySec: number;
+  lastStopId: string | null;
+  lastStopScheduled: string | null;
+  lastSeenAt: string;
+  freshness: RideFreshness;
+  source: 'rider';
+  rideIds: number[];
+  riders: number;
+}
+
+/** Поїздка, якої табло не показало б: непевна привʼязка або суперечить іншому пасажирові */
+export interface AdminLiveHeld {
+  rideId: number;
+  routeId: string;
+  serviceDate: string;
+  tripId: string;
+  delaySec: number;
+  lastSeenAt: string;
+  freshness: RideFreshness;
+  reason: 'ambiguous' | 'conflict';
+  other: { tripId: string; serviceDate: string } | { rideId: number } | null;
+  gapM: number | null;
+}
+
+/** Рейс поза графіком: від останньої пройденої зупинки до кінця лінії */
+export interface AdminLiveExtra {
+  rideIds: number[];
+  routeId: string;
+  direction: 'there' | 'back';
+  variantId: string | null;
+  lastStopId: string;
+  lastStopAt: string;
+  lastSeenAt: string;
+  freshness: RideFreshness;
+  stopsWithDwell: number;
+  riders: number;
+  /** показали б людям за порогом упевненості */
+  shown: boolean;
+}
+
+/** GET /admin/transport/live — що табло показало б із поїздок поруч із позначками «Факт прибуття» */
+export interface AdminTransportLive {
+  cityCode: string;
+  asOf: string;
+  rides: { trips: AdminLiveRiderTrip[]; held: AdminLiveHeld[]; extra: AdminLiveExtra[] };
+  reports: Pick<TransportLive, 'trips' | 'warnings'>;
+  /** що з цього бачать люди зараз */
+  shown: { reportsDelay: boolean; reportsMissed: boolean; ridesDelays: boolean; ridesUnscheduled: boolean; unscheduledConfidence: 'off' | 'two_stops' | 'immediate' };
+}
+
+export interface RideErrorStats {
+  n: number;
+  maeSec: number | null;
+  p90Sec: number | null;
+  biasSec: number | null;
+}
+
+export type RideHorizonBucket = '0-5' | '5-10' | '10-20' | '20+';
+
+export interface RideAccuracyRow {
+  bucket: RideHorizonBucket | 'all';
+  model: RideErrorStats;
+  schedule: RideErrorStats;
+}
+
+export interface RideAccuracyTable {
+  rows: RideAccuracyRow[];
+  total: RideAccuracyRow;
+  /** прогноз точніший за розклад; null — пар замало */
+  better: boolean | null;
+}
+
+/** GET /admin/transport/rides/accuracy */
+export interface RideAccuracyReport {
+  cityCode: string;
+  days: number;
+  truncated: boolean;
+  rides: number;
+  legs: number;
+  ride: RideAccuracyTable;
+  reports: RideAccuracyTable;
+  agreement: RideErrorStats & { pairs: Array<{ serviceDate: string; tripId: string; stopId: string; rideId: number; diffSec: number }> };
+}
+
+export type FindingDayType = 'weekday' | 'saturday' | 'sunday';
+
+export interface UnscheduledFinding {
+  kind: 'unscheduled';
+  dayType: FindingDayType;
+  routeId: string;
+  chainKey: string;
+  direction: 'there' | 'back';
+  variantId: string | null;
+  departure: string;
+  earliest: string;
+  latest: string;
+  dates: string[];
+  sightings: number;
+  rides: number;
+  reports: number;
+  rideIds: number[];
+  nearest: { tripId: string; departure: string; diffMin: number } | null;
+}
+
+export interface ShiftFinding {
+  kind: 'shift';
+  dayType: FindingDayType;
+  routeId: string;
+  tripId: string;
+  direction: 'there' | 'back' | null;
+  departure: string | null;
+  medianMin: number;
+  minMin: number;
+  maxMin: number;
+  dates: string[];
+  rides: number;
+  reports: number;
+  suggested: string | null;
+}
+
+export interface NotSeenFinding {
+  kind: 'not_seen';
+  dayType: FindingDayType;
+  routeId: string;
+  tripId: string;
+  direction: 'there' | 'back' | null;
+  departure: string | null;
+  dates: string[];
+  reports: number;
+}
+
+/** GET /admin/transport/rides/findings — знахідки графіка */
+export interface RideFindingsReport {
+  cityCode: string;
+  days: number;
+  rides: number;
+  reports: number;
+  truncated: boolean;
+  unscheduled: UnscheduledFinding[];
+  shifts: ShiftFinding[];
+  notSeen: NotSeenFinding[];
 }

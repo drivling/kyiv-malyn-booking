@@ -1,7 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.rideVehicleId = exports.HOLE_GRACE_MS = exports.FINALIZING_STALE_MS = void 0;
+exports.RIDE_HISTORY_MAX = exports.rideVehicleId = exports.HOLE_GRACE_MS = exports.FINALIZING_STALE_MS = void 0;
 exports.createRides = createRides;
+exports.listRideHistory = listRideHistory;
+exports.listRidesOnLine = listRidesOnLine;
 exports.rideAdminRow = rideAdminRow;
 /**
  * «Маячок» (Docs/transport-rides-roadmap.md, фаза 2а): поїздки в базі — старт, пакети точок, перерахунок,
@@ -470,6 +472,55 @@ function createRides(deps) {
         return { ride: rideAdminRow(row), summary: row.summary, plan: row.plan, track };
     }
     return { start, findStarted, addPoints, end, recompute, watch, list, detail, finishFinalizing };
+}
+/** завершених поїздок у звіті не більше за це (план — 12–24 КБ) */
+exports.RIDE_HISTORY_MAX = 1000;
+/**
+ * Завершені поїздки міста, почати не раніше за `since`, найновіші першими (фаза 3: калібрування, точність,
+ * знахідки графіка). Поїздки з підсумком іншої версії пропускаються. `truncated` — їх більше за `take`.
+ */
+async function listRideHistory(prisma, cityCode, since, opts = {}) {
+    const take = Math.min(Math.max(opts.take ?? exports.RIDE_HISTORY_MAX, 1), exports.RIDE_HISTORY_MAX);
+    const rows = await prisma.transportRide.findMany({
+        where: { cityCode, status: 'ended', startedAt: { gte: since } },
+        orderBy: { id: 'desc' },
+        take: take + 1,
+        select: { id: true, routeId: true, startedAt: true, summary: true, ...(opts.plan ? { plan: true } : {}) },
+    });
+    const rides = [];
+    for (const row of rows.slice(0, take)) {
+        const summary = (0, session_1.readRideSummary)(row.summary);
+        if (!summary)
+            continue;
+        const plan = opts.plan ? (0, plan_1.readRidePlan)(row.plan) : null;
+        if (opts.plan && !plan)
+            continue;
+        rides.push({ rideId: row.id, routeId: row.routeId, startedAt: row.startedAt, summary, plan });
+    }
+    return { rides, truncated: rows.length > take };
+}
+/**
+ * Поїздки, що зараз дають живий час (фаза 3, «у тіні»): активні й ті, що завершились не давніше за `recentSec` —
+ * людина вийшла, а табло ще кілька хвилин показує «за GPS N хв тому».
+ */
+async function listRidesOnLine(prisma, cityCode, now, recentSec) {
+    const rows = await prisma.transportRide.findMany({
+        where: {
+            cityCode,
+            OR: [{ status: 'active' }, { status: { in: ['finalizing', 'ended'] }, endedAt: { gte: new Date(now.getTime() - recentSec * 1000) } }],
+        },
+        orderBy: { id: 'asc' },
+        take: 500,
+        select: { id: true, routeId: true, plan: true, summary: true },
+    });
+    const out = [];
+    for (const row of rows) {
+        const plan = (0, plan_1.readRidePlan)(row.plan);
+        const summary = (0, session_1.readRideSummary)(row.summary);
+        if (plan && summary)
+            out.push({ rideId: row.id, routeId: row.routeId, plan, summary });
+    }
+    return out;
 }
 const RIDE_ADMIN_SELECT = {
     cityCode: true,
