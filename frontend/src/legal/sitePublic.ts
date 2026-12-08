@@ -27,11 +27,14 @@ export const SUPPORT_PAGE_PATH = '/support';
 export const PRIVACY_SECTION_ID = 'privacy-policy';
 export const TERMS_SECTION_ID = 'terms-of-use';
 export const REFERRAL_PROMO_SECTION_ID = 'referral-promo';
+/** Правила «Маячка» (поїздки з GPS і бали) — на них посилається екран згоди поїздки */
+export const RIDES_RULES_SECTION_ID = 'rides';
 
 /** Посилання на розділ політики конфіденційності (одна сторінка з «Про нас») */
 export const PRIVACY_POLICY_PAGE_LINK = `${COMPANY_LEGAL_PATH}#${PRIVACY_SECTION_ID}`;
 export const TERMS_PAGE_LINK = `${COMPANY_LEGAL_PATH}#${TERMS_SECTION_ID}`;
 export const REFERRAL_PROMO_PAGE_LINK = `${COMPANY_LEGAL_PATH}#${REFERRAL_PROMO_SECTION_ID}`;
+export const RIDES_RULES_PAGE_LINK = `${COMPANY_LEGAL_PATH}#${RIDES_RULES_SECTION_ID}`;
 export const SUPPORT_PAGE_LINK = SUPPORT_PAGE_PATH;
 export const SUPPORT_BOT_GUIDE_LINK = `${SUPPORT_PAGE_PATH}/bot`;
 export const SUPPORT_FAQ_LINK = `${SUPPORT_PAGE_PATH}/faq`;

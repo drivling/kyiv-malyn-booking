@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { RideView } from '@/types';
-import { RIDE_SESSION_KEY } from './rideSession';
+import { RIDE_CONSENT_VERSION, RIDE_SESSION_KEY } from './rideSession';
 
 const api = vi.hoisted(() => ({ startRide: vi.fn(), sendRidePoints: vi.fn(), endRide: vi.fn() }));
 vi.mock('@/api/client', () => ({ apiClient: api }));
@@ -53,6 +53,12 @@ function renderScreen(props: Partial<Parameters<typeof RideScreen>[0]> = {}) {
 
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 
+/** Згода: «Мені вже є 14 років» → «Почати» */
+function begin() {
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Мені вже є 14 років' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
@@ -96,9 +102,9 @@ describe('RideScreen', () => {
 
   it('«Почати» → чекаємо автобус → їдемо: наступна зупинка, шматок лінії, зараховані зупинки', async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
-    expect(api.startRide).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'visitor-0001', routeId: '2', tripId: 't1', stopId: 'st_a', consent: true }));
+    expect(api.startRide).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'visitor-0001', routeId: '2', tripId: 't1', stopId: 'st_a', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION }));
     expect(screen.getByRole('heading', { name: 'Чекаємо автобус' })).toBeInTheDocument();
     expect(screen.getByRole('dialog')).toHaveTextContent('Ваша зупинкаБазар');
     expect(JSON.parse(localStorage.getItem(RIDE_SESSION_KEY) ?? '{}')).toMatchObject({ rideId: 7, secret: 's3cret' });
@@ -122,7 +128,7 @@ describe('RideScreen', () => {
 
   it('сервер завершив поїздку — підсумок зі шляхом; «До розкладу» закриває', async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     api.sendRidePoints.mockResolvedValue({
       ride: view({ status: 'ended', phase: 'ended', endReason: 'alighted', stopsCounted: 3, board: { stopId: 'st_a', at: new Date().toISOString(), seated: true }, lastStopId: 'st_d' }),
@@ -139,9 +145,64 @@ describe('RideScreen', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('згода (фаза 4б): правила балів із сервера, посилання на правила; без «Мені вже є 14 років» «Почати» не працює', () => {
+    renderScreen({
+      config: {
+        enabled: true,
+        allowed: true,
+        reason: null,
+        reward: { tiers: [{ minStops: 4, points: 1 }], dailyLimit: 3, payoutPoints: 20, payoutUah: 150 },
+        points: { balance: 5, todayCredited: 3 },
+      },
+    });
+    const dialog = screen.getByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(dialog).toHaveTextContent('Від 4 зупинок — 1 бал. Зараховуємо до 3 поїздок на добу. 20 балів — поповнення мобільного на 150 ₴ на ваш номер.');
+    expect(dialog).toHaveTextContent('Сьогодні вже зараховано 3 поїздки');
+    expect(dialog).not.toHaveTextContent('Тестовий режим');
+    expect(screen.getByRole('link', { name: 'правилами Маячка' })).toHaveAttribute('href', '/about#rides');
+    const go = screen.getByRole('button', { name: 'Почати' });
+    expect(go).toBeDisabled();
+    fireEvent.click(go);
+    expect(api.startRide).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Мені вже є 14 років' }));
+    expect(go).toBeEnabled();
+  });
+
+  it('браузер без номера (адмін) — згода попереджає, що балів не буде', () => {
+    renderScreen({ config: { enabled: true, allowed: true, reason: null, points: null } });
+    expect(screen.getByRole('dialog')).toHaveTextContent('Цей браузер не повʼязаний із номером телефону — бали за поїздку не нарахуємо.');
+  });
+
+  it('підсумок із балами: «+1 бал» і баланс, без «Тестовий режим»', async () => {
+    renderScreen();
+    begin();
+    await advance(0);
+    api.sendRidePoints.mockResolvedValue({
+      ride: view({
+        status: 'ended', phase: 'ended', endReason: 'alighted', stopsCounted: 4, board: { stopId: 'st_a', at: new Date().toISOString(), seated: true }, lastStopId: 'st_d',
+        reward: { status: 'credited', points: 1, balance: 3, payoutPoints: 10, payoutUah: 100 },
+      }),
+    });
+    act(() => emitFix?.(50.78, 29.25));
+    await advance(5000);
+    const done = screen.getByRole('dialog');
+    expect(done).toHaveTextContent('+1 бал');
+    expect(done).toHaveTextContent('Тепер у вас 3 бали з 10. За 10 балів поповнимо мобільний на 100 ₴.');
+    expect(done).not.toHaveTextContent('Тестовий режим');
+  });
+
+  it('сервер чекає новіший текст згоди (409) — пояснення, а не «не вдалося»', async () => {
+    api.startRide.mockReset().mockRejectedValue(Object.assign(new Error('Consent text changed'), { status: 409 }));
+    renderScreen();
+    begin();
+    await advance(0);
+    expect(screen.getByRole('heading', { name: 'Поїздка не почалась' })).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Умови поїздок оновились. Оновіть сторінку й почніть ще раз.');
+  });
+
   it('«Завершити поїздку» шле мить натискання; без мережі кнопка чекає', async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     api.endRide.mockRejectedValueOnce(new Error('Failed to fetch'));
     fireEvent.click(screen.getByRole('button', { name: 'Завершити поїздку' }));
@@ -158,7 +219,7 @@ describe('RideScreen', () => {
   it('сервер відмовив у старті — пояснення й «Закрити»', async () => {
     api.startRide.mockRejectedValue(Object.assign(new Error('Rides are not available'), { status: 403 }));
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     expect(screen.getByRole('heading', { name: 'Поїздка не почалась' })).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Поїздки зараз недоступні для цього телефона.');
@@ -185,7 +246,7 @@ describe('RideScreen', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
     onClose.mockReset();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
@@ -194,7 +255,7 @@ describe('RideScreen', () => {
 
   it('GA4 отримує лише дію, маршрут і підсумок — без координат і зупинок', async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     api.sendRidePoints.mockResolvedValue({ ride: view({ status: 'ended', phase: 'ended', endReason: 'alighted', stopsCounted: 3, lastStopId: 'st_d' }) });
     act(() => emitFix?.(50.7712, 29.2434));
@@ -207,7 +268,7 @@ describe('RideScreen', () => {
 
   it('«Назад» посеред поїздки лишає людину на екрані поїздки й підказує, як вийти', async () => {
     renderScreen();
-    fireEvent.click(screen.getByRole('button', { name: 'Почати' }));
+    begin();
     await advance(0);
     expect(window.history.state).toMatchObject({ rideGuard: true });
     const length = window.history.length;

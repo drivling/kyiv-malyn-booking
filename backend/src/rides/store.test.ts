@@ -11,7 +11,7 @@ import { createApp } from '../create-app';
 import { listenLocal, type LocalServer } from '../http-test-server';
 import { adminAuthToken } from '../middleware/require-admin';
 import { createTransportTestStore, type StoreRow, type TransportTestStore } from '../transport-test-store';
-import type { RideSummary, RideView } from './session';
+import { RIDE_CONSENT_VERSION, type RideSummary, type RideView } from './session';
 import { createRidesSettings, type RidesSettings } from './settings';
 import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides, type RidesDeps } from './store';
 import type { MetaEvent } from '../people/meta-capi';
@@ -24,6 +24,8 @@ const MIN = 60_000;
 const TESTER = { clientId: 'tester-browser-0001', phone: '380671112233', personId: 7 };
 const OTHER = { clientId: 'other-browser-00002', phone: '380509998877', personId: 8 };
 const NOBODY = 'nobody-browser-0003';
+/** Згода з екрана, як її шле сторінка: текст тієї самої версії й «Мені вже є 14 років» */
+const CONSENT = { consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION } as const;
 
 type Hooks = {
   /** перед умовним записом стану поїздки (той, що з `version`), один раз */
@@ -138,7 +140,7 @@ interface Started {
 async function start(c: Container, body: Record<string, unknown> = {}): Promise<Started> {
   const res = await request(c.app)
     .post('/transport/rides')
-    .send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', tripId: '11-07', stopId: 'st_0043', consent: true, ...body })
+    .send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', tripId: '11-07', stopId: 'st_0043', ...CONSENT, ...body })
     .expect((r) => expect([200, 201]).toContain(r.status));
   return { rideId: res.body.ride.rideId, secret: res.body.secret, ride: res.body.ride };
 }
@@ -191,11 +193,11 @@ describe('доступ: GET /transport/rides/config і старт', () => {
     const w = world({ enabled: false });
     const c = await w.container();
     const cfg = (await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body;
-    expect(cfg).toMatchObject({ enabled: false, allowed: false, reason: 'off', consentVersion: 'rides-2026-12', sendEverySec: 15, minStops: 3 });
-    const res = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true }).expect(403);
+    expect(cfg).toMatchObject({ enabled: false, allowed: false, reason: 'off', consentVersion: RIDE_CONSENT_VERSION, sendEverySec: 15, minStops: 3 });
+    const res = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', ...CONSENT }).expect(403);
     expect(res.body.reason).toBe('off');
     // і власникові з адмін-токеном теж: вимикач один на всіх
-    await request(c.app).post('/transport/rides').set(auth).send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true }).expect(403);
+    await request(c.app).post('/transport/rides').set(auth).send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', ...CONSENT }).expect(403);
     expect(w.rows()).toHaveLength(0);
   });
 
@@ -210,10 +212,10 @@ describe('доступ: GET /transport/rides/config і старт', () => {
     expect(await cfg(NOBODY, auth)).toMatchObject({ allowed: true });
     expect((await request(c.app).get('/transport/rides/config').expect(200)).body).toMatchObject({ enabled: true, allowed: false, reason: 'phone' });
     expect((await request(c.app).get('/transport/rides/config').expect(200)).headers['cache-control']).toBe('private, no-store');
-    const denied = await request(c.app).post('/transport/rides').send({ clientId: OTHER.clientId, clientRideId: 'ride-0002-bbbb', routeId: '11', consent: true }).expect(403);
+    const denied = await request(c.app).post('/transport/rides').send({ clientId: OTHER.clientId, clientRideId: 'ride-0002-bbbb', routeId: '11', ...CONSENT }).expect(403);
     expect(denied.body.reason).toBe('testers');
     // власник без номера: поїздка без людини
-    const own = await request(c.app).post('/transport/rides').set(auth).send({ clientId: NOBODY, clientRideId: 'ride-0003-cccc', routeId: '11', consent: true }).expect(201);
+    const own = await request(c.app).post('/transport/rides').set(auth).send({ clientId: NOBODY, clientRideId: 'ride-0003-cccc', routeId: '11', ...CONSENT }).expect(201);
     expect(w.rows().find((r) => r.id === own.body.ride.rideId)).toMatchObject({ personId: null, clientId: NOBODY });
   });
 
@@ -231,11 +233,16 @@ describe('доступ: GET /transport/rides/config і старт', () => {
     expect(await cfg(TESTER.clientId, '&city=Atlantis')).toMatchObject({ enabled: false, reason: 'off' });
   });
 
-  it('старт: без згоди чи з кривими полями — 400; невідомий маршрут — 404; рядок поїздки з планом і людиною', async () => {
+  it('старт: без згоди, без «мені 14» чи з кривими полями — 400; старий текст згоди — 409; невідомий маршрут — 404; рядок поїздки з планом і людиною', async () => {
     const w = world();
     const c = await w.container();
-    const base = { clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true };
+    const base = { clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', ...CONSENT };
     await request(c.app).post('/transport/rides').send({ ...base, consent: 'yes' }).expect(400);
+    await request(c.app).post('/transport/rides').send({ ...base, age14: false }).expect(400);
+    await request(c.app).post('/transport/rides').send({ ...base, age14: undefined }).expect(400);
+    const stale = await request(c.app).post('/transport/rides').send({ ...base, consentVersion: 'rides-2026-12' }).expect(409);
+    expect(stale.body).toMatchObject({ reason: 'consent', consentVersion: RIDE_CONSENT_VERSION });
+    await request(c.app).post('/transport/rides').send({ ...base, consentVersion: undefined }).expect(409);
     await request(c.app).post('/transport/rides').send({ ...base, clientRideId: 'x' }).expect(400);
     await request(c.app).post('/transport/rides').send({ ...base, clientId: 'short' }).expect(400);
     await request(c.app).post('/transport/rides').send({ ...base, routeId: 'no such route' }).expect(400);
@@ -257,7 +264,7 @@ describe('доступ: GET /transport/rides/config і старт', () => {
       pickedTripId: '11-07',
       boardStopId: 'st_0043',
       datasetRevision: '2026-12-06T16:36:47.649Z',
-      consentVersion: 'rides-2026-12',
+      consentVersion: RIDE_CONSENT_VERSION,
       status: 'active',
       version: 0,
     });
@@ -268,10 +275,10 @@ describe('доступ: GET /transport/rides/config і старт', () => {
   it('старт ідемпотентний: той самий clientRideId — та сама поїздка й секрет; зупинка не з маршруту і рейс не з розкладу відкидаються', async () => {
     const w = world();
     const [a, b] = [await w.container(), await w.container()];
-    const first = await request(a.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', tripId: 'nope', stopId: 'st_9999', consent: true }).expect(201);
+    const first = await request(a.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', tripId: 'nope', stopId: 'st_9999', ...CONSENT }).expect(201);
     w.clock += 20_000;
     // повтор — з іншого контейнера
-    const again = await request(b.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true }).expect(200);
+    const again = await request(b.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', ...CONSENT }).expect(200);
     expect(again.body.secret).toBe(first.body.secret);
     expect(again.body.ride.rideId).toBe(first.body.ride.rideId);
     expect(w.rows()).toHaveLength(1);
@@ -1105,7 +1112,7 @@ describe('ліміт стартів', () => {
   it('повтор того самого старту ліміту не витрачає; нових стартів з браузера — не більше 30 на добу', async () => {
     const w = world();
     const c = await w.container();
-    const body = (clientRideId: string) => ({ clientId: TESTER.clientId, clientRideId, routeId: '11', tripId: '11-07', stopId: 'st_0043', consent: true });
+    const body = (clientRideId: string) => ({ clientId: TESTER.clientId, clientRideId, routeId: '11', tripId: '11-07', stopId: 'st_0043', ...CONSENT });
     const first = await request(c.app).post('/transport/rides').send(body('ride-0001-aaaa')).expect(201);
     // сторінка після перезавантаження повертає свою поїздку тим самим запитом — хоч сорок разів
     for (let i = 0; i < 40; i++) {
@@ -1203,7 +1210,7 @@ describe('бали (фаза 4)', () => {
     const c = await w.container(io.deps);
     const t = trip();
     w.clock = t.startAt;
-    const res = await request(c.app).post('/transport/rides').set(auth).send({ clientId: NOBODY, clientRideId: 'ride-0009-owner', routeId: '11', tripId: '11-07', stopId: 'st_0043', consent: true }).expect(201);
+    const res = await request(c.app).post('/transport/rides').set(auth).send({ clientId: NOBODY, clientRideId: 'ride-0009-owner', routeId: '11', tripId: '11-07', stopId: 'st_0043', ...CONSENT }).expect(201);
     const views = await drive(w, c, { rideId: res.body.ride.rideId, secret: res.body.secret, ride: res.body.ride }, t.fixes);
     expect(views[views.length - 1]).toMatchObject({ status: 'ended', stopsCounted: 6, reward: null });
     expect(w.store.tables.transportRideReward).toEqual([]);
@@ -1270,7 +1277,7 @@ describe('бали (фаза 4)', () => {
     expect(io.meta).toHaveLength(1);
     const cfg = (await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body;
     expect(cfg).toMatchObject({ allowed: false, reason: 'blocked', points: null });
-    const denied = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0003-cccc', routeId: '11', consent: true }).expect(403);
+    const denied = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0003-cccc', routeId: '11', ...CONSENT }).expect(403);
     expect(denied.body.reason).toBe('blocked');
   });
 });

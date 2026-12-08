@@ -9,6 +9,7 @@ import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { isPrerendering } from '@/utils/prerender';
 import { noteRideTesterFlag, useRideAccess } from './rideAccess';
 import { createRideStore, type RideSession, type RideTarget } from './rideSession';
+import type { RideConfig } from '@/types';
 
 /** Кнопка «Я їду цим» — на рейсах, що за розкладом мали відійти до 15 хв тому або відійдуть за 10 хв */
 export const RIDE_WINDOW_BEFORE_MIN = 10;
@@ -27,9 +28,12 @@ export interface RideEntry {
   allowed: boolean;
   /** підказка тестувальникові, чому кнопок немає */
   note: string | null;
+  /** відповідь сервера: правила балів і баланс — для екрана згоди */
+  config: RideConfig | null;
   /** відкритий екран поїздки; null — закрито */
   open: { target: RideTarget; resume: RideSession | null } | null;
-  start: (target: RideTarget, source: 'card' | 'other') => void;
+  /** `card` — корінець «Я їду цим», `sheet` — аркуш дій картки, `other` — «Сідаєте в інший автобус?» */
+  start: (target: RideTarget, source: 'card' | 'sheet' | 'other') => void;
   close: () => void;
 }
 
@@ -57,11 +61,11 @@ export function useRideEntry(city: string): RideEntry {
     if (stored.city === city) setOpen({ target: stored, resume: stored });
   }, [city]);
 
-  const start = useCallback((target: RideTarget, source: 'card' | 'other') => {
+  const start = useCallback((target: RideTarget, source: 'card' | 'sheet' | 'other') => {
     gaTrackEvent('transport_ride', { action: 'open', route_id: target.routeId, source });
     setOpen({ target, resume: null });
   }, []);
   const close = useCallback(() => setOpen(null), []);
 
-  return { allowed: access.allowed, note: access.note, open, start, close };
+  return { allowed: access.allowed, note: access.note, config: access.config, open, start, close };
 }

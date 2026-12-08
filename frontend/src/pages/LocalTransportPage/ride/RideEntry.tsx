@@ -71,6 +71,7 @@ export function RideScreenHost({
         resume={entry.open.resume}
         stopName={stopName}
         lineStops={lineStops}
+        config={entry.config}
         onClose={entry.close}
       />
     </Suspense>

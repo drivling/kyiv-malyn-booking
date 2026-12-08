@@ -27,6 +27,11 @@ type Props = {
   /** Обрана на сторінці дата — сьогодні (за Києвом) */
   isToday: boolean;
   onClose: () => void;
+  /**
+   * «Маячок»: цей браузер може поїхати цим рейсом просто зараз (сервер дозволив, рейс у вікні «Я їду цим») — аркуш
+   * починається з «Я їду цим». Натискання закриває аркуш і відкриває екран поїздки (ride/RideScreen.tsx).
+   */
+  onRide?: (() => void) | null;
 };
 
 type Phase =
@@ -39,13 +44,13 @@ type Phase =
   | { step: 'error'; text: string };
 
 /**
- * Нижня панель «Факт прибуття» після довгого натискання на час рейсу: «Автобус тут» (зараз або
- * N хв тому) чи «Автобуса не було» (скільки чекали). Звіт іде в POST /transport/arrival-reports —
+ * Нижня панель дій із рейсом — після кнопки «⋯» на картці табло або довгого натискання на час рейсу:
+ * «Я їду цим» (Маячок, лише коли можна), «Автобус тут» (зараз або N хв тому) чи «Автобуса не було» (скільки чекали). Звіт іде в POST /transport/arrival-reports —
  * поки лише статистика для точніших графіків. Без мережі або коли сервер не відповів — у чергу outbox
  * (src/pwa/outbox.ts) із моментом натискання `occurredAt` і `clientEventId`, щоб повтор не став другим
  * рядком (Docs/transport-offline-writes-2026-10.md).
  */
-export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose }) => {
+export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose, onRide = null }) => {
   const [phase, setPhase] = useState<Phase>({ step: 'choose' });
   const [nowMins, setNowMins] = useState(() => getKyivMinutesNow());
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -154,6 +159,15 @@ export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose }
           {target.destination ? <> · → {target.destination}</> : null}
         </p>
 
+        {onRide && phase.step === 'choose' ? (
+          <div className="lt-arrival-block lt-arrival-ride">
+            <button type="button" className="lt-arrival-btn lt-arrival-btn--ride" onClick={onRide}>
+              <span className="lt-arrival-ride__dot" aria-hidden />
+              Я їду цим — увімкнути Маячок
+            </button>
+            <p className="lt-arrival-hint">Ваш телефон підкаже іншим пасажирам, де автобус, а вам — бали.</p>
+          </div>
+        ) : null}
         {phase.step === 'done' || phase.step === 'queued' ? (
           <div className="lt-arrival-done" role="status">
             <p>

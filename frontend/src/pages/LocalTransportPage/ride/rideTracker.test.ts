@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { RideFix, RideView } from '@/types';
-import { RIDE_SESSION_KEY, RIDE_BUFFER_KEY, createRideStore, type RideSession } from './rideSession';
+import { RIDE_CONSENT_VERSION, RIDE_SESSION_KEY, RIDE_BUFFER_KEY, createRideStore, type RideSession } from './rideSession';
 import { MIN_FIX_GAP_MS, NOT_FOUND_LIMIT, RIDE_BATCH_MAX, START_ATTEMPTS, createRideTracker, type GeoLike, type RideApi, type RideEvent } from './rideTracker';
 
 const T0 = Date.UTC(2026, 11, 7, 8, 0, 0);
@@ -104,7 +104,7 @@ describe('rideTracker — старт', () => {
     expect(s.local.data.has(RIDE_SESSION_KEY)).toBe(false);
     expect(s.geo.watchPosition).toHaveBeenCalledWith(expect.any(Function), expect.any(Function), expect.objectContaining({ enableHighAccuracy: true }));
     await s.tracker.tick();
-    expect(s.api.start).toHaveBeenCalledWith({ clientId: 'visitor-0001', clientRideId: 'ride-0001', routeId: '9', tripId: 't-9-1', stopId: 'st_0004', consent: true });
+    expect(s.api.start).toHaveBeenCalledWith({ clientId: 'visitor-0001', clientRideId: 'ride-0001', routeId: '9', tripId: 't-9-1', stopId: 'st_0004', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION });
     expect(s.tracker.getState()).toMatchObject({ step: 'active', view: { rideId: 7 }, failure: null });
     const saved = JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}');
     expect(saved).toMatchObject({ rideId: 7, secret: 's3cret', clientRideId: 'ride-0001' });
@@ -115,7 +115,7 @@ describe('rideTracker — старт', () => {
     const s = setup({ session: { city: 'Korosten', tripId: undefined } });
     s.tracker.begin();
     await s.tracker.tick();
-    expect(s.api.start).toHaveBeenCalledWith({ clientId: 'visitor-0001', clientRideId: 'ride-0001', routeId: '9', stopId: 'st_0004', consent: true, city: 'Korosten' });
+    expect(s.api.start).toHaveBeenCalledWith({ clientId: 'visitor-0001', clientRideId: 'ride-0001', routeId: '9', stopId: 'st_0004', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION, city: 'Korosten' });
     expect(s.events[0]).toEqual({ action: 'start', routeId: '9', picked: false });
   });
 

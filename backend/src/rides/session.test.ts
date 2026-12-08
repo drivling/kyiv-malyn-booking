@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_RIDES_CONFIG } from './config';
 import {
   RIDE_BATCH_MAX,
+  RIDE_CONSENT_VERSION,
   compactTrack,
   computeRide,
+  consentIsCurrent,
   finalReason,
   fixBatches,
   isServerEndCause,
@@ -22,12 +24,12 @@ import { RideSim, kyiv, planOf, scheduledAt } from './testkit';
 const NOW = Date.UTC(2026, 11, 8, 6, 0, 0);
 
 describe('parseRideStart', () => {
-  const ok = { clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true };
+  const ok = { clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true, age14: true };
 
-  it('потрібні id браузера, id поїздки, маршрут і згода саме true', () => {
+  it('потрібні id браузера, id поїздки, маршрут, згода й «Мені вже є 14 років» саме true', () => {
     expect(parseRideStart(ok)).toEqual({ clientId: 'abcd-1234-efgh', clientRideId: 'ride-0001-aaaa', routeId: '11', tripId: null, stopId: null });
     expect(parseRideStart({ ...ok, clientId: '  abcd-1234-efgh ' })?.clientId).toBe('abcd-1234-efgh');
-    for (const bad of [null, undefined, 'x', {}, { ...ok, consent: 'true' }, { ...ok, consent: 1 }, { ...ok, clientId: 'short' }, { ...ok, clientId: 'a b c d e f g h' }, { ...ok, clientRideId: 7 }, { ...ok, clientRideId: 'x'.repeat(65) }, { ...ok, routeId: '' }, { ...ok, routeId: '1 1' }, { ...ok, routeId: 11 }]) {
+    for (const bad of [null, undefined, 'x', {}, { ...ok, consent: 'true' }, { ...ok, consent: 1 }, { ...ok, age14: false }, { ...ok, age14: 'true' }, { ...ok, age14: undefined }, { ...ok, clientId: 'short' }, { ...ok, clientId: 'a b c d e f g h' }, { ...ok, clientRideId: 7 }, { ...ok, clientRideId: 'x'.repeat(65) }, { ...ok, routeId: '' }, { ...ok, routeId: '1 1' }, { ...ok, routeId: 11 }]) {
       expect(parseRideStart(bad)).toBeNull();
     }
   });
@@ -35,6 +37,12 @@ describe('parseRideStart', () => {
   it('рейс і зупинка — необовʼязкові; криві стають null, а не помилкою', () => {
     expect(parseRideStart({ ...ok, tripId: '11-07', stopId: 'st_0043' })).toMatchObject({ tripId: '11-07', stopId: 'st_0043' });
     expect(parseRideStart({ ...ok, tripId: 'DROP TABLE', stopId: 43 })).toMatchObject({ tripId: null, stopId: null });
+  });
+
+  it('версія згоди: лише та, що зараз на екрані', () => {
+    expect(consentIsCurrent({ ...ok, consentVersion: RIDE_CONSENT_VERSION })).toBe(true);
+    for (const v of [undefined, null, 'rides-2026-12', 7]) expect(consentIsCurrent({ ...ok, consentVersion: v })).toBe(false);
+    expect(consentIsCurrent(null)).toBe(false);
   });
 });
 

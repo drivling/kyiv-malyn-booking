@@ -6,11 +6,12 @@ import { cityField } from '@/site/transportCity';
 import { keepScreenAwake } from '@/utils/screenAwake';
 import { coverRoot } from '@/utils/coverRoot';
 import { routeNo } from '@/utils/routeNames';
-import type { RideView } from '@/types';
+import { RIDES_RULES_PAGE_LINK } from '@/legal/sitePublic';
+import type { RideConfig, RideView } from '@/types';
 import { routeColorStyle } from '../routeColors';
 import { RIDE_SESSION_KEY, createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
 import { createRideTracker, type GeoLike, type RideEvent, type RideState, type RideTracker } from './rideTracker';
-import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, summaryText, type LineStop } from './rideText';
+import { DEFAULT_RIDE_RULES, dailyUsedText, endNote, endTitle, failureText, gpsText, lineWindow, progressText, rewardLines, rulesText, summaryText, type LineStop } from './rideText';
 import './RideScreen.css';
 
 export interface RideScreenProps {
@@ -24,8 +25,13 @@ export interface RideScreenProps {
   stopName: (stopId: string) => string;
   /** пасажирські зупинки лінії, якою їде поїздка, у порядку руху */
   lineStops: (routeId: string, line: NonNullable<RideView['line']>) => LineStop[];
+  /** відповідь сервера про доступ: правила балів і баланс людини (null — ще не прийшла) */
+  config?: RideConfig | null;
   onClose: () => void;
 }
+
+/** Правила участі на /about (CompanyLegalPage, розділ «Маячок») */
+export const RIDE_RULES_HREF = RIDES_RULES_PAGE_LINK;
 
 const NO_STATE: RideState | null = null;
 const noSubscribe = () => () => {};
@@ -161,9 +167,11 @@ function RideStub({ view, ended = false }: { view: Pick<RideView, 'stopsCounted'
  * мовою «Доведе»: емалева табличка «Наступна зупинка», лінія маршруту з маячком (місце телефона між зупинками;
  * його колір — стан GPS) і корінець-талон із компостером (зараховані зупинки). Кінець вирішує сервер; «Завершити поїздку» — прохання до нього.
  * Поки поїздка триває, екран не гасне (Wake Lock), а перезавантаження сторінки повертає сюди (rideSession.ts).
- * Зараз це тестовий режим: бали не нараховуються (фаза 4).
+ * Згода (фаза 4б): правила балів і «Мені вже є 14 років» — без галочки «Почати» не натиснути (рішення власника
+ * 2026-12-08: від 14 років самостійно); сервер приймає старт лише з `age14` і поточною версією тексту згоди.
+ * Підсумок — бали за поїздку й баланс (`ride.reward`, rideText.ts `rewardLines`).
  */
-export default function RideScreen({ city, clientId, target, resume = null, stopName, lineStops, onClose }: RideScreenProps) {
+export default function RideScreen({ city, clientId, target, resume = null, stopName, lineStops, config = null, onClose }: RideScreenProps) {
   const [session, setSession] = useState<RideSession | null>(resume);
   const { tracker, state } = useRideTracker(session);
   const titleId = useId();
@@ -173,6 +181,8 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   const step: 'consent' | RideState['step'] = !session ? 'consent' : (state?.step ?? 'starting');
   const riding = step === 'starting' || step === 'active';
   const [backTried, setBackTried] = useState(false);
+  const [age14, setAge14] = useState(false);
+  const ageId = useId();
 
   // табло під екраном недоступне для фокусу й читача екрана; після закриття фокус повертається туди, де був
   useEffect(() => {
@@ -198,6 +208,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   useBackGuard(riding, () => setBackTried(true));
 
   const start = () => {
+    if (!age14) return;
     setSession({ ...target, clientRideId: newClientRideId(), clientId, city, startedAt: Date.now() });
   };
 
@@ -247,19 +258,36 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
 
   let body: JSX.Element;
   if (step === 'consent') {
+    const rules = config?.reward ?? DEFAULT_RIDE_RULES;
+    const used = config?.points ? dailyUsedText(config.points.todayCredited, rules.dailyLimit) : null;
     body = (
       <>
         {top('Поїздка з Маячком')}
         <p className="ride__lead">Ваш телефон підкаже іншим пасажирам, де зараз автобус.</p>
         <ul className="ride__facts">
-          <li><b>Що збираємо.</b> Місце телефона (GPS) від «Почати» до кінця поїздки. Нічого більше.</li>
+          <li><b>Що збираємо.</b> Місце телефона (GPS) від «Почати» до кінця поїздки. Зберігаємо лише шлях автобусом — від посадки до виходу, без дороги до зупинки.</li>
           <li><b>Навіщо.</b> Щоб уточнювати час автобуса на наступних зупинках і перевіряти розклад.</li>
+          <li><b>Бали.</b> {rulesText(rules)}</li>
           <li><b>Як їхати.</b> Тримайте цю сторінку відкритою, а екран — увімкненим: інакше браузер не передає місце.</li>
           <li><b>Коли кінець.</b> Запис зупиняється сам, коли ви вийшли, або кнопкою «Завершити поїздку».</li>
         </ul>
-        <p className="ride__note">Тестовий режим: бали за поїздки поки не нараховуються.</p>
+        {config && config.points === null ? (
+          <p className="ride__note">Цей браузер не повʼязаний із номером телефону — бали за поїздку не нарахуємо.</p>
+        ) : null}
+        {used ? <p className="ride__note">{used}</p> : null}
+        <label className="ride__age" htmlFor={ageId}>
+          <input id={ageId} type="checkbox" checked={age14} onChange={(e) => setAge14(e.target.checked)} />
+          <span>Мені вже є 14 років</span>
+        </label>
+        <p className="ride__note">
+          Натискаючи «Почати», ви погоджуєтесь із{' '}
+          <a className="ride__link" href={RIDE_RULES_HREF} target="_blank" rel="noopener">
+            правилами Маячка
+          </a>
+          .
+        </p>
         <div className="ride__actions">
-          <button type="button" className="ride__btn ride__btn--primary" onClick={start}>Почати</button>
+          <button type="button" className="ride__btn ride__btn--primary" disabled={!age14} onClick={start}>Почати</button>
           <button type="button" className="ride__btn" onClick={close}>Не зараз</button>
         </div>
       </>
@@ -291,6 +319,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     const from = view?.board?.stopId ? stopName(view.board.stopId) : null;
     const to = view?.lastStopId ? stopName(view.lastStopId) : null;
     const note = state ? endNote(state) : null;
+    const points = view && !state?.cancelled ? rewardLines(view.reward, view) : null;
     body = (
       <>
         {top(state ? endTitle(state) : 'Поїздку завершено', false)}
@@ -301,7 +330,12 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
             <RideStub view={view} ended />
           </section>
         ) : null}
-        {view && view.stopsCounted > 0 ? <p className="ride__note">Дякуємо! Тестовий режим: бали поки не нараховуються.</p> : null}
+        {points ? (
+          <div className="ride__points" role="status">
+            {points.head ? <p className="ride__points-head">{points.head}</p> : null}
+            <p className="ride__points-note">{points.note}</p>
+          </div>
+        ) : null}
         <div className="ride__actions">
           <button type="button" className="ride__btn ride__btn--primary" onClick={close}>До розкладу</button>
         </div>

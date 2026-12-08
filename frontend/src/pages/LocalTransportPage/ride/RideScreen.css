@@ -127,6 +127,64 @@
   color: var(--ride-bad);
   background: color-mix(in srgb, var(--ride-bad) 9%, #fff);
 }
+.ride__link {
+  color: var(--ride-accent-ink);
+  font-weight: 600;
+}
+
+/* «Мені вже є 14 років»: без галочки «Почати» неактивна (фаза 4б) */
+.ride__age {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--ride-line);
+  border-radius: 14px;
+  background: var(--ride-surface);
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ride__age input {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--ride-ink);
+  cursor: pointer;
+}
+.ride__age:has(input:focus-visible) {
+  outline: 3px solid rgba(0, 175, 245, 0.55);
+  outline-offset: 2px;
+}
+.ride__age:has(input:checked) {
+  border-color: var(--ride-ok);
+}
+
+/* Бали на підсумку: «+1 бал» штампом і пояснення */
+.ride__points {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1.5px dashed color-mix(in srgb, var(--ride-ok) 45%, var(--ride-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ride-ok) 6%, #fff);
+}
+.ride__points-head {
+  margin: 0;
+  color: var(--ride-ok);
+  font-size: 26px;
+  line-height: 1.1;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.ride__points-note {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
 
 /* ── Папір: картка поїздки й картка згоди. Ледь помітне зерно й світлий відблиск зверху, як у «Доведе» ── */
 .ride__pass,

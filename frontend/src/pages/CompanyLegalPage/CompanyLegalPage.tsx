@@ -16,6 +16,7 @@ import {
   currentSiteDomain,
   PRIVACY_SECTION_ID,
   REFERRAL_PROMO_SECTION_ID,
+  RIDES_RULES_SECTION_ID,
   siteDomainsLabel,
   TELEGRAM_BOT_URL,
   TELEGRAM_BOT_USERNAME,
@@ -24,6 +25,7 @@ import {
 import { primaryUrl, SITE_DOMAINS } from '@/site/siteConfig';
 import { OPEN_DATA_LICENSE, OWN_NET_CASE_URL } from '@/pages/LocalTransportPage/openData';
 import { BuildStamp } from '@/pwa/BuildStamp';
+import { DEFAULT_RIDE_RULES } from '@/pages/LocalTransportPage/ride/rideText';
 import { usePageSeo } from '@/hooks/usePageSeo';
 import './privacyPolicyContent.css';
 import './CompanyLegalPage.css';
@@ -33,6 +35,9 @@ export const CompanyLegalPage: React.FC = () => {
   const [isFullAddressVisible, setIsFullAddressVisible] = useState(false);
   const [isReferralTermsOpen, setIsReferralTermsOpen] = useState(
     () => typeof window !== 'undefined' && window.location.hash === `#${REFERRAL_PROMO_SECTION_ID}`
+  );
+  const [isRidesRulesOpen, setIsRidesRulesOpen] = useState(
+    () => typeof window !== 'undefined' && window.location.hash === `#${RIDES_RULES_SECTION_ID}`
   );
 
   // Сторінка спільна для всіх доменів сервісу: назва домену — поточна,
@@ -52,10 +57,14 @@ export const CompanyLegalPage: React.FC = () => {
       `#${PRIVACY_SECTION_ID}`,
       `#${TERMS_SECTION_ID}`,
       `#${REFERRAL_PROMO_SECTION_ID}`,
+      `#${RIDES_RULES_SECTION_ID}`,
     ]);
     if (!legalHashes.has(location.hash)) return;
     if (location.hash === `#${REFERRAL_PROMO_SECTION_ID}`) {
       setIsReferralTermsOpen(true);
+    }
+    if (location.hash === `#${RIDES_RULES_SECTION_ID}`) {
+      setIsRidesRulesOpen(true);
     }
     const id = window.requestAnimationFrame(() => {
       const targetId = location.hash.replace('#', '');
@@ -65,6 +74,7 @@ export const CompanyLegalPage: React.FC = () => {
   }, [location.hash, location.pathname]);
 
   const c = companyEdrRecord;
+  const rideRules = DEFAULT_RIDE_RULES;
 
   return (
     <div className="company-legal-page">
@@ -74,6 +84,12 @@ export const CompanyLegalPage: React.FC = () => {
         <nav className="company-legal-toc" aria-label="Розділи сторінки">
           <a href={`#${REFERRAL_PROMO_SECTION_ID}`} className="company-legal-toc-link">
             Акція «Приведи друга»
+          </a>
+          <span className="company-legal-toc-sep" aria-hidden="true">
+            ·
+          </span>
+          <a href={`#${RIDES_RULES_SECTION_ID}`} className="company-legal-toc-link">
+            «Маячок»
           </a>
           <span className="company-legal-toc-sep" aria-hidden="true">
             ·
@@ -402,6 +418,185 @@ export const CompanyLegalPage: React.FC = () => {
           </div>
         </section>
 
+        <section
+          id={RIDES_RULES_SECTION_ID}
+          className="company-legal-section company-legal-referral"
+          aria-labelledby="rides-rules-heading"
+        >
+          {/* «Маячок» (Docs/transport-rides-roadmap.md, фаза 4б). Числа — типові правила (ride/rideText.ts
+              DEFAULT_RIDE_RULES = backend rides/config.ts DEFAULT_REWARD); що діє саме зараз, показує екран згоди.
+              Текст — чернетка для юристів (рішення власника 2026-12-08: від 14 років самостійно). */}
+          <div className="company-legal-referral-teaser">
+            <h2 id="rides-rules-heading" className="company-legal-h2">
+              «Маячок»: поїздки з GPS і бали
+            </h2>
+            <p>
+              Пасажир міського транспорту може добровільно ділитися місцем свого телефона під час поїздки: так ми
+              уточнюємо час автобуса для інших пасажирів і перевіряємо розклад. За поїздки нараховуються бали, а за
+              набрані бали — <strong>поповнення мобільного рахунку</strong>.
+            </p>
+            <p className="company-legal-referral-summary">
+              Зараз: від <strong>{rideRules.tiers[0]?.minStops} зупинок</strong> — {rideRules.tiers[0]?.points} бал
+              {rideRules.tiers[1] ? (
+                <>
+                  , від <strong>{rideRules.tiers[1].minStops}</strong> — {rideRules.tiers[1].points}
+                </>
+              ) : null}{' '}
+              · до <strong>{rideRules.dailyLimit} поїздок</strong> на добу · <strong>{rideRules.payoutPoints} балів</strong> —
+              поповнення на <strong>{rideRules.payoutUah} грн</strong>. Участь — з 14 років. Це не лотерея.
+            </p>
+            <button
+              type="button"
+              className="company-legal-address-toggle"
+              aria-expanded={isRidesRulesOpen}
+              aria-controls="rides-rules-full"
+              onClick={() => setIsRidesRulesOpen((prev) => !prev)}
+            >
+              <span>{isRidesRulesOpen ? 'Сховати правила' : 'Показати правила «Маячка»'}</span>
+              <span aria-hidden="true" className={`company-legal-address-toggle-icon ${isRidesRulesOpen ? 'is-open' : ''}`}>
+                ▾
+              </span>
+            </button>
+          </div>
+
+          <div
+            id="rides-rules-full"
+            className={`company-legal-referral-full ${isRidesRulesOpen ? 'is-visible' : ''}`}
+            aria-hidden={!isRidesRulesOpen}
+          >
+            <p className="privacy-policy-lead privacy-policy-lead--owner">
+              Організатор: {COMPANY_FOOTER_PREFIX}
+              <strong>
+                {c.shortNameUa}, код ЄДРПОУ {c.edrpou}
+              </strong>
+              {COMPANY_FOOTER_SUFFIX} Сервіс: <strong>{domainsLabel}</strong>, розділ «Транспорт».
+            </p>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-nature">
+              <h3 id="rides-nature">1. Що це</h3>
+              <p>
+                «Маячок» — рекламна (маркетингова) програма сервісу. Вона <strong>не є</strong> лотереєю, розіграшем,
+                азартною грою, роботою чи наданням послуг організатору. Участь добровільна; її можна припинити будь-якої
+                миті. Участь означає згоду з цими правилами та з{' '}
+                <a href={`#${TERMS_SECTION_ID}`} className="privacy-policy-link">
+                  умовами користування
+                </a>{' '}
+                сервісу.
+              </p>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-who">
+              <h3 id="rides-who">2. Хто може брати участь</h3>
+              <ul className="privacy-policy-list">
+                <li>
+                  Особа, якій <strong>виповнилося 14 років</strong>: вона підтверджує це галочкою «Мені вже є 14 років»
+                  на екрані згоди перед поїздкою. Згода законного представника для участі не потрібна.
+                </li>
+                <li>
+                  Учасник лишив на сайті свій номер телефону (форма на табло зупинки або бронювання). Бали
+                  нараховуються на цей номер; один номер — один учасник.
+                </li>
+                <li>Поки програма тестується, брати участь можуть лише номери, які визначив організатор.</li>
+              </ul>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-how">
+              <h3 id="rides-how">3. Як проходить поїздка</h3>
+              <p>
+                На табло зупинки учасник натискає «Я їду цим» на картці рейсу (або обирає маршрут у рядку «Сідаєте в
+                інший автобус?»), читає екран згоди й натискає «Почати». Браузер просить дозволу на геолокацію. Поки
+                поїздка триває, сторінка має бути відкритою, а екран — увімкненим. Поїздка закінчується сама, коли
+                учасник вийшов з автобуса, або кнопкою «Завершити поїздку».
+              </p>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-points">
+              <h3 id="rides-points">4. Бали</h3>
+              <ul className="privacy-policy-list">
+                <li>
+                  Зупинка зараховується, коли телефон проїхав її разом з автобусом лінією маршруту. За поїздку від{' '}
+                  {rideRules.tiers[0]?.minStops} зупинок — {rideRules.tiers[0]?.points} бал
+                  {rideRules.tiers[1] ? `, від ${rideRules.tiers[1].minStops} — ${rideRules.tiers[1].points}` : ''}.
+                </li>
+                <li>Бали дають не більше ніж {rideRules.dailyLimit} поїздки за добу (за київським часом).</li>
+                <li>
+                  Кількість оплачуваних поїздок одним рейсом і загальна кількість балів на місяць обмежені бюджетом
+                  програми; поїздка понад ці межі зараховується без балів.
+                </li>
+                <li>
+                  Актуальні числа показує екран згоди перед кожною поїздкою. Організатор може їх змінити; уже нараховані
+                  бали від цього не зменшуються.
+                </li>
+              </ul>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-payout">
+              <h3 id="rides-payout">5. Виплата — поповнення мобільного</h3>
+              <ul className="privacy-policy-list">
+                <li>
+                  Набрані <strong>{rideRules.payoutPoints} балів</strong> обмінюються на{' '}
+                  <strong>поповнення мобільного рахунку на {rideRules.payoutUah} грн</strong> на номер учасника.
+                </li>
+                <li>Поповнення — після перевірки організатором, як правило протягом 14 робочих днів.</li>
+                <li>
+                  Учасник відповідає за актуальність номера. Якщо поповнити номер неможливо, організатор може
+                  запропонувати повторну спробу чи інший узгоджений спосіб.
+                </li>
+                <li>
+                  Бонус має маркетинговий характер у формі поповнення рахунку. Податкові наслідки (якщо виникають)
+                  визначаються законодавством України.
+                </li>
+              </ul>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-limits">
+              <h3 id="rides-limits">6. Обмеження та модерація</h3>
+              <ul className="privacy-policy-list">
+                <li>
+                  За місцем телефона не завжди можна відрізнити автобус від машини, що їде тим самим шляхом, чи
+                  підміну місця. Тому організатор може анулювати бали за поїздку або відключити номер від програми при
+                  ознаках зловживання чи технічній помилці.
+                </li>
+                <li>Організатор може змінити або зупинити програму; уже схвалені поповнення виконуються.</li>
+              </ul>
+            </section>
+
+            <section className="privacy-policy-section" aria-labelledby="rides-privacy">
+              <h3 id="rides-privacy">7. Персональні дані</h3>
+              <ul className="privacy-policy-list">
+                <li>
+                  Під час поїздки ми отримуємо місце телефона (GPS) — від «Почати» до кінця поїздки, і більше нічого.
+                  Сирі точки видаляються, щойно поїздка закінчилась; зберігаються лише шлях автобусом від посадки до
+                  виходу (без дороги до зупинки й від неї), підсумок поїздки (маршрут, зупинки, час) і бали.
+                </li>
+                <li>
+                  З поїздок ми рахуємо, де й коли проїхав автобус, щоб уточнювати розклад; ці дані повʼязані з
+                  автобусом, а не з людиною, і зберігаються до 30 днів.
+                </li>
+                <li>
+                  Про поїздку від {rideRules.tiers[0]?.minStops} зупинок ми повідомляємо рекламному кабінету Meta
+                  лише сам факт поїздки з хешем номера телефону — без маршруту, зупинок, часу й місця.
+                </li>
+                <li>
+                  Поїздки входять у файл «Завантажити мої дані». Коли ви видаляєте акаунт (див.{' '}
+                  <a href={`#${PRIVACY_SECTION_ID}`} className="privacy-policy-link">
+                    політику конфіденційності
+                  </a>
+                  ), поїздки відвʼязуються від вас і лишаються знеособленими — для статистики розкладу, а нараховані
+                  бали — в обліку.
+                </li>
+              </ul>
+              <p>
+                Питання щодо «Маячка»:{' '}
+                <a href={`mailto:${c.email}`} className="privacy-policy-link">
+                  {c.email}
+                </a>
+                .
+              </p>
+            </section>
+          </div>
+        </section>
+
         <div id={PRIVACY_SECTION_ID} className="company-legal-privacy">
           <h2 className="privacy-policy-title privacy-policy-title--section">Політика конфіденційності</h2>
           <p className="privacy-policy-lead privacy-policy-lead--owner">
@@ -448,6 +643,14 @@ export const CompanyLegalPage: React.FC = () => {
                 <strong>Технічні дані і cookie</strong> — IP-адреса, тип пристрою/браузера, мова, дата і час відвідувань,
                 технічні журнали, cookie-файли.
               </li>
+              <li id="privacy-rides">
+                <strong>Місце телефона під час поїздки з «Маячком»</strong> — лише якщо ви самі почали поїздку на табло
+                зупинки і лише до її кінця; що саме зберігається і як довго — у{' '}
+                <a href={`#${RIDES_RULES_SECTION_ID}`} className="privacy-policy-link">
+                  правилах «Маячка»
+                </a>
+                .
+              </li>
             </ul>
           </section>
 
@@ -480,6 +683,14 @@ export const CompanyLegalPage: React.FC = () => {
             <p>
               У звʼязку з використанням Google Analytics частина технічних даних може передаватися компанії Google LLC
               (США). Така передача здійснюється лише в обсязі, необхідному для аналітики та покращення сервісу.
+            </p>
+            <p>
+              Про поїздку учасника «Маячка» рекламний кабінет Meta Platforms отримує лише сам факт поїздки з хешем
+              номера телефону — без маршруту, часу й місця (
+              <a href={`#${RIDES_RULES_SECTION_ID}`} className="privacy-policy-link">
+                правила «Маячка»
+              </a>
+              , розділ 7).
             </p>
           </section>
 
@@ -514,6 +725,11 @@ export const CompanyLegalPage: React.FC = () => {
                 профілю або команда /deleteme у боті), ім'я, телефон і Telegram стираються одразу, майбутні бронювання й
                 оголошення знімаються, минулі поїздки лишаються без прив'язки до вас — для статистики; нарахування
                 акції «Приведи друга» лишаються в обліку. Резервні копії бази хостинг-провайдера живуть до 30 днів;
+              </li>
+              <li>
+                поїздки «Маячка»: сирі точки GPS — до кінця поїздки; шлях від посадки до виходу, підсумок і бали — поки
+                ви користуєтесь сервісом, після видалення акаунта — знеособлено, без привʼязки до вас; місце автобуса,
+                пораховане з поїздок, — до 30 днів;
               </li>
               <li>звернення до підтримки — до 3 років;</li>
               <li>технічні журнали безпеки — до 12 місяців;</li>
@@ -571,6 +787,13 @@ export const CompanyLegalPage: React.FC = () => {
             <p>
               Сервіс призначений для користувачів віком 18+. Якщо вам менше 18 років, користування можливе лише за
               згодою законного представника.
+            </p>
+            <p>
+              Виняток — «Маячок»: брати в ньому участь можна з 14 років самостійно (
+              <a href={`#${RIDES_RULES_SECTION_ID}`} className="privacy-policy-link">
+                правила «Маячка»
+              </a>
+              ).
             </p>
           </section>
 

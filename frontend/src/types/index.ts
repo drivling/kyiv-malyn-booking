@@ -2167,17 +2167,64 @@ export interface AdminRideDetail {
 }
 
 /** Налаштування `transport.rides`: `value` — що записав власник, `config` — що діє */
+/** Правила балів у налаштуванні `transport.rides` (backend rides/config.ts `RideRewardConfig`) */
+export interface RideRewardSetting {
+  tiers: Array<{ minStops: number; points: number }>;
+  dailyLimit: number;
+  /** балів на місяць у місті на всіх; null — без межі */
+  monthlyBudget: number | null;
+  payoutPoints: number;
+  payoutUah: number;
+  /** оплачуваних поїздок на один рейс; null — без межі */
+  perTripLimit: number | null;
+}
+
 export interface RideSettingsView {
   value: Record<string, unknown>;
   config: {
     enabled: boolean;
     access: 'testers' | 'phone';
     testers: string[];
+    /** відключені номери: поїздки не стартують, бали не нараховуються (фаза 4) */
+    blocked: string[];
     cities: string[];
     session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
+    reward: RideRewardSetting;
   };
   defaults: RideSettingsView['config'];
   updatedAt: string | null;
+}
+
+export type RidePayoutStatus = 'due' | 'paid' | 'cancelled';
+
+/** Адмінка «Маячка»: бали й виплати міста (backend rides/rewards.ts `rewardsOverview`) */
+export interface AdminRideRewards {
+  cityCode: string;
+  /** київський місяць `YYYY-MM` */
+  month: string;
+  rules: RideRewardSetting;
+  budget: { used: number; limit: number | null };
+  people: Array<{
+    personId: number;
+    phone: string | null;
+    name: string | null;
+    blocked: boolean;
+    /** поїздок із рядком нарахування */
+    rides: number;
+    /** із них зараховано */
+    credited: number;
+    /** балів зараховано */
+    earned: number;
+    /** балів у виплатах `paid` */
+    paid: number;
+    /** балів у виплатах, що чекають */
+    due: number;
+    balance: number;
+    lastAt: string;
+  }>;
+  payouts: Array<{ id: number; personId: number; phone: string | null; seq: number; points: number; uah: number; status: RidePayoutStatus; note: string | null; createdAt: string; paidAt: string | null }>;
+  recent: Array<{ rideId: number; personId: number; phone: string | null; day: string; status: RideRewardStatus; points: number; stops: number; voidReason: string | null; createdAt: string }>;
+  truncated: boolean;
 }
 
 /* ── «Маячок», фаза 3 «у тіні» (backend/src/rides/live.ts, accuracy.ts, findings.ts) ── */

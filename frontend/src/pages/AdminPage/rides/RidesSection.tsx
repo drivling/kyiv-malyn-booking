@@ -1,13 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '@/api/client';
-import type { AdminRideDetail, AdminRideRow, RideSettingsView } from '@/types';
+import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
-import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone } from './ridesText';
+import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
 import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
+import { RidesRewardsPanel, type RideSettingsHandle } from './RidesRewardsPanel';
 import './RidesSection.css';
 
 const RideTrackMap = lazy(() => import('./RideTrackMap'));
@@ -21,41 +22,115 @@ const FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
-/**
- * Налаштування «Маячка» (`transport.rides`): вимикач і список тестових номерів. Пишемо поверх того, що вже записано
- * (`value`), тож решта ключів — пороги розбору, міста — лишається як була. Режим «усі, хто лишив номер» вмикається
- * не тут: до нього ще тексти політики й бали (фаза 4).
- */
-function RideSettingsBlock({ city }: { city: string }) {
+/** Налаштування `transport.rides` одне на розділ: його читають і блок налаштувань, і «Бали й виплати» */
+function useRideSettings(): RideSettingsHandle & { error: string } {
   const [view, setView] = useState<RideSettingsView | null>(null);
-  const [testers, setTesters] = useState('');
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const apply = useCallback((v: RideSettingsView) => {
-    setView(v);
-    setTesters(v.config.testers.map(showPhone).join('\n'));
-  }, []);
-
   useEffect(() => {
     let alive = true;
     apiClient.getRideSettings().then(
-      (v) => alive && apply(v),
+      (v) => alive && setView(v),
       (e) => alive && setError(message(e, 'Не вдалося прочитати налаштування')),
     );
     return () => {
       alive = false;
     };
-  }, [apply]);
+  }, []);
+  const save = useCallback(
+    async (patch: Record<string, unknown>) => {
+      if (!view) throw new Error('Налаштування ще не прочитано');
+      const next = await apiClient.putRideSettings({ ...view.value, ...patch });
+      setView(next);
+      return next;
+    },
+    [view],
+  );
+  return { view, error, save };
+}
+
+/** Поля правил балів як рядки форми */
+type RulesForm = Record<'s1' | 'p1' | 's2' | 'p2' | 'daily' | 'trip' | 'budget' | 'payoutPoints' | 'payoutUah', string>;
+
+function rulesForm(r: RideRewardSetting): RulesForm {
+  const [t1, t2] = r.tiers;
+  return {
+    s1: t1 ? String(t1.minStops) : '',
+    p1: t1 ? String(t1.points) : '',
+    s2: t2 ? String(t2.minStops) : '',
+    p2: t2 ? String(t2.points) : '',
+    daily: String(r.dailyLimit),
+    trip: r.perTripLimit === null ? '' : String(r.perTripLimit),
+    budget: r.monthlyBudget === null ? '' : String(r.monthlyBudget),
+    payoutPoints: String(r.payoutPoints),
+    payoutUah: String(r.payoutUah),
+  };
+}
+
+const RULE_FIELDS: ReadonlyArray<{ key: keyof RulesForm; label: string; hint?: string }> = [
+  { key: 's1', label: 'Від зупинок' },
+  { key: 'p1', label: 'Балів' },
+  { key: 's2', label: 'Від зупинок (2-й рівень)', hint: 'порожньо — без другого рівня' },
+  { key: 'p2', label: 'Балів (2-й рівень)' },
+  { key: 'daily', label: 'Поїздок на добу' },
+  { key: 'trip', label: 'Поїздок на один рейс', hint: 'порожньо — без межі' },
+  { key: 'budget', label: 'Балів на місяць (місто)', hint: 'порожньо — без межі' },
+  { key: 'payoutPoints', label: 'Поріг виплати, балів' },
+  { key: 'payoutUah', label: 'Поповнення, ₴' },
+];
+
+/** Форма → `reward` налаштування; помилка — текст для людини */
+function rulesValue(f: RulesForm): { reward: Record<string, unknown> } | { error: string } {
+  const s1 = ruleInt(f.s1, 1, 100);
+  const p1 = ruleInt(f.p1, 0, 100);
+  const s2 = ruleInt(f.s2, 1, 100, true);
+  const p2 = ruleInt(f.p2, 0, 100, true);
+  const daily = ruleInt(f.daily, 0, 20);
+  const trip = ruleInt(f.trip, 1, 100, true);
+  const budget = ruleInt(f.budget, 0, 1_000_000, true);
+  const payoutPoints = ruleInt(f.payoutPoints, 1, 10_000);
+  const payoutUah = ruleInt(f.payoutUah, 1, 100_000);
+  if (s1 == null || p1 == null || daily == null || payoutPoints == null || payoutUah == null || s2 === undefined || p2 === undefined || trip === undefined || budget === undefined) {
+    return { error: 'Перевірте числа: усі поля — цілі, порожніми можуть бути лише другий рівень, межа рейсу й бюджет місяця' };
+  }
+  if ((s2 === null) !== (p2 === null)) return { error: 'Другий рівень — і зупинки, і бали, або обидва порожні' };
+  const tiers = [{ minStops: s1, points: p1 }];
+  if (s2 !== null && p2 !== null) {
+    if (s2 <= s1 || p2 < p1) return { error: 'Другий рівень — більше зупинок і не менше балів, ніж перший' };
+    tiers.push({ minStops: s2, points: p2 });
+  }
+  return { reward: { tiers, dailyLimit: daily, perTripLimit: trip, monthlyBudget: budget, payoutPoints, payoutUah } };
+}
+
+/**
+ * Налаштування «Маячка» (`transport.rides`): вимикач, хто може їхати (лише тестові номери чи всі, хто лишив номер),
+ * тестові й відключені номери, правила балів. Пишемо поверх того, що вже записано (`value`), тож решта ключів — пороги
+ * розбору, міста — лишається як була.
+ */
+function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnType<typeof useRideSettings> }) {
+  const { view } = settings;
+  const [testers, setTesters] = useState('');
+  const [blockedText, setBlockedText] = useState('');
+  const [rules, setRules] = useState<RulesForm | null>(null);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // нове значення з сервера переписує поля одразу, у тому самому рендері (похідний стан, без мигання порожніх полів)
+  const [seen, setSeen] = useState<RideSettingsView | null>(null);
+  if (view && view !== seen) {
+    setSeen(view);
+    setTesters(view.config.testers.map(showPhone).join('\n'));
+    setBlockedText((view.config.blocked ?? []).map(showPhone).join('\n'));
+    // сервер без фази 4 правил не віддає — форми тоді немає
+    setRules(view.config.reward ? rulesForm(view.config.reward) : null);
+  }
 
   const save = async (patch: Record<string, unknown>, done: string) => {
-    if (!view) return;
     setBusy(true);
     setError('');
     setSaved('');
     try {
-      apply(await apiClient.putRideSettings({ ...view.value, ...patch }));
+      await settings.save(patch);
       setSaved(done);
     } catch (e) {
       setError(message(e, 'Не вдалося зберегти'));
@@ -64,17 +139,34 @@ function RideSettingsBlock({ city }: { city: string }) {
     }
   };
 
-  const saveTesters = () => {
-    const { phones, bad } = parseTesters(testers);
+  const savePhones = (key: 'testers' | 'blocked', text: string, done: (n: number) => string) => {
+    const { phones, bad } = parseTesters(text);
     if (bad.length) {
       setSaved('');
       setError(`Не схоже на номер: ${bad.join(', ')}`);
       return;
     }
-    void save({ testers: phones }, `Список збережено: ${phones.length}`);
+    void save({ [key]: phones }, done(phones.length));
   };
 
-  if (!view) return error ? <p className="admin-rides-error" role="alert">{error}</p> : <p className="admin-rides-dim">Завантаження налаштувань…</p>;
+  const saveRules = () => {
+    if (!rules || !view) return;
+    const r = rulesValue(rules);
+    if ('error' in r) {
+      setSaved('');
+      setError(r.error);
+      return;
+    }
+    const stored = view.value.reward && typeof view.value.reward === 'object' ? (view.value.reward as Record<string, unknown>) : {};
+    void save({ reward: { ...stored, ...r.reward } }, 'Правила балів збережено');
+  };
+
+  const setAccess = (access: 'testers' | 'phone') => {
+    if (access === 'phone' && !window.confirm('Відкрити Маячок усім, хто лишив номер на сайті? Кнопку «Я їду цим» побачать не лише тестувальники.')) return;
+    void save({ access }, access === 'phone' ? 'Доступ: усі, хто лишив номер' : 'Доступ: лише тестові номери');
+  };
+
+  if (!view) return settings.error ? <p className="admin-rides-error" role="alert">{settings.error}</p> : <p className="admin-rides-dim">Завантаження налаштувань…</p>;
   const { config } = view;
   const here = config.cities.includes(city);
 
@@ -85,19 +177,53 @@ function RideSettingsBlock({ city }: { city: string }) {
         <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => void save({ enabled: !config.enabled }, config.enabled ? 'Вимкнено' : 'Увімкнено')}>
           {config.enabled ? 'Вимкнути' : 'Увімкнути'}
         </button>
-        <span className="admin-rides-dim">
-          Доступ: {config.access === 'testers' ? 'лише тестові номери й адмін' : 'усі, хто лишив номер'} · міста: {config.cities.join(', ') || '—'}
-        </span>
+        <label className="admin-rides-inline">
+          Хто може їхати:{' '}
+          <select value={config.access} disabled={busy} onChange={(e) => setAccess(e.target.value as 'testers' | 'phone')}>
+            <option value="testers">лише тестові номери й адмін</option>
+            <option value="phone">усі, хто лишив номер</option>
+          </select>
+        </label>
+        <span className="admin-rides-dim">міста: {config.cities.join(', ') || '—'}</span>
       </div>
       {config.enabled && !here ? <p className="admin-rides-dim">У цьому місті поїздок немає: його немає серед міст налаштування.</p> : null}
-      <label className="admin-rides-label" htmlFor="admin-rides-testers">
-        Тестові номери — по одному в рядку. Кнопку «Я їду цим» бачить браузер, що лишив такий номер на сайті (слот акцій на табло або бронювання), і браузер з адмін-входом.
-      </label>
-      <textarea id="admin-rides-testers" className="admin-rides-testers" rows={4} value={testers} onChange={(e) => setTesters(e.target.value)} placeholder="093 123 45 67" />
+      <div className="admin-rides-settings-grid">
+        <div>
+          <label className="admin-rides-label" htmlFor="admin-rides-testers">
+            Тестові номери — по одному в рядку. Кнопку «Я їду цим» бачить браузер, що лишив такий номер на сайті (слот акцій на табло або бронювання), і браузер з адмін-входом.
+          </label>
+          <textarea id="admin-rides-testers" className="admin-rides-testers" rows={4} value={testers} onChange={(e) => setTesters(e.target.value)} placeholder="093 123 45 67" />
+          <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={() => savePhones('testers', testers, (n) => `Список збережено: ${n}`)}>
+            Зберегти список
+          </button>
+        </div>
+        <div>
+          <label className="admin-rides-label" htmlFor="admin-rides-blocked">
+            Відключені номери — поїздки не починаються, завершені не дають балів. Відключити можна й кнопкою в «Бали й виплати».
+          </label>
+          <textarea id="admin-rides-blocked" className="admin-rides-testers" rows={4} value={blockedText} onChange={(e) => setBlockedText(e.target.value)} placeholder="093 123 45 67" />
+          <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => savePhones('blocked', blockedText, (n) => `Відключених номерів: ${n}`)}>
+            Зберегти відключені
+          </button>
+        </div>
+      </div>
+      {rules ? (
+        <fieldset className="admin-rides-rules">
+          <legend>Правила балів (екран згоди показує саме їх)</legend>
+          <div className="admin-rides-rules-grid">
+            {RULE_FIELDS.map((f) => (
+              <label key={f.key} className="admin-rides-rule">
+                <span>{f.label}</span>
+                <input inputMode="numeric" value={rules[f.key]} onChange={(e) => setRules({ ...rules, [f.key]: e.target.value })} placeholder={f.hint ? '—' : undefined} title={f.hint} />
+              </label>
+            ))}
+          </div>
+          <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveRules}>
+            Зберегти правила
+          </button>
+        </fieldset>
+      ) : null}
       <div className="admin-rides-settings-row">
-        <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveTesters}>
-          Зберегти список
-        </button>
         {saved ? <span className="admin-rides-ok" role="status">{saved}</span> : null}
         {error ? <span className="admin-rides-error" role="alert">{error}</span> : null}
       </div>
@@ -144,6 +270,7 @@ function RideDetail({ id, city, stopName, onClose }: { id: number; city: string;
             {' · '}
             {rideStatus(detail.ride).label} · зараховано зупинок: {detail.ride.stopsCounted} · точок від телефона: {detail.ride.fixCount} · у треку: {detail.track.length}
             {detail.ride.pickedTripId ? ` · обрано рейс ${detail.ride.pickedTripId}` : ' · без рейсу («інший автобус»)'}
+            {detail.ride.reward ? ` · бали: ${detail.ride.reward.points} (${rewardStatusText(detail.ride.reward.status).label}${detail.ride.reward.voidReason ? `: ${detail.ride.reward.voidReason}` : ''})` : ''}
           </p>
           <Suspense fallback={<p className="admin-rides-dim">Карта вантажиться…</p>}>
             <RideTrackMap detail={detail} passes={passes} stopName={stopName} />
@@ -176,8 +303,9 @@ function RideDetail({ id, city, stopName, onClose }: { id: number; city: string;
 }
 
 /**
- * «Поїздки» в «Графік транспорту» (`/admin/route-schedule/rides?city=&ride=`; Docs/transport-rides-roadmap.md, фази 2б і 3):
- * вимикач і тестові номери «Маячка»; «Зараз на лінії — у тіні» (що табло показало б із поїздок поруч із позначками);
+ * «Поїздки» в «Графік транспорту» (`/admin/route-schedule/rides?city=&ride=`; Docs/transport-rides-roadmap.md, фази 2б–4):
+ * вимикач, доступ, тестові й відключені номери, правила балів «Маячка»; «Зараз на лінії — у тіні» (що табло показало б
+ * із поїздок поруч із позначками); «Бали й виплати» (`#rewards`, RidesRewardsPanel.tsx);
  * останні поїздки міста й одна поїздка з треком на карті та позначкою «частина маршруту A → B»; «Точність прогнозу» і
  * «Знахідки графіка». `stopNames` — назви зупинок міста з датасету, що вже завантажив редактор розкладу.
  */
@@ -189,6 +317,7 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
   const [reloads, setReloads] = useState(0);
   const openId = Number(searchParams.get('ride')) || null;
   const stopName = useCallback((id: string) => stopNames.get(id) ?? id, [stopNames]);
+  const settings = useRideSettings();
 
   useEffect(() => {
     let alive = true;
@@ -215,7 +344,7 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
 
   return (
     <div className="admin-rides">
-      <RideSettingsBlock city={city} />
+      <RideSettingsBlock city={city} settings={settings} />
 
       <RidesLivePanel city={city} stopName={stopName} />
 
@@ -233,7 +362,7 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
         !error && <EmptyState>Поїздок ще немає. Увімкніть поїздки, додайте свій номер у тестові й натисніть «Я їду цим» на табло зупинки.</EmptyState>
       ) : (
         <div className="admin-rides-scroll">
-          <table className="admin-rides-table">
+          <table className="admin-rides-table" aria-label="Поїздки">
             <thead>
               <tr>
                 <th>Початок</th>
@@ -243,6 +372,7 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
                 <th>Зупинок</th>
                 <th>Тривалість</th>
                 <th>Рейс</th>
+                <th>Бали</th>
                 <th aria-label="Дії" />
               </tr>
             </thead>
@@ -259,6 +389,7 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
                     <td className="admin-rides-num">{r.stopsCounted}</td>
                     <td className="admin-rides-num">{durationText(r.startedAt, r.endedAt) || '—'}</td>
                     <td className="admin-rides-wrap">{leg ? legBindingText(leg) : r.pickedTripId ? `обрано ${r.pickedTripId}` : '—'}</td>
+                    <td className="admin-rides-wrap">{r.reward ? `${r.reward.points} · ${rewardStatusText(r.reward.status).label}` : '—'}</td>
                     <td>
                       <button type="button" className="admin-rides-btn" onClick={() => open(r.id)} aria-label={`Показати трек поїздки ${r.id}`}>
                         Трек
@@ -271,6 +402,8 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
           </table>
         </div>
       )}
+
+      <RidesRewardsPanel city={city} settings={settings} onOpenRide={(id) => open(id)} />
 
       <RidesAccuracyPanel city={city} stopName={stopName} />
       <RidesFindingsPanel city={city} />

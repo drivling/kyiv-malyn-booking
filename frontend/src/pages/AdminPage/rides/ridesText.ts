@@ -122,3 +122,48 @@ export function showPhone(phone: string): string {
   const m = /^380(\d{2})(\d{3})(\d{2})(\d{2})$/.exec(phone);
   return m ? `0${m[1]} ${m[2]} ${m[3]} ${m[4]}` : phone;
 }
+
+/* ── Бали й виплати (фаза 4б) ── */
+
+/** Статус нарахування поїздки — словами й тоном пігулки */
+export function rewardStatusText(status: string): { label: string; tone: StatusTone } {
+  switch (status) {
+    case 'credited':
+      return { label: 'зараховано', tone: 'ok' };
+    case 'short':
+      return { label: 'замало зупинок', tone: 'off' };
+    case 'daily':
+      return { label: 'понад денний ліміт', tone: 'off' };
+    case 'trip':
+      return { label: 'межа рейсу', tone: 'off' };
+    case 'budget':
+      return { label: 'бюджет місяця вичерпано', tone: 'warn' };
+    case 'blocked':
+      return { label: 'номер відключено', tone: 'error' };
+    case 'void':
+      return { label: 'анульовано', tone: 'error' };
+    default:
+      return { label: status, tone: 'off' };
+  }
+}
+
+export function payoutStatusText(status: string): { label: string; tone: StatusTone } {
+  if (status === 'due') return { label: 'чекає поповнення', tone: 'warn' };
+  if (status === 'paid') return { label: 'поповнено', tone: 'ok' };
+  if (status === 'cancelled') return { label: 'скасовано', tone: 'off' };
+  return { label: status, tone: 'off' };
+}
+
+/** «використано 120 з 300 балів» / «120 балів, без межі» */
+export function budgetText(budget: { used: number; limit: number | null }): string {
+  return budget.limit === null ? `${budget.used} балів, без межі` : `${budget.used} з ${budget.limit} балів`;
+}
+
+/** Поле правил: ціле в межах; порожнє — `null`, якщо межа необовʼязкова; інакше — `undefined` (помилка) */
+export function ruleInt(raw: string, min: number, max: number, nullable = false): number | null | undefined {
+  const t = raw.trim();
+  if (!t) return nullable ? null : undefined;
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= min && n <= max ? n : undefined;
+}
