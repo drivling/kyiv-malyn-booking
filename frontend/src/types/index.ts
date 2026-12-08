@@ -1361,6 +1361,60 @@ export interface ArrivalReportResult {
   /** Фактичний київський час (від occurredAt або годинника сервера); для missed — null */
   actualTime: string | null;
   delayMin: number | null;
+  /**
+   * Живе табло: `shown` — інші вже бачать позначку на табло, `other_bus` — схоже на інший автобус (табло не змінено),
+   * `off` — показ позначок на табло вимкнено. Немає — старіший бекенд
+   */
+  live?: 'shown' | 'other_bus' | 'off';
+}
+
+/** Звідки живі дані: позначка пасажира «Факт прибуття» чи GPS-поїздка «Маячка» */
+export type TransportLiveSource = 'report' | 'rider';
+
+/** GET /transport/live — поправка часу рейсів і попередження «автобуса не було» (backend/src/transport-live.ts) */
+export interface TransportLive {
+  asOf: string;
+  trips: {
+    serviceDate: string;
+    tripId: string;
+    routeId: string;
+    /** запізнення рейсу, с (від'ємне — раніше), −300…1800 */
+    delaySec: number;
+    lastStopId: string;
+    /** час рейсу на тій зупинці за розкладом, HH:MM */
+    lastStopScheduled: string;
+    lastStopAt: string;
+    lastSeenAt: string;
+    source: TransportLiveSource;
+  }[];
+  warnings: {
+    serviceDate: string;
+    tripId: string;
+    routeId: string;
+    stopId: string;
+    scheduledTime: string;
+    at: string;
+    waitedMin: number | null;
+    source: TransportLiveSource;
+  }[];
+  extra: unknown[];
+}
+
+/** Рядок налаштування живого табло (форма `SettingRowData` адмінського `SettingRow`) */
+export interface TransportLiveSettingView {
+  key: 'arrivals.delay' | 'arrivals.missed' | 'arrivals.ttlMin';
+  kind: 'int' | 'bool';
+  label: string;
+  help: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  value: number | boolean;
+  default: number | boolean;
+  defaultSource: 'env' | 'code';
+  stored: number | boolean | null;
+  updatedAt: string | null;
+  lockedBy: string | null;
 }
 
 export type ArrivalReportDays = 1 | 7 | 30 | 90;
@@ -1382,6 +1436,8 @@ export interface ArrivalReportView {
   /** Id запису в outbox браузера; null — надіслано одразу або старий клієнт */
   clientEventId?: string | null;
   createdAt: string;
+  /** Живе табло: trip — про цей рейс, other_bus — найпевніше інший автобус; null — старі позначки */
+  liveStatus?: 'trip' | 'other_bus' | null;
 }
 
 /** Зовнішнє джерело розкладу, за яким стежить бекенд (GET /admin/transport/sources) */
@@ -1420,6 +1476,8 @@ export interface ArrivalReportStats {
     scheduledTime: string;
     arrived: number;
     missed: number;
+    /** Скільки «приїхав» схожі на інший автобус (поза вікном рейсу); немає — старіший бекенд */
+    otherBus?: number;
     avgDelay: number | null;
     minDelay: number | null;
     maxDelay: number | null;

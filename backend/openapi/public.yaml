@@ -341,6 +341,35 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 
+  /transport/live:
+    get:
+      tags: [transport]
+      operationId: getTransportLive
+      summary: Живе табло — поправка часу рейсів і попередження «автобуса не було»
+      description: |
+        Стан за київську добу (до 04:00 — ще й рейси вчорашньої доби), з позначок пасажирів «Факт прибуття». Поправка
+        стосується лише рейсу `tripId` і лише зупинок, де його час за розкладом не раніший за `lastStopScheduled`; табло
+        застосовує її до свого розрахунку часу. Позначка, надто далека від графіка (найпевніше інший автобус), рейс не
+        зсуває. Що показувати, вирішує власник сайту; вимкнено — порожні списки. `extra` — рейси поза графіком
+        (заготовка для GPS-поїздок пасажирів), поки завжди порожній. Кеш 15 с.
+      parameters:
+        - $ref: '#/components/parameters/City'
+      responses:
+        '200':
+          description: Живий стан
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransportLive'
+        '404':
+          description: Невідоме або не опубліковане місто
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
   /transport/sticker-scans:
     post:
       tags: [transport-writes]
@@ -1041,6 +1070,49 @@ components:
           properties:
             actualTime: { type: [string, 'null'], example: '07:14', description: 'arrived: фактичний час за Києвом' }
             delayMin: { type: [integer, 'null'], description: 'arrived: запізнення у хвилинах (від''ємне — раніше)' }
+            live:
+              type: string
+              enum: [shown, other_bus, off]
+              description: 'shown — інші вже бачать позначку на табло; other_bus — схоже на інший автобус, табло не змінено; off — показ на табло вимкнено'
+
+    TransportLive:
+      type: object
+      required: [asOf, trips, warnings, extra]
+      properties:
+        asOf: { type: string, format: date-time }
+        trips:
+          type: array
+          items:
+            type: object
+            required: [serviceDate, tripId, routeId, delaySec, lastStopId, lastStopScheduled, lastStopAt, lastSeenAt, source]
+            properties:
+              serviceDate: { type: string, format: date, description: Київська доба рейсу за розкладом }
+              tripId: { type: string }
+              routeId: { type: string }
+              delaySec: { type: integer, minimum: -300, maximum: 1800, description: 'Запізнення рейсу, с (від''ємне — раніше)' }
+              lastStopId: { $ref: '#/components/schemas/StopId' }
+              lastStopScheduled: { type: string, example: '12:00', description: Час рейсу на цій зупинці за розкладом }
+              lastStopAt: { type: string, format: date-time, description: Коли автобус був на цій зупинці }
+              lastSeenAt: { type: string, format: date-time }
+              source: { type: string, enum: [report, rider] }
+        warnings:
+          type: array
+          items:
+            type: object
+            required: [serviceDate, tripId, routeId, stopId, scheduledTime, at, source]
+            properties:
+              serviceDate: { type: string, format: date }
+              tripId: { type: string }
+              routeId: { type: string }
+              stopId: { $ref: '#/components/schemas/StopId' }
+              scheduledTime: { type: string, example: '11:40' }
+              at: { type: string, format: date-time, description: Коли пасажир повідомив }
+              waitedMin: { type: [integer, 'null'] }
+              source: { type: string, enum: [report, rider] }
+        extra:
+          type: array
+          maxItems: 0
+          items: {}
 
     TripPoint:
       type: object

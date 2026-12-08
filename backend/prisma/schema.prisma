@@ -1211,6 +1211,9 @@ model TransportArrivalReport {
   /// Id запису в outbox браузера (Docs/transport-offline-writes-2026-10.md): разом із clientId — ключ
   /// ідемпотентності, бо звіт із черги може прийти повторно. NULL — клієнти без черги й старі рядки
   clientEventId String?
+  /// Живе табло (src/transport-live.ts): trip — позначка про цей рейс (у вікні привʼязки «Маячка») і може зсувати його
+  /// час на табло; other_bus — різниця з графіком завелика, найпевніше інший автобус; NULL — старі позначки
+  liveStatus    String?
   /// Час отримання сервером; час події — serviceDate + actualTime (від occurredAt клієнта або серверного «зараз»)
   createdAt     DateTime @default(now())
 
@@ -1219,6 +1222,7 @@ model TransportArrivalReport {
   @@index([serviceDate])
   @@index([createdAt])
   @@index([cityCode, createdAt])
+  @@index([cityCode, serviceDate])
 }
 
 // ---------------------------------------------------------------------------

@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
 import type { TransportDataset } from '@/api/transportDataset';
-import type { ArrivalReportDays, ArrivalReportStats } from '@/types';
-import { AdminSectionHeader, ChipGroup, EmptyState, StatTile, StatTiles } from './kit';
+import type { ArrivalReportDays, ArrivalReportStats, ArrivalReportView, TransportLiveSettingView } from '@/types';
+import { AdminSectionHeader, ChipGroup, EmptyState, SettingRow, StatTile, StatTiles } from './kit';
 import { routeColorStyleIn } from '@/pages/LocalTransportPage/routeColors';
 import './ArrivalReportsTab.css';
 import { routeNo } from '@/utils/routeNames';
@@ -69,6 +69,44 @@ function DelayRange({ min, max, avg: rawAvg }: { min: number | null; max: number
   );
 }
 
+const settingValue = (items: TransportLiveSettingView[] | null, key: TransportLiveSettingView['key']) => items?.find((s) => s.key === key)?.value;
+
+/**
+ * Чи позначка зараз на живому табло (backend/src/transport-live.ts): про цей рейс, показ її виду ввімкнено, сьогоднішня
+ * і не старша за «скільки хвилин тримати». Наближено: пізніша позначка того самого рейсу могла її замінити.
+ */
+function onLiveBoard(r: ArrivalReportView, items: TransportLiveSettingView[] | null, nowMs: number): boolean {
+  if (r.liveStatus !== 'trip') return false;
+  if (settingValue(items, r.kind === 'arrived' ? 'arrivals.delay' : 'arrivals.missed') !== true) return false;
+  const ttl = Number(settingValue(items, 'arrivals.ttlMin') ?? 90);
+  return nowMs - new Date(r.createdAt).getTime() <= ttl * 60_000;
+}
+
+/**
+ * «Показ на табло»: галочки, за якими позначки пасажирів змінюють табло зупинок і сторінки маршрутів для всіх
+ * (GET /transport/live). Окремо на кожне місто, діє протягом пів хвилини.
+ */
+const LiveBoardSettings: React.FC<{
+  items: TransportLiveSettingView[] | null;
+  error: string;
+  onSave: (s: TransportLiveSettingView, value: number | boolean | null) => Promise<void>;
+  busy: string | null;
+}> = ({ items, error, onSave, busy }) => (
+  <div className="admin-kit-settings" role="group" aria-label="Показ на табло">
+    <h3>Показ на табло</h3>
+    <p className="arrival-tab-note">
+      Позначка зсуває час лише свого рейсу на наступних зупинках, з підписом «за словами пасажира». Якщо різниця з розкладом завелика (понад 25 хв чи понад 60 % інтервалу до наступного рейсу, або раніше на 8+ хв) — це,
+      найпевніше, інший автобус: табло не змінюється, а позначка має мітку «інший автобус?».
+    </p>
+    {error ? (
+      <p className="arrival-tab-error" role="alert">
+        {error}
+      </p>
+    ) : null}
+    {items ? items.map((s) => <SettingRow key={s.key} s={s} busy={busy === s.key} onSave={(v) => onSave(s, v)} />) : !error ? <p className="arrival-tab-note">Завантаження…</p> : null}
+  </div>
+);
+
 /**
  * «Факт прибуття» (/admin/arrivals): позначки пасажирів «автобус тут» / «автобуса не було»
  * (довге натискання на час рейсу на сторінці маршруту й табло). Поки лише збір статистики —
@@ -82,6 +120,39 @@ export const ArrivalReportsTab: React.FC<{ city?: string }> = ({ city = DEFAULT_
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [dataset, setDataset] = useState<TransportDataset | null>(null);
+  const [liveItems, setLiveItems] = useState<TransportLiveSettingView[] | null>(null);
+  const [liveError, setLiveError] = useState('');
+  const [liveBusy, setLiveBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setLiveItems(null);
+    setLiveError('');
+    apiClient
+      .getTransportLiveSettings(city)
+      .then((r) => {
+        if (alive) setLiveItems(r.items);
+      })
+      .catch((e) => {
+        if (alive) setLiveError(e instanceof Error ? e.message : 'Не вдалося завантажити налаштування');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [city]);
+
+  const saveLive = async (s: TransportLiveSettingView, value: number | boolean | null) => {
+    setLiveBusy(s.key);
+    setLiveError('');
+    try {
+      const next = await apiClient.setTransportLiveSetting(s.key, value, city);
+      setLiveItems((list) => (list ? list.map((x) => (x.key === next.key ? next : x)) : list));
+    } catch (e) {
+      setLiveError(e instanceof Error ? e.message : 'Не вдалося зберегти');
+    } finally {
+      setLiveBusy(null);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -137,6 +208,8 @@ export const ArrivalReportsTab: React.FC<{ city?: string }> = ({ city = DEFAULT_
     return n ? Math.round(rows.reduce((k, r) => k + (r.avgDelay as number) * r.arrived, 0) / n) : null;
   }, [stats]);
   const missedShare = stats && stats.total ? stats.missed / stats.total : 0;
+  // «на табло зараз» рахуємо від моменту завантаження списку
+  const nowMs = useMemo(() => (stats ? Date.now() : 0), [stats]);
 
   return (
     <div className="arrival-tab">
@@ -157,6 +230,7 @@ export const ArrivalReportsTab: React.FC<{ city?: string }> = ({ city = DEFAULT_
           {error}
         </p>
       ) : null}
+      <LiveBoardSettings items={liveItems} error={liveError} onSave={saveLive} busy={liveBusy} />
       {loading && !stats ? <p className="arrival-tab-note">Завантаження…</p> : null}
       {stats ? (
         <>
@@ -186,6 +260,11 @@ export const ArrivalReportsTab: React.FC<{ city?: string }> = ({ city = DEFAULT_
                   <span className="arr-trip-result">
                     {r.avgDelay === null ? null : <DelayPill min={r.avgDelay} title="середнє" />}
                     {r.missed ? <span className="arr-pill arr-pill--missed">не було ×{r.missed}</span> : null}
+                    {r.otherBus ? (
+                      <span className="arr-pill arr-pill--other" title="Позначки поза вікном рейсу — найпевніше, інший автобус">
+                        інший автобус ×{r.otherBus}
+                      </span>
+                    ) : null}
                   </span>
                 </li>
               ))}
@@ -207,6 +286,19 @@ export const ArrivalReportsTab: React.FC<{ city?: string }> = ({ city = DEFAULT_
                     {r.scheduledTime} {r.kind === 'missed' ? (r.waitedMin ? `— чекав ${r.waitedMin} хв` : '') : `→ ${r.actualTime}`} · {stopName(r.stopId)}
                     <small>
                       {DIR_LABEL[r.direction] ?? r.direction} · {KYIV_DT.format(new Date(r.createdAt))} · {r.source === 'board' ? 'табло' : 'маршрут'}
+                      {r.liveStatus === 'other_bus' ? (
+                        <>
+                          {' · '}
+                          <span className="arr-live arr-live--other" title="Поза вікном рейсу — табло не змінено">
+                            інший автобус?
+                          </span>
+                        </>
+                      ) : onLiveBoard(r, liveItems, nowMs) ? (
+                        <>
+                          {' · '}
+                          <span className="arr-live arr-live--shown">на табло зараз</span>
+                        </>
+                      ) : null}
                       {r.clientId ? (
                         <>
                           {' · '}

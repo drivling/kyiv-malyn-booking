@@ -15,9 +15,11 @@ import {
 } from './arrivalReport';
 import { getKyivDateString, getKyivMinutesNow } from './kyivTime';
 import { routeNo } from '@/utils/routeNames';
+import { liveHint, requestLiveRefresh } from './live/transportLive';
 import './ArrivalReportSheet.css';
 
 const MINUTES_AGO = [2, 5, 10] as const;
+
 const WAITED = [10, 20, 30, 45] as const;
 
 type Props = {
@@ -31,7 +33,7 @@ type Phase =
   | { step: 'choose' }
   | { step: 'missed' }
   | { step: 'sending' }
-  | { step: 'done'; text: string }
+  | { step: 'done'; text: string; live?: string }
   /** Без мережі (або сервер не відповів): запис чекає в outbox і піде сам */
   | { step: 'queued'; text: string }
   | { step: 'error'; text: string };
@@ -101,7 +103,8 @@ export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose }
         kind === 'arrived' && res.actualTime
           ? `Записали: автобус приїхав о ${res.actualTime}${res.delayMin !== null ? ` — ${delayLabel(res.delayMin)}` : ''}.`
           : 'Записали, що автобуса не було.';
-      setPhase({ step: 'done', text });
+      if (res.live === 'shown') requestLiveRefresh();
+      setPhase({ step: 'done', text, live: liveHint(kind, res.live, res.delayMin) });
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
       const unavailable = (e as { outbox?: string } | null)?.outbox === 'unavailable';
@@ -159,7 +162,7 @@ export const ArrivalReportSheet: React.FC<Props> = ({ target, isToday, onClose }
             {phase.step === 'queued' ? (
               <p className="lt-arrival-hint">Зараз мережі немає — надішлемо, щойно вона зʼявиться.</p>
             ) : null}
-            <p className="lt-arrival-hint">Із таких позначок ми складемо точніший розклад.</p>
+            <p className="lt-arrival-hint">{phase.step === 'done' && phase.live ? phase.live : 'Із таких позначок ми складемо точніший розклад.'}</p>
             <button type="button" className="lt-arrival-btn lt-arrival-btn--primary" onClick={onClose}>
               Готово
             </button>

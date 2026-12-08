@@ -125,11 +125,16 @@ test('кожен запит до транспортних таблиць нес�
   const key = (await request(app).get('/admin/transport/sticker-wall-key').set(auth).expect(200)).body.key;
   await request(app).get(`/transport/sticker-wall?key=${key}`).expect(200);
   await request(app).get(`/transport/sticker-wall/people?key=${key}`).expect(200);
+  // живе табло: позначка з увімкненим показом рахує інтервал з рейсів міста й читається назад
+  await request(app).put('/admin/transport/live/settings').set(auth).send({ key: 'arrivals.delay', value: true }).expect(200);
+  await request(app).get('/admin/transport/live/settings').set(auth).expect(200);
   await request(app)
     .post('/transport/arrival-reports')
     .send({ kind: 'arrived', routeId: '2', tripId: '2-01', direction: 'there', stopId: 'st_0001', scheduledTime: hhmm(now), source: 'route', clientId: 'abcd-1234-efgh', clientEventId: '7f3c2a10-1111-4abc-9def-000000000001' })
     .expect(201);
   const reports = (await request(app).get('/admin/transport/arrival-reports').set(auth).expect(200)).body;
+  const live = (await request(app).get('/transport/live').expect(200)).body;
+  assert.equal(live.trips.length, 1);
   await request(app).delete(`/admin/transport/arrival-reports/${store.tables.transportArrivalReport[0].id}`).set(auth).expect(200);
   assert.ok(reports);
   await ensureInitialTransportRevision(store.prisma);
@@ -181,6 +186,9 @@ test('рядки іншого міста не видно в Малині й не
   assert.equal(JSON.stringify(scans).includes('st_1001'), false);
   const arrivals = (await request(withKorosten.app).get('/admin/transport/arrival-reports').set(auth).expect(200)).body;
   assert.equal(arrivals.total, 0);
+  // живе табло неопублікованого міста — лише адміну
+  await request(withKorosten.app).get('/transport/live?city=Korosten').expect(404);
+  await request(withKorosten.app).get('/transport/live?city=Korosten').set(auth).expect(200);
   await request(withKorosten.app).delete('/admin/transport/arrival-reports/9001').set(auth).expect(404);
 
   // Повна заміна датасету Малина і правка редиректів не чіпають Коростень
@@ -271,6 +279,7 @@ test('опубліковане місто (TripPoint.hasLocalTransport): чит�
     .send({ kind: 'arrived', routeId: 'k1', tripId: 'k1-01', direction: 'there', stopId: 'st_1001', scheduledTime: hhmm(now), source: 'route', city: 'Korosten' })
     .expect(201);
   assert.equal(store.tables.transportArrivalReport.filter((row) => row.cityCode === 'Korosten').length, 2);
+  await request(app).get('/transport/live?city=Korosten').expect(200);
   // відкриті дані все одно закриті до окремої фази
   await request(app).get('/transport/gtfs.zip?city=Korosten').expect(404);
 });

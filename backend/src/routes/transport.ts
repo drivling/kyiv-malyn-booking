@@ -42,6 +42,8 @@ import {
   runSourceWatch,
   type SourceWatchDeps,
 } from '../transport-source-watch';
+import { arrivalLiveStatusFor, transportLive } from '../transport-live';
+import { createLiveSettings, liveSettingDef, validLiveValue, type LiveSettings } from '../transport-live-settings';
 
 export function createTransportRouter(deps: {
   prisma: PrismaClient;
@@ -52,6 +54,8 @@ export function createTransportRouter(deps: {
   now?: () => Date;
   /** Автооновлення транспорту Львова з GTFS (lviv-gtfs-sync.ts); не задано — свій екземпляр без сповіщень */
   lvivGtfsSync?: LvivGtfsSync;
+  /** Що показувати на живому табло (transport-live-settings.ts); не задано — свій екземпляр */
+  liveSettings?: LiveSettings;
 }): Router {
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
@@ -76,6 +80,7 @@ export function createTransportRouter(deps: {
   const isRepeatArrival = createScanDeduper(10 * 60 * 1000);
   const gtfs = createGtfsFeedProvider(prisma);
   const lvivGtfsSync = deps.lvivGtfsSync ?? createLvivGtfsSync(prisma, defaultLvivGtfsSyncDeps(async () => false));
+  const liveSettings = deps.liveSettings ?? createLiveSettings(prisma);
 
   /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
   const openDataHeaders = (revision: string) => ({
@@ -677,6 +682,71 @@ export function createTransportRouter(deps: {
   });
 
   /**
+   * Що сказати людині про живе табло після позначки: `shown` — інші вже бачать її на табло, `other_bus` — схоже на
+   * інший автобус (табло не міняємо), `off` — показ позначок на табло вимкнено.
+   */
+  const liveAnswer = async (cityCode: string, status: string | null, kind: string): Promise<'shown' | 'other_bus' | 'off'> => {
+    const cfg = (await liveSettings.get(cityCode)).arrivals;
+    const on = kind === 'missed' ? cfg.missed : cfg.delay;
+    if (!on) return 'off';
+    return status === 'trip' ? 'shown' : status === 'other_bus' ? 'other_bus' : 'off';
+  };
+
+  /**
+   * Публічний: живе табло міста (src/transport-live.ts) — поправка часу рейсів і попередження «автобуса не було» з
+   * позначок пасажирів за київську добу. Що показувати, вирішують галочки в адмінці; вимкнено — порожні списки.
+   * `extra` — місце для рейсів поза графіком із поїздок «Маячка» (фаза 5).
+   */
+  r.get('/transport/live', async (req, res) => {
+    try {
+      const city = await cityFor(req, res, req.query.city);
+      if (!city) return;
+      const cfg = (await liveSettings.get(city.cityCode)).arrivals;
+      const live = await transportLive(prisma, city.cityCode, now(), cfg);
+      res.set(cacheFor(city, { 'Cache-Control': 'public, max-age=15' }));
+      res.json(live);
+    } catch (e) {
+      console.error('[GET /transport/live]', e);
+      res.status(500).json({ error: 'Failed to load live board' });
+    }
+  });
+
+  /** Адмін: що показувати на живому табло міста — рядки для `SettingRow` (адмінка «Факт прибуття») */
+  r.get('/admin/transport/live/settings', requireAdmin, async (req, res) => {
+    try {
+      const cityCode = adminCity(res, req.query.city);
+      if (!cityCode) return;
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ items: await liveSettings.all(cityCode) });
+    } catch (e) {
+      console.error('[GET /admin/transport/live/settings]', e);
+      res.status(500).json({ error: 'Failed to load live settings' });
+    }
+  });
+
+  /** Адмін: одне налаштування живого табло `{ key, value }`, `value: null` — типове */
+  r.put('/admin/transport/live/settings', requireAdmin, async (req, res) => {
+    const cityCode = adminCity(res, req.query.city ?? req.body?.city);
+    if (!cityCode) return;
+    const body = (req.body ?? {}) as { key?: unknown; value?: unknown };
+    const def = liveSettingDef(body.key);
+    if (!def) {
+      res.status(400).json({ error: 'key: невідоме налаштування' });
+      return;
+    }
+    if (!('value' in body) || (body.value !== null && !validLiveValue(def, body.value))) {
+      res.status(400).json({ error: def.kind === 'bool' ? 'value: true, false або null' : `value: ціле від ${def.min} до ${def.max} або null` });
+      return;
+    }
+    try {
+      res.json(await liveSettings.set(cityCode, def.key, body.value as boolean | number | null));
+    } catch (e) {
+      console.error('[PUT /admin/transport/live/settings]', e);
+      res.status(500).json({ error: 'Failed to save live settings' });
+    }
+  });
+
+  /**
    * Публічний: пасажир повідомляє факт прибуття рейсу на зупинку (src/arrival-reports.ts).
    * Body: { kind: arrived|missed, routeId, tripId, direction, stopId, scheduledTime, source, minutesAgo?, waitedMin?, clientId?,
    *   occurredAt?, clientEventId? } — останні два шле outbox браузера (Docs/transport-offline-writes-2026-10.md).
@@ -714,27 +784,29 @@ export function createTransportRouter(deps: {
       if (row.clientId && row.clientEventId) {
         const stored = await prisma.transportArrivalReport.findFirst({
           where: { cityCode, clientId: row.clientId, clientEventId: row.clientEventId },
-          select: { actualTime: true, delayMin: true },
+          select: { actualTime: true, delayMin: true, liveStatus: true },
         });
         if (stored) {
-          res.json({ ok: true, counted: false, actualTime: stored.actualTime, delayMin: stored.delayMin });
+          res.json({ ok: true, counted: false, actualTime: stored.actualTime, delayMin: stored.delayMin, live: await liveAnswer(cityCode, stored.liveStatus, row.kind) });
           return;
         }
       }
       const dedupeKey = `${cityCode}|${clientKey(req.headers, req.ip)}|${row.tripId}|${row.stopId}|${row.serviceDate}|${row.kind}`;
       if (isRepeatArrival(dedupeKey, at.getTime())) {
-        res.json({ ok: true, counted: false, actualTime: row.actualTime, delayMin: row.delayMin });
+        res.json({ ok: true, counted: false, actualTime: row.actualTime, delayMin: row.delayMin, live: 'off' });
         return;
       }
+      // той самий рейс чи, найпевніше, інший автобус — для живого табло (transport-live.ts)
+      const liveStatus = await arrivalLiveStatusFor(prisma, row, cityCode);
       try {
-        await prisma.transportArrivalReport.create({ data: { ...row, cityCode } });
+        await prisma.transportArrivalReport.create({ data: { ...row, cityCode, liveStatus } });
       } catch (e) {
         // Гонка двох вкладок з тим самим clientEventId — унікальний індекс (clientId, clientEventId)
         if ((e as { code?: string })?.code !== 'P2002') throw e;
-        res.json({ ok: true, counted: false, actualTime: row.actualTime, delayMin: row.delayMin });
+        res.json({ ok: true, counted: false, actualTime: row.actualTime, delayMin: row.delayMin, live: await liveAnswer(cityCode, liveStatus, row.kind) });
         return;
       }
-      res.status(201).json({ ok: true, counted: true, actualTime: row.actualTime, delayMin: row.delayMin });
+      res.status(201).json({ ok: true, counted: true, actualTime: row.actualTime, delayMin: row.delayMin, live: await liveAnswer(cityCode, liveStatus, row.kind) });
     } catch (e) {
       console.error('[POST /transport/arrival-reports]', e);
       res.status(500).json({ error: 'Failed to save arrival report' });

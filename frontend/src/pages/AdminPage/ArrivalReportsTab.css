@@ -194,3 +194,11 @@
     padding: 6px 10px;
   }
 }
+
+/* живе табло: позначка показується людям / схожа на інший автобус */
+.arr-pill--other { background: #ede9fe; color: #5b21b6; }
+.arr-live {
+  font-weight: 700;
+}
+.arr-live--shown { color: #166534; }
+.arr-live--other { color: #5b21b6; }

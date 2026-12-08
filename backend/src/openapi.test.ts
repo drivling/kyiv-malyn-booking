@@ -30,6 +30,7 @@ const PUBLIC_ENDPOINTS = [
   'GET /transport/route/:id/calendar.ics',
   'GET /transport/stops/:id',
   'GET /transport/stop-redirects',
+  'GET /transport/live',
   'POST /transport/sticker-scans',
   'POST /transport/sticker-returns',
   'POST /transport/arrival-reports',

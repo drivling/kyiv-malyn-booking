@@ -2928,3 +2928,132 @@
 .lt-install-step-text b {
   font-weight: 700;
 }
+
+/* ==========================================================================
+   Живе табло (live/transportLive.ts): поправлений час одного рейсу з позначок пасажирів.
+   Новий час — жирним, графік — закреслено поруч; рядок стану з крапкою; попередження «автобуса не було».
+   Колір не єдиний носій змісту: стан завжди названо словами.
+   ========================================================================== */
+.lt-board-card__clock--late {
+  color: #b45309;
+}
+
+.lt-board-card__clock--early {
+  color: var(--lt-danger);
+}
+
+.lt-board-card__sched {
+  display: block;
+  font-size: var(--lt-fs-xs);
+  font-weight: 500;
+  color: var(--lt-text-muted);
+  line-height: 1.1;
+}
+
+.lt-board-card__live,
+.lt-board-card__warn {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--lt-fs-xs);
+  line-height: 1.3;
+  color: var(--lt-text-muted);
+}
+
+.lt-board-card__live--late {
+  color: #92400e;
+}
+
+.lt-board-card__live--early {
+  color: var(--lt-danger);
+  font-weight: 600;
+}
+
+.lt-board-card__live--ontime,
+.lt-board-card__live--passed {
+  color: var(--lt-origin-ink);
+}
+
+.lt-board-card__warn {
+  color: #92400e;
+}
+
+.lt-live-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0 currentColor;
+  animation: lt-live-pulse 2s ease-out infinite;
+}
+
+@keyframes lt-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lt-live-dot {
+    animation: none;
+  }
+}
+
+/* Сторінка маршруту: чип рейсу й стрічка зупинок обраного рейсу */
+.lt-departure-chip__sched,
+/* у стрічці зупинок колонка часу вузька: графік — під новим часом, а не поруч */
+.lt-stop-time-sched {
+  display: block;
+  line-height: 1.1;
+  font-size: var(--lt-fs-xs);
+  font-weight: 500;
+  color: var(--lt-text-muted);
+}
+
+.lt-departure-chip--late .lt-departure-chip__dep,
+.lt-stop-time--late {
+  color: #b45309;
+}
+
+.lt-departure-chip--early .lt-departure-chip__dep,
+.lt-stop-time--early {
+  color: var(--lt-danger);
+}
+
+.lt-live-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 var(--lt-panel-x) 8px;
+  font-size: var(--lt-fs-sm);
+  color: var(--lt-text-muted);
+}
+
+.lt-live-note--late,
+.lt-live-note--warn {
+  color: #92400e;
+}
+
+.lt-live-note--early {
+  color: var(--lt-danger);
+}
+
+.lt-live-note--ontime,
+.lt-live-note--passed {
+  color: var(--lt-origin-ink);
+}
+
+@media print {
+  .lt-board-card__live,
+  .lt-board-card__warn,
+  .lt-live-note,
+  .lt-departure-chip__sched,
+  .lt-stop-time-sched {
+    display: none !important;
+  }
+}

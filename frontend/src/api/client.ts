@@ -1581,6 +1581,21 @@ class ApiClient {
   }
 
   /** Адмін: звіти про факт прибуття — зведення по рейсах на зупинках і останні звіти за `days` */
+  /** Живе табло міста: поправка часу рейсів і попередження з позначок пасажирів (кеш сервера 15 с) */
+  async getTransportLive(city?: string): Promise<import('@/types').TransportLive> {
+    return this.request(`/transport/live${cityQuery(city)}`);
+  }
+
+  /** Адмін: що показувати на живому табло міста (рядки для SettingRow) */
+  async getTransportLiveSettings(city?: string): Promise<{ items: import('@/types').TransportLiveSettingView[] }> {
+    return this.request(`/admin/transport/live/settings${cityQuery(city)}`);
+  }
+
+  /** Адмін: одне налаштування живого табло; `value: null` — типове */
+  async setTransportLiveSetting(key: string, value: number | boolean | null, city?: string): Promise<import('@/types').TransportLiveSettingView> {
+    return this.request(`/admin/transport/live/settings${cityQuery(city)}`, { method: 'PUT', body: JSON.stringify({ key, value }) });
+  }
+
   async getArrivalReports(days: ArrivalReportDays = 30, city?: string): Promise<ArrivalReportStats> {
     return this.request(`/admin/transport/arrival-reports?days=${days}${cityQuery(city, '&')}`);
   }

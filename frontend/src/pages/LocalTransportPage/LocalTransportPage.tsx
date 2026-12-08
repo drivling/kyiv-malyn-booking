@@ -44,7 +44,9 @@ import './LocalTransportPage.css';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { routeLine, routeTitle } from './routeLabel';
 import { formatDateUrl, nowClock, parseDateUrl, todayDateUrl } from './dateUrl';
-import { getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
+import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
+import { clockToMins, liveAt, liveSourceText, liveStateText, liveTripNote, liveTripWarning, liveWarningText } from './live/transportLive';
+import { useTransportLive } from './live/useTransportLive';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { haversineDistance } from './geo';
 import { formatDistance, useNearestStops } from './useNearestStops';
@@ -60,7 +62,7 @@ import { isReportableStopId, type ArrivalTarget } from './arrivalReport';
 import { useLongPress } from './useLongPress';
 import { isPrerendering } from '@/utils/prerender';
 import { routeNo } from '@/utils/routeNames';
-import { isDefaultTransportCity, transportProfile, type TransportProfile } from '@/site/transportCity';
+import { isDefaultTransportCity, siteTransportCity, transportProfile, type TransportProfile } from '@/site/transportCity';
 
 const FREQUENT_TO_STOPS_KEY = 'lt.frequentToStops';
 const NO_NODE_IDS: string[] = [];
@@ -922,6 +924,15 @@ export const LocalTransportPage: React.FC = () => {
     return record ? { record, baseTime: tripDepartureMinutes(record), direction: stopsDirection } : null;
   }, [detailRoute, stopsDirection, stopsByRoute, chainOfTrip, fromStop, toStop, timeFromUrl, detailRefMins]);
   const selectedTripId = selectedTrip?.record.trip_id ?? null;
+  /**
+   * Живе табло (live/transportLive.ts): позначки пасажирів зсувають час саме свого рейсу — на чипі рейсу й у стрічці
+   * зупинок обраного рейсу; повний розклад лишається графіком. Лише на сьогодні.
+   */
+  const routeIsToday = (dateFromUrl ? searchDateKyivOffsetDays(dateFromUrl) : 0) === 0;
+  const live = useTransportLive(siteTransportCity(), routeIsToday && !isPrerendering() && Boolean(detailRoute));
+  const liveServiceDate = getKyivDateString();
+  // «зараз» для «N хв тому» — оновлюється щохвилини разом із nowTick
+  const liveNowMs = useMemo(() => Date.now(), [nowTick]);
   /** Варіант шляху обраного рейсу; null — рейс іде основним ланцюжком напрямку */
   const selectedVariant: RouteVariantVm | null = useMemo(
     () => (selectedTrip ? recordVariant(variantsByRoute, selectedTrip.record) : null),
@@ -1449,17 +1460,27 @@ export const LocalTransportPage: React.FC = () => {
                       <div className="lt-departures" role="group" aria-label="Відправлення за день">
                         {tableTripsInDirection.map((row, i) => {
                           const pressed = selectedTripId === row.tripId;
+                          const chipLive = live
+                            ? liveAt(live, { tripId: row.tripId, serviceDate: liveServiceDate, stopId: row.fromKey, scheduledMins: clockToMins(row.dep), nowMs: liveNowMs })
+                            : null;
+                          const chipMoved = chipLive !== null && chipLive.state !== 'passed' && chipLive.shownMins !== chipLive.scheduledMins;
+                          const chipAria = chipLive
+                            ? `${chipMoved ? `${formatTime(chipLive.shownMins)}, за розкладом ${row.dep}` : row.dep}, ${chipLive.state === 'passed' ? `проїхав о ${formatTime(chipLive.shownMins)}` : liveStateText(chipLive)}, ${liveSourceText(chipLive)}`
+                            : undefined;
                           return (
                             <button
                               key={`${row.dep}-${row.arr}-${i}`}
                               type="button"
-                              className={`lt-chip lt-departure-chip lt-long-press ${row.variant ? 'lt-departure-chip--variant' : ''}`}
+                              className={`lt-chip lt-departure-chip lt-long-press ${row.variant ? 'lt-departure-chip--variant' : ''} ${chipMoved ? `lt-departure-chip--${chipLive?.state}` : ''}`}
                               aria-pressed={pressed}
+                              aria-label={chipAria}
                               onClick={() => pickDeparture(row, 'strip')}
                               {...arrivalPress(row)}
                             >
                               <span className="lt-departure-chip__dep">
-                                {row.dep}
+                                {chipMoved && chipLive ? formatTime(chipLive.shownMins) : row.dep}
+                                {chipMoved ? <s className="lt-departure-chip__sched">{row.dep}</s> : null}
+                                {chipLive ? <span className="lt-live-dot" aria-hidden /> : null}
                                 {variantMark(row)}
                               </span>
                               {fromStop && toStop ? <span className="lt-departure-chip__arr">→ {row.arr}</span> : null}
@@ -1597,6 +1618,28 @@ export const LocalTransportPage: React.FC = () => {
                         Рейс {selectedTrip ? formatTime(selectedTrip.baseTime) : ''} іде іншим шляхом: {selectedVariant.name}
                       </p>
                     ) : null}
+                    {(() => {
+                      if (!live || !selectedTripId || !selectedTrip) return null;
+                      const opts = { tripId: selectedTripId, serviceDate: liveServiceDate, nowMs: liveNowMs };
+                      const note = liveTripNote(live, opts);
+                      const warning = liveTripWarning(live, opts);
+                      return (
+                        <>
+                          {note ? (
+                            <p className={`lt-live-note lt-live-note--${note.state}`}>
+                              <span className="lt-live-dot" aria-hidden />
+                              Рейс {formatTime(selectedTrip.baseTime)}{' '}
+                              {liveStateText({ ...note, scheduledMins: 0, shownMins: 0 })} · з зупинки «{displayNameForStopKey(note.lastStopId, stopsCatalog)}»
+                              {' · '}
+                              {liveSourceText(note)}
+                            </p>
+                          ) : null}
+                          {warning ? (
+                            <p className="lt-live-note lt-live-note--warn">⚠ {liveWarningText(warning, displayNameForStopKey(warning.stopId, stopsCatalog))}</p>
+                          ) : null}
+                        </>
+                      );
+                    })()}
                     <div ref={timelineRef} className="lt-stops-timeline" style={routeColorStyle(detailRoute.id)}>
                       {segmentStyle && (
                         <div
@@ -1643,7 +1686,24 @@ export const LocalTransportPage: React.FC = () => {
                                   className={`lt-stop-item ${isFrom ? 'lt-stop-item--from' : ''} ${isTo ? 'lt-stop-item--to' : ''} ${served ? '' : 'lt-stop-item--unserved'}`}
                                   aria-label={served ? undefined : 'Цей рейс тут не зупиняється'}
                                 >
-                                  <span className="lt-stop-time">{arrivalMins != null ? formatTime(arrivalMins) : '—'}</span>
+                                  {(() => {
+                                    const stopLive =
+                                      live && selectedTripId && arrivalMins != null
+                                        ? liveAt(live, { tripId: selectedTripId, serviceDate: liveServiceDate, stopId: key, scheduledMins: arrivalMins, nowMs: liveNowMs })
+                                        : null;
+                                    if (!stopLive || arrivalMins == null || stopLive.shownMins === stopLive.scheduledMins) {
+                                      return <span className="lt-stop-time">{arrivalMins != null ? formatTime(arrivalMins) : '—'}</span>;
+                                    }
+                                    return (
+                                      <span
+                                        className={`lt-stop-time lt-stop-time--${stopLive.state === 'passed' ? (stopLive.delayMin > 0 ? 'late' : 'early') : stopLive.state}`}
+                                        aria-label={`${stopLive.state === 'passed' ? 'проїхав о' : 'очікується о'} ${formatTime(stopLive.shownMins)}, за розкладом ${formatTime(arrivalMins)}`}
+                                      >
+                                        {formatTime(stopLive.shownMins)}
+                                        <s className="lt-stop-time-sched">{formatTime(arrivalMins)}</s>
+                                      </span>
+                                    );
+                                  })()}
                                   <span className="lt-stop-content">
                                     <button
                                       type="button"
