@@ -17,7 +17,7 @@
  */
 import type { PrismaClient, TransportRidePayout, TransportRideReward } from '@prisma/client';
 import { kyivClock } from '../kyiv-time';
-import type { RideRewardConfig, RidesConfig } from './config';
+import { DEFAULT_REWARD, type RideRewardConfig, type RidesConfig } from './config';
 import { ridePoints } from './reward';
 import { readRideSummary, type RideSummary } from './session';
 
@@ -129,11 +129,15 @@ export function createRideRewards(prisma: PrismaClient) {
     return { balance, todayCredited };
   }
 
-  /** Баланс дійшов до порогу — виплата `due` (одна на виклик); у гонці другий бачить меншу решту й не створює */
+  /**
+   * Баланс дійшов до порогу — виплата `due` (одна на виклик); у гонці другий бачить меншу решту й не створює.
+   * Спершу номер останньої виплати, потім баланс: виплата, записана між ними, впреться в той самий `seq` (P2002 → ще
+   * раз), а записана раніше вже є в балансі. Навпаки (баланс, потім номер) дві поїздки створили б дві виплати.
+   */
   async function maybePayout(cityCode: string, personId: number, cfg: RideRewardConfig): Promise<TransportRidePayout | null> {
     for (let attempt = 0; attempt < 4; attempt++) {
-      if ((await balanceOf(cityCode, personId)) < cfg.payoutPoints) return null;
       const last = await prisma.transportRidePayout.findFirst({ where: { cityCode, personId }, orderBy: { seq: 'desc' }, select: { seq: true } });
+      if ((await balanceOf(cityCode, personId)) < cfg.payoutPoints) return null;
       try {
         return await prisma.transportRidePayout.create({
           data: { cityCode, personId, seq: (last?.seq ?? 0) + 1, points: cfg.payoutPoints, uah: cfg.payoutUah, status: 'due' },
@@ -213,17 +217,43 @@ export function createRideRewards(prisma: PrismaClient) {
     };
   }
 
-  /** Адмінка: анулювати нарахування поїздки (`void`) або повернути анульоване; інше — null */
-  async function setVoid(cityCode: string, rideId: number, action: 'void' | 'restore', reason: string | null, now: Date): Promise<TransportRideReward | null> {
+  /**
+   * Адмінка: анулювати нарахування поїздки (`void`) або повернути анульоване; інше — null.
+   * Анульована поїздка звільняє слот доби (як і будь-який рядок без балів), тож людина бачить у `todayCredited` рівно
+   * те, що ще може отримати. Повернення бере вільний слот тієї доби; вільного немає — повертає без слота (рішення
+   * власника важить більше за денний ліміт).
+   */
+  async function setVoid(
+    cityCode: string,
+    rideId: number,
+    action: 'void' | 'restore',
+    reason: string | null,
+    now: Date,
+    dailyLimit: number = DEFAULT_REWARD.dailyLimit,
+  ): Promise<TransportRideReward | null> {
     const reward = await rewardOf(cityCode, rideId);
     if (!reward) return null;
     if (action === 'void') {
       if (reward.status !== 'credited') return null;
-      await prisma.transportRideReward.updateMany({ where: { cityCode, id: reward.id, status: 'credited' }, data: { status: 'void', voidedAt: now, voidReason: reason } });
-    } else {
-      if (reward.status !== 'void') return null;
-      await prisma.transportRideReward.updateMany({ where: { cityCode, id: reward.id, status: 'void' }, data: { status: 'credited', voidedAt: null, voidReason: null } });
+      await prisma.transportRideReward.updateMany({ where: { cityCode, id: reward.id, status: 'credited' }, data: { status: 'void', slot: null, voidedAt: now, voidReason: reason } });
+      return rewardOf(cityCode, rideId);
     }
+    if (reward.status !== 'void') return null;
+    const restore = (slot: number | null) =>
+      prisma.transportRideReward.updateMany({ where: { cityCode, id: reward.id, status: 'void' }, data: { status: 'credited', slot, voidedAt: null, voidReason: null } });
+    const day = await prisma.transportRideReward.findMany({ where: { cityCode, personId: reward.personId, day: reward.day }, select: { slot: true } });
+    const taken = new Set(day.map((r) => r.slot).filter((s): s is number => s !== null));
+    for (let slot = 1; slot <= dailyLimit; slot++) {
+      if (taken.has(slot)) continue;
+      try {
+        await restore(slot);
+        return rewardOf(cityCode, rideId);
+      } catch (e) {
+        // слот щойно зайняла інша поїздка людини — наступний
+        if (!isUniqueViolation(e)) throw e;
+      }
+    }
+    await restore(null);
     return rewardOf(cityCode, rideId);
   }
 
@@ -273,22 +303,31 @@ export interface RewardsOverview {
 /** Адмінка «Бали»: люди з балансом, виплати (спершу ті, що чекають), останні нарахування */
 export async function rewardsOverview(prisma: PrismaClient, cityCode: string, cfg: Pick<RidesConfig, 'reward' | 'blocked'>, now: Date): Promise<RewardsOverview> {
   const { month } = rewardDay(now);
-  const [rewards, payouts] = await Promise.all([
+  // список і журнал — останні рядки; суми (баланс, бюджет) — завжди з усіх рядків, інакше давні виплати випали б із балансу
+  const [rewards, latestPayouts, duePayouts, monthRows] = await Promise.all([
     prisma.transportRideReward.findMany({ where: { cityCode }, orderBy: { id: 'desc' }, take: OVERVIEW_REWARDS_MAX + 1 }),
     prisma.transportRidePayout.findMany({ where: { cityCode }, orderBy: { id: 'desc' }, take: 500 }),
+    prisma.transportRidePayout.findMany({ where: { cityCode, status: 'due' }, orderBy: { id: 'desc' } }),
+    prisma.transportRideReward.findMany({ where: { cityCode, month, status: 'credited' }, select: { points: true } }),
   ]);
   const truncated = rewards.length > OVERVIEW_REWARDS_MAX;
   const rows = rewards.slice(0, OVERVIEW_REWARDS_MAX);
+  // виплати, що чекають, — усі, хоч би якими давніми вони були
+  const payouts = [...new Map([...duePayouts, ...latestPayouts].map((p) => [p.id, p])).values()];
   const personIds = [...new Set([...rows.map((r) => r.personId), ...payouts.map((p) => p.personId)])];
-  const persons = personIds.length
-    ? await prisma.person.findMany({ where: { id: { in: personIds } }, select: { id: true, phoneNormalized: true, fullName: true } })
-    : [];
+  const [persons, personRewards, personPayouts] = personIds.length
+    ? await Promise.all([
+        prisma.person.findMany({ where: { id: { in: personIds } }, select: { id: true, phoneNormalized: true, fullName: true } }),
+        prisma.transportRideReward.findMany({ where: { cityCode, personId: { in: personIds } }, select: { personId: true, status: true, points: true, createdAt: true } }),
+        prisma.transportRidePayout.findMany({ where: { cityCode, personId: { in: personIds } }, select: { personId: true, status: true, points: true, createdAt: true } }),
+      ])
+    : [[], [], []];
   const personOf = new Map(persons.map((p) => [p.id, p]));
   const phoneOf = (id: number) => personOf.get(id)?.phoneNormalized ?? null;
   const people = personIds
     .map((personId) => {
-      const own = rows.filter((r) => r.personId === personId);
-      const ownPayouts = payouts.filter((p) => p.personId === personId);
+      const own = personRewards.filter((r) => r.personId === personId);
+      const ownPayouts = personPayouts.filter((p) => p.personId === personId);
       const credited = own.filter((r) => r.status === 'credited');
       const phone = phoneOf(personId);
       const last = [...own.map((r) => r.createdAt), ...ownPayouts.map((p) => p.createdAt)].reduce((max, d) => (d > max ? d : max), new Date(0));
@@ -312,7 +351,7 @@ export async function rewardsOverview(prisma: PrismaClient, cityCode: string, cf
     cityCode,
     month,
     rules: cfg.reward,
-    budget: { used: rows.filter((r) => r.month === month && r.status === 'credited').reduce((sum, r) => sum + r.points, 0), limit: cfg.reward.monthlyBudget },
+    budget: { used: monthRows.reduce((sum, r) => sum + r.points, 0), limit: cfg.reward.monthlyBudget },
     people,
     payouts: [...payouts]
       .sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3) || b.id - a.id)

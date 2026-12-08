@@ -35,14 +35,26 @@ type Tx = Prisma.TransactionClient;
 
 /**
  * «Маячок»: поїздки людини без неї — трек телефона геть, поїздка без людини й браузера, виплата, що чекала, —
- * скасована (`note`). Бали лишаються в обліку. Кожне місто окремо: транспортні таблиці читаються лише з містом.
+ * скасована (`note`). Поїздка, що ще триває, тут і закінчується (сирі точки геть, без треку й балів). Бали лишаються в обліку. Кожне місто окремо: транспортні таблиці читаються лише з містом.
  */
-export async function detachPersonRides(tx: Tx, personId: number, note: string): Promise<{ rides: number; positions: number; payoutsCancelled: number }> {
+export async function detachPersonRides(tx: Tx, personId: number, note: string, now: Date = new Date()): Promise<{ rides: number; positions: number; payoutsCancelled: number }> {
   const out = { rides: 0, positions: 0, payoutsCancelled: 0 };
   for (const cityCode of transportCityCodes()) {
-    const rides = await tx.transportRide.findMany({ where: { cityCode, personId }, select: { id: true } });
+    const rides = await tx.transportRide.findMany({ where: { cityCode, personId }, select: { id: true, status: true } });
     if (rides.length > 0) {
       const ids = rides.map((r) => r.id);
+      // поїздка, що ще триває, закінчується тут: інакше після видалення завершення знову записало б трек телефона й подію
+      // `ride` (а браузер, не знайшовши її за своїм id, почав би нову). Сирі точки — геть, балів така поїздка не дає
+      const open = rides.filter((r) => r.status !== 'ended').map((r) => r.id);
+      if (open.length) {
+        await tx.transportRideFix.deleteMany({ where: { cityCode, rideId: { in: open } } });
+        // `finalizing` уже знає, коли й чим скінчилась; `active` — закінчилась зараз, бо людина пішла
+        await tx.transportRide.updateMany({
+          where: { cityCode, id: { in: open }, status: 'active' },
+          data: { status: 'ended', phase: 'ended', endReason: 'user', endedAt: now, track: Prisma.DbNull, rawPurgedAt: now },
+        });
+        await tx.transportRide.updateMany({ where: { cityCode, id: { in: open }, status: 'finalizing' }, data: { status: 'ended', track: Prisma.DbNull, rawPurgedAt: now } });
+      }
       out.positions += (await tx.transportVehiclePosition.deleteMany({ where: { cityCode, source: 'rider', rideId: { in: ids } } })).count;
       out.rides += (await tx.transportRide.updateMany({ where: { cityCode, id: { in: ids } }, data: { personId: null, clientId: ERASED_RIDE_CLIENT } })).count;
     }
@@ -200,7 +212,7 @@ export async function erasePerson(
         await tx.peopleVisitor.updateMany({ where: { personId }, data: { personId: null } });
 
         // ---------- «Маячок»: трек телефона геть, поїздки без людини ----------
-        const rides = await detachPersonRides(tx, personId, 'Людина видалила акаунт');
+        const rides = await detachPersonRides(tx, personId, 'Людина видалила акаунт', now);
         counts.ridesAnonymized = rides.rides;
         counts.ridePositionsDeleted = rides.positions;
         counts.ridePayoutsCancelled = rides.payoutsCancelled;

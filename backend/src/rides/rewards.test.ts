@@ -175,6 +175,46 @@ describe('нарахування в базі', () => {
     expect(payouts()).toHaveLength(1);
   });
 
+  it('гонка: інша поїздка записала виплату, поки ця читала баланс і номер, — друга виплата за ті самі бали не зʼявляється', async () => {
+    const { store, payouts } = db();
+    const raw = store.prisma.transportRidePayout;
+    let hooked = false;
+    // перший погляд на номер останньої виплати: саме перед ним інша поїздка тієї людини встигла записати свою
+    const payoutModel = {
+      ...raw,
+      findFirst: async (args: Parameters<typeof raw.findFirst>[0]) => {
+        if (!hooked) {
+          hooked = true;
+          await raw.create({ data: { cityCode: 'Malyn', personId: 8, seq: 1, points: 2, uah: 20, status: 'due' } });
+        }
+        return raw.findFirst(args);
+      },
+    };
+    const prisma = new Proxy(store.prisma, { get: (target, key) => (key === 'transportRidePayout' ? payoutModel : Reflect.get(target, key)) });
+    const rewards = createRideRewards(prisma);
+    const done = await rewards.award(ride(8, 6), cfgWith({ payoutPoints: 2, payoutUah: 20, perTripLimit: null }), null);
+    expect(done?.reward).toMatchObject({ status: 'credited', points: 2 });
+    expect(done?.payout).toBeNull();
+    expect(payouts()).toHaveLength(1);
+  });
+
+  it('анульована поїздка звільняє слот доби; повернення бере вільний, а без вільного — повертає без слота', async () => {
+    const { rewards, rows } = db();
+    const cfg = cfgWith({ perTripLimit: null, payoutPoints: 100 });
+    const first = await rewards.award(ride(7, 6), cfg, null);
+    await rewards.award(ride(7, 6), cfg, null);
+    expect(await rewards.pointsOf('Malyn', 7, DAY)).toMatchObject({ todayCredited: 2 });
+    await rewards.setVoid('Malyn', first!.reward.rideId, 'void', 'машина', DAY);
+    expect(rows().find((r) => r.rideId === first!.reward.rideId)).toMatchObject({ status: 'void', slot: null });
+    expect(await rewards.pointsOf('Malyn', 7, DAY)).toMatchObject({ todayCredited: 1 });
+    // слот, який звільнила анульована, — знову доступний
+    const third = await rewards.award(ride(7, 6), cfg, null);
+    expect(third?.reward).toMatchObject({ status: 'credited', slot: 1 });
+    // обидва слоти зайняті — повернення без слота (рішення власника, не ліміт)
+    expect(await rewards.setVoid('Malyn', first!.reward.rideId, 'restore', null, DAY, 2)).toMatchObject({ status: 'credited', slot: null });
+    expect(await rewards.pointsOf('Malyn', 7, DAY)).toMatchObject({ todayCredited: 3 });
+  });
+
   it('адмінка: анулювати й повернути бали; виплату — поповнено або скасовано (бали повертаються)', async () => {
     const { rewards } = db();
     const cfg = cfgWith({ payoutPoints: 2, perTripLimit: null });
@@ -197,6 +237,27 @@ describe('нарахування в базі', () => {
     const next = await rewards.award(ride(7, 6), cfg, null);
     expect(next?.payout?.seq).toBe(2);
     expect(await rewards.setPayout('Malyn', next!.payout!.id, 'paid', null, DAY)).toMatchObject({ status: 'paid', paidAt: DAY });
+  });
+
+  it('журнал адмінки: баланс і виплата, що чекає, — з усіх рядків, навіть коли виплат більше за 500', async () => {
+    const reward = (id: number, personId: number, points: number) => ({ cityCode: 'Malyn', id, rideId: id, personId, day: '2026-12-01', month: '2026-12', slot: null, status: 'credited', points, stops: 6, tripKey: null, createdAt: DAY });
+    const store = createTransportTestStore({
+      person: [
+        { id: 7, phoneNormalized: '380671112233', fullName: null },
+        { id: 8, phoneNormalized: '380509998877', fullName: null },
+      ],
+      transportRideReward: [reward(1, 7, 10), reward(2, 8, 600)],
+      // найдавніша — виплата людини 7, що чекає; за нею 600 виплачених людини 8
+      transportRidePayout: [
+        { cityCode: 'Malyn', id: 1, personId: 7, seq: 1, points: 10, uah: 100, status: 'due', createdAt: DAY },
+        ...Array.from({ length: 600 }, (_, i) => ({ cityCode: 'Malyn', id: i + 2, personId: 8, seq: i + 1, points: 1, uah: 10, status: 'paid', createdAt: DAY })),
+      ],
+    });
+    const view = await rewardsOverview(store.prisma, 'Malyn', { reward: DEFAULT_REWARD, blocked: [] }, DAY);
+    expect(view.payouts[0]).toMatchObject({ personId: 7, status: 'due' });
+    expect(view.people.find((p) => p.personId === 7)).toMatchObject({ balance: 0, due: 10 });
+    expect(view.people.find((p) => p.personId === 8)).toMatchObject({ balance: 0, paid: 600 });
+    expect(view.budget.used).toBe(610);
   });
 
   it('журнал адмінки: люди з балансом і номером, виплати — спершу ті, що чекають, бюджет місяця', async () => {

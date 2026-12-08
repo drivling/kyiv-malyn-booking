@@ -199,7 +199,7 @@ test('без Person: лише бронювання за telegramUserId і Джу
 test('«Маячок»: трек телефона геть, поїздки без людини й браузера, виплата, що чекала, — скасована; кожне місто окремо', async () => {
   const { prisma, calls } = makeStub({
     person: PERSON,
-    rows: { transportRide: [{ id: 5 }, { id: 6 }], transportVehiclePosition: [{ id: 1 }, { id: 2 }, { id: 3 }], transportRidePayout: [{ id: 9 }] },
+    rows: { transportRide: [{ id: 5, status: 'ended' }, { id: 6, status: 'ended' }], transportVehiclePosition: [{ id: 1 }, { id: 2 }, { id: 3 }], transportRidePayout: [{ id: 9 }] },
   });
   const r = await erasePerson(prisma, { telegramUserId: '123456789', now: NOW });
   assert.ok(r);
@@ -220,4 +220,22 @@ test('«Маячок»: трек телефона геть, поїздки бе�
   // бали лишаються в обліку
   assert.equal(calls.filter((c) => c.model === 'transportRideReward').length, 0);
   assert.match(describeEraseResult(r), /поїздки з Маячком/);
+});
+
+test('«Маячок»: поїздка, що ще триває, закінчується разом із видаленням — сирі точки геть, без треку', async () => {
+  const { prisma, calls } = makeStub({
+    person: PERSON,
+    rows: { transportRide: [{ id: 5, status: 'ended' }, { id: 7, status: 'active' }], transportRideFix: [{ id: 1 }] },
+  });
+  await erasePerson(prisma, { telegramUserId: '123456789', now: NOW });
+  const cities = transportCityCodes();
+  const fixes = find(calls, 'transportRideFix', 'deleteMany')[0];
+  assert.deepEqual(where(fixes), { cityCode: cities[0], rideId: { in: [7] } });
+  const [active, finalizing, detach] = find(calls, 'transportRide', 'updateMany');
+  assert.deepEqual(where(active), { cityCode: cities[0], id: { in: [7] }, status: 'active' });
+  assert.deepEqual(data(active), { status: 'ended', phase: 'ended', endReason: 'user', endedAt: NOW, track: Prisma.DbNull, rawPurgedAt: NOW });
+  assert.deepEqual(where(finalizing), { cityCode: cities[0], id: { in: [7] }, status: 'finalizing' });
+  // і лише потім — без людини й браузера (усі поїздки)
+  assert.deepEqual(where(detach), { cityCode: cities[0], id: { in: [5, 7] } });
+  assert.deepEqual(data(detach), { personId: null, clientId: ERASED_RIDE_CLIENT });
 });

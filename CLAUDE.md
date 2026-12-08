@@ -954,7 +954,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   — 2), then `short` → `blocked` (phone in the setting's `blocked`) → `trip` (`perTripLimit` 3 credited rides per
   `<date>|<tripId>`) → `budget` (`monthlyBudget` 300 points per city and Kyiv month) → a day slot: **the daily limit is held
   by the DB** (slot 1…`dailyLimit` under unique `(cityCode, personId, day, slot)`, P2002 → next slot, none left = `daily`;
-  `trip` / `budget` are soft counts). Balance = credited − payouts `due` / `paid`; reaching `payoutPoints` creates a `due`
+  `trip` / `budget` are soft counts; a payout reads the last `seq` before the balance, so two rides crossing the threshold at once make one payout; a voided ride frees its day slot, a restore takes a free one or none). Balance = credited − payouts `due` / `paid`; reaching `payoutPoints` creates a `due`
   payout (`seq`, unique) and an admin-chat alert. Then a people event `ride` (`ride:<city>:<id>`, boarding stop, no
   coordinates) and, for a ride that reached the first tier and is not `blocked` / `void`, Meta `RideCompleted` from the
   server (`action_source: other`, phone hash + browser-id hash, no route / stops / time). Admin API:
@@ -962,7 +962,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `POST /admin/transport/rides/:id/reward { void | restore }`; `GET /transport/rides/config` adds `reward` and `points`, a
   finished ride's view adds `reward`. Person export lists rides with track, points and payouts; erase and archive share
   `detachPersonRides` (`person-erase.ts`: rider positions deleted, rides `personId: null` / `clientId: 'erased'`, due
-  payouts cancelled, rewards kept), per transport city (`transportCityCodes()` in `site-domains.ts`). Phase 4б: the consent
+  payouts cancelled, rewards kept; a ride still running is ended there — raw fixes gone, no track, no `ride` event), per
+  transport city (`transportCityCodes()` in `site-domains.ts`). Phase 4б: the consent
   screen shows the points rules (`config.reward`, fallback `DEFAULT_RIDE_RULES` in `ride/rideText.ts` = backend
   `DEFAULT_REWARD`, a test diffs them) and «Мені вже є 14 років» — «Почати» stays disabled without it; the start carries
   `age14: true` and `consentVersion` (`RIDE_CONSENT_VERSION` = `rides-2026-12-points`, copy in `ride/rideSession.ts`,

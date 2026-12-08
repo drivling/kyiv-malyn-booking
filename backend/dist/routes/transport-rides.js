@@ -446,7 +446,7 @@ function createTransportRidesRouter(deps) {
             return;
         }
         try {
-            const reward = await rides.rewards.setVoid(cityCode, id, action, adminNote(req.body?.reason), now());
+            const reward = await rides.rewards.setVoid(cityCode, id, action, adminNote(req.body?.reason), now(), (await settings.get()).reward.dailyLimit);
             if (!reward) {
                 res.status(409).json({ error: action === 'void' ? 'Бали цієї поїздки не нараховано' : 'Бали цієї поїздки не анульовано' });
                 return;
