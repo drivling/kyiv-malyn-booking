@@ -49,8 +49,25 @@ export interface RunDirection {
   /** медіана «прибуття − відправлення» повних рейсів напрямку з розкладу; null — таких рейсів немає */
   timetableSec: number | null;
   passes: number;
+  /** з них — проїзди між зупинками з поїздок пасажирів «Маячка» */
+  riderPasses: number;
   spans: RunSpan[];
 }
+
+/**
+ * Проїзд між двома зупинками основного ланцюжка напрямку, побачений прямо (поїздка «Маячка», `rides/runs.ts`): час
+ * від зупинки до зупинки вже відомий, а не розмазаний між рідкими точками трекера.
+ */
+export interface RunObservation {
+  routeId: string;
+  direction: 'there' | 'back';
+  fromStopId: string;
+  toStopId: string;
+  sec: number;
+}
+
+/** коротший проїзд між зупинками з поїздки — шум, м */
+export const OBSERVATION_MIN_M = 30;
 
 export interface RunRoute {
   routeId: string;
@@ -201,7 +218,7 @@ export function projectAllOnChain(
   return out.sort((a, b) => a.s - b.s);
 }
 
-interface Pass {
+export interface Pass {
   from: number;
   to: number;
   sec: number;
@@ -279,7 +296,26 @@ function median(values: number[]): number | null {
   return s.length % 2 ? s[(s.length - 1) / 2] : Math.round((s[s.length / 2 - 1] + s[s.length / 2]) / 2);
 }
 
-export function buildRunTimes(dataset: TransportDataset, points: GpsPoint[]): RunTimesReport {
+/** Проїзди з поїздок → проїзди лінії; лише вперед, у розумних межах швидкості й довжини */
+export function observationPasses(line: ChainLine, observations: RunObservation[]): Pass[] {
+  const out: Pass[] = [];
+  for (const o of observations) {
+    const i = line.ids.indexOf(o.fromStopId);
+    const j = line.ids.indexOf(o.toStopId);
+    if (i < 0 || j <= i || !(o.sec > 0)) continue;
+    const m = line.at[j] - line.at[i];
+    const kmh = (m / o.sec) * 3.6;
+    if (m < OBSERVATION_MIN_M || kmh < PASS_MIN_KMH || kmh > PASS_MAX_KMH) continue;
+    out.push({ from: line.at[i], to: line.at[j], sec: o.sec });
+  }
+  return out;
+}
+
+/**
+ * @param observations проїзди між зупинками з поїздок «Маячка» (Малин трекерів не має — там це єдине джерело);
+ *   кожен важить як проїзд трекера: відрізок отримує темп із вагою = накрита частка
+ */
+export function buildRunTimes(dataset: TransportDataset, points: GpsPoint[], observations: RunObservation[] = []): RunTimesReport {
   const stops = new Map(dataset.stops.map((s) => [s.id, s]));
   const defaultSec = Number((dataset.meta as { defaultSec?: unknown })?.defaultSec) > 0 ? Number((dataset.meta as { defaultSec?: unknown }).defaultSec) : 120;
   const seg = new Map(dataset.segments.map((s) => [`${s.routeId}|${s.fromStopId}|${s.toStopId}`, s.seconds]));
@@ -313,7 +349,11 @@ export function buildRunTimes(dataset: TransportDataset, points: GpsPoint[]): Ru
     for (const chain of chainLinesForRoute(rows, null, stops)) {
       const direction = chain.direction;
       const line = buildChainLine(chain.points);
-      const passes = findPasses(line, routePoints);
+      const riderPasses = observationPasses(
+        line,
+        observations.filter((o) => o.routeId === r.id && o.direction === direction)
+      );
+      const passes = [...findPasses(line, routePoints), ...riderPasses];
 
       const spans: RunSpan[] = [];
       let start = line.technical.findIndex((t) => !t);
@@ -366,6 +406,7 @@ export function buildRunTimes(dataset: TransportDataset, points: GpsPoint[]): Ru
         covered: meters ? Math.round((known.reduce((n, s) => n + s.meters, 0) / meters) * 100) / 100 : 0,
         timetableSec: median(timetable),
         passes: passes.length,
+        riderPasses: riderPasses.length,
         spans,
       });
     }

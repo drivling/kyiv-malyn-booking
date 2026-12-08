@@ -258,6 +258,15 @@ export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOpt
   };
 }
 
+/** Підсумок із рядка поїздки; іншої версії чи зіпсований — null (звіти його пропускають) */
+export function readRideSummary(raw: unknown): RideSummary | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const summary = raw as Partial<RideSummary>;
+  if (summary.v !== RIDE_SUMMARY_VERSION || !Array.isArray(summary.legs)) return null;
+  const legsOk = summary.legs.every((leg) => leg && Array.isArray(leg.passes) && leg.binding && typeof leg.key === 'string');
+  return legsOk ? (summary as RideSummary) : null;
+}
+
 /** Проріджений трек для `TransportRide.track`: [мить мс, lat, lng, км/год, точність м | null] */
 export type TrackPoint = [number, number, number, number, number | null];
 export const compactTrack = (track: KeptFix[]): TrackPoint[] => track.map((p) => [p.t, p.lat, p.lng, p.speedKmh, p.accuracy]);

@@ -4,6 +4,7 @@ exports.reportWindow = reportWindow;
 exports.arrivalLiveStatus = arrivalLiveStatus;
 exports.headwayMin = headwayMin;
 exports.arrivalLiveStatusFor = arrivalLiveStatusFor;
+exports.reportAt = reportAt;
 exports.liveFromReports = liveFromReports;
 exports.liveServiceDates = liveServiceDates;
 exports.transportLive = transportLive;
@@ -64,7 +65,10 @@ async function arrivalLiveStatusFor(prisma, row, cityCode, cfg = config_1.DEFAUL
         return null;
     }
 }
-/** Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла) */
+/**
+ * Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла).
+ * Її ж беруть звіти «Маячка» (точність, знахідки графіка — `rides/accuracy.ts`, `rides/findings.ts`).
+ */
 function reportAt(r) {
     if (r.kind === 'arrived' && r.actualTime) {
         const sched = (0, kyiv_time_1.hhmmToMins)(r.scheduledTime);

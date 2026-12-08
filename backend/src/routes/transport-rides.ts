@@ -19,6 +19,12 @@
  *   планом і треком.
  * - GET / PUT /admin/transport/rides/settings — налаштування `transport.rides` (`{ value }`, `null` — типові);
  *   ключ, якого розбір не прийняв би, — 400 зі списком.
+ *
+ * Адмін, фаза 3 («у тіні»: людям нічого не показується):
+ * - GET /admin/transport/live?city= — що табло показало б із поїздок, що зараз на лінії (`rides/live.ts`), поруч із
+ *   тим, що воно показує (чи показало б) із позначок «Факт прибуття» (`transport-live.ts`), і які перемикачі ввімкнено.
+ * - GET /admin/transport/rides/accuracy?city=&days= (1–90, типово 30) — звіт точності (`rides/accuracy.ts`).
+ * - GET /admin/transport/rides/findings?city=&days= (7–180, типово 56) — знахідки графіка (`rides/findings.ts`).
  */
 import { Router, type Request } from 'express';
 import type { PrismaClient } from '@prisma/client';
@@ -29,15 +35,36 @@ import { clientKey } from '../sticker-scans';
 import { parseTransportCity, resolveTransportCity } from '../transport-city';
 import { RIDE_CONSENT_VERSION, parseRideBatch, parseRideKey, parseRideStart, pressedAtMs, rideView } from '../rides/session';
 import { RidesSettingError, createRidesSettings, type RidesSettings } from '../rides/settings';
-import { createRides, type Rides } from '../rides/store';
+import { createRides, listRideHistory, listRidesOnLine, type Rides } from '../rides/store';
+import { accuracyReport } from '../rides/accuracy';
+import { findingsModel, scheduleFindings } from '../rides/findings';
+import { liveFromRides } from '../rides/live';
+import { loadTransportDataset, type TransportDataset } from '../local-transport';
+import { kyivClock } from '../kyiv-time';
+import { reportAt, transportLive } from '../transport-live';
+import { createLiveSettings, type LiveSettings } from '../transport-live-settings';
 
 export type TransportRidesRouterDeps = {
   prisma: PrismaClient;
   /** ті самі обʼєкти, що в сторожа (index.ts); немає — роутер створить свої */
   rides?: Rides;
   settings?: RidesSettings;
+  /** галочки живого табло міста (transport-live-settings.ts); немає — свої */
+  liveSettings?: LiveSettings;
+  /** датасет міста для знахідок графіка; тести підставляють свій */
+  loadDataset?: (cityCode: string) => Promise<TransportDataset>;
   now?: () => Date;
 };
+
+/** `?days=`: ціле в межах; немає — типове; інше — null (400) */
+export function parseReportDays(raw: unknown, def: number, min: number, max: number): number | null {
+  if (raw === undefined || raw === null || raw === '') return def;
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/** позначок «Факт прибуття» за період у звіті не більше за це */
+const REPORTS_MAX = 20_000;
 
 export type RideDenied = 'off' | 'phone' | 'testers';
 
@@ -47,6 +74,8 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
   const now = deps.now ?? (() => new Date());
   const settings = deps.settings ?? createRidesSettings(prisma);
   const rides = deps.rides ?? createRides({ prisma, settings });
+  const liveSettings = deps.liveSettings ?? createLiveSettings(prisma);
+  const loadDataset = deps.loadDataset ?? ((cityCode: string) => loadTransportDataset(prisma, cityCode));
   const startsPerAddress = createAttemptLimiter(60, 3600_000, () => now().getTime());
   const startsPerBrowser = createAttemptLimiter(30, 24 * 3600_000, () => now().getTime());
 
@@ -211,6 +240,145 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
     } catch (e) {
       console.error('[GET /admin/transport/rides]', e instanceof Error ? e.message : e);
       res.status(500).json({ error: 'Failed to load rides' });
+    }
+  });
+
+  /** Що табло показало б із поїздок, що зараз на лінії, поруч із позначками «Факт прибуття» */
+  r.get('/admin/transport/live', requireAdmin, async (req, res) => {
+    const cityCode = parseTransportCity(req.query.city);
+    if (!cityCode) {
+      res.status(404).json({ error: 'Unknown city' });
+      return;
+    }
+    try {
+      const at = now();
+      const [cfg, live] = await Promise.all([settings.get(), liveSettings.get(cityCode)]);
+      const [sources, reports] = await Promise.all([
+        listRidesOnLine(prisma, cityCode, at, cfg.estimate.recentSec),
+        // позначки — як табло показало б їх із обома галочками; що ввімкнено насправді — у `shown`
+        transportLive(prisma, cityCode, at, { delay: true, missed: true, ttlMin: live.arrivals.ttlMin }),
+      ]);
+      res.set('Cache-Control', 'private, no-store');
+      res.json({
+        cityCode,
+        asOf: at.toISOString(),
+        rides: liveFromRides(sources, at.getTime(), { estimate: cfg.estimate, unscheduledConfidence: cfg.unscheduledConfidence }),
+        reports: { trips: reports.trips, warnings: reports.warnings },
+        shown: {
+          reportsDelay: live.arrivals.delay,
+          reportsMissed: live.arrivals.missed,
+          ridesDelays: cfg.publicDelays,
+          ridesUnscheduled: cfg.publicUnscheduled,
+          unscheduledConfidence: cfg.unscheduledConfidence,
+        },
+      });
+    } catch (e) {
+      console.error('[GET /admin/transport/live]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load the live layer' });
+    }
+  });
+
+  r.get('/admin/transport/rides/accuracy', requireAdmin, async (req, res) => {
+    const cityCode = parseTransportCity(req.query.city);
+    if (!cityCode) {
+      res.status(404).json({ error: 'Unknown city' });
+      return;
+    }
+    const days = parseReportDays(req.query.days, 30, 1, 90);
+    if (!days) {
+      res.status(400).json({ error: 'days: ціле від 1 до 90' });
+      return;
+    }
+    try {
+      const since = new Date(now().getTime() - days * 86_400_000);
+      const [history, rows, live] = await Promise.all([
+        listRideHistory(prisma, cityCode, since, { plan: true }),
+        prisma.transportArrivalReport.findMany({
+          where: { cityCode, kind: 'arrived', liveStatus: 'trip', serviceDate: { gte: kyivClock(since).date } },
+          orderBy: { id: 'desc' },
+          take: REPORTS_MAX,
+          select: { id: true, kind: true, serviceDate: true, tripId: true, stopId: true, scheduledTime: true, actualTime: true, delayMin: true, occurredAt: true, createdAt: true },
+        }),
+        liveSettings.get(cityCode),
+      ]);
+      const reports = rows
+        .filter((row) => row.delayMin !== null)
+        .map((row) => ({ id: row.id, serviceDate: row.serviceDate, tripId: row.tripId, stopId: row.stopId, delayMin: row.delayMin!, at: reportAt(row) }));
+      const report = accuracyReport(
+        history.rides.map((ride) => ({ rideId: ride.rideId, plan: ride.plan!, summary: ride.summary })),
+        reports,
+        // табло тримає позначку `ttlMin` хвилин — далі воно знову показувало розклад
+        { reportTtlMin: live.arrivals.ttlMin },
+      );
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, days, truncated: history.truncated, ...report });
+    } catch (e) {
+      console.error('[GET /admin/transport/rides/accuracy]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to build the accuracy report' });
+    }
+  });
+
+  r.get('/admin/transport/rides/findings', requireAdmin, async (req, res) => {
+    const cityCode = parseTransportCity(req.query.city);
+    if (!cityCode) {
+      res.status(404).json({ error: 'Unknown city' });
+      return;
+    }
+    const days = parseReportDays(req.query.days, 56, 7, 180);
+    if (!days) {
+      res.status(400).json({ error: 'days: ціле від 7 до 180' });
+      return;
+    }
+    try {
+      const since = new Date(now().getTime() - days * 86_400_000);
+      const [dataset, history, rows] = await Promise.all([
+        loadDataset(cityCode),
+        listRideHistory(prisma, cityCode, since),
+        prisma.transportArrivalReport.findMany({
+          where: { cityCode, serviceDate: { gte: kyivClock(since).date } },
+          orderBy: { id: 'desc' },
+          take: REPORTS_MAX,
+          select: {
+            id: true,
+            kind: true,
+            routeId: true,
+            tripId: true,
+            direction: true,
+            stopId: true,
+            serviceDate: true,
+            scheduledTime: true,
+            actualTime: true,
+            delayMin: true,
+            liveStatus: true,
+            clientId: true,
+            occurredAt: true,
+            createdAt: true,
+          },
+        }),
+      ]);
+      const reports = rows.map((row) => ({
+        id: row.id,
+        kind: row.kind,
+        routeId: row.routeId,
+        tripId: row.tripId,
+        direction: row.direction,
+        stopId: row.stopId,
+        serviceDate: row.serviceDate,
+        delayMin: row.delayMin,
+        liveStatus: row.liveStatus,
+        clientId: row.clientId,
+        at: reportAt(row),
+      }));
+      const findings = scheduleFindings(
+        findingsModel(dataset),
+        history.rides.map((ride) => ({ rideId: ride.rideId, routeId: ride.routeId, summary: ride.summary })),
+        reports,
+      );
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, days, rides: history.rides.length, reports: reports.length, truncated: history.truncated || rows.length >= REPORTS_MAX, ...findings });
+    } catch (e) {
+      console.error('[GET /admin/transport/rides/findings]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to build schedule findings' });
     }
   });
 

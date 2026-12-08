@@ -7,6 +7,7 @@ exports.parseRideBatch = parseRideBatch;
 exports.pressedAtMs = pressedAtMs;
 exports.fixBatches = fixBatches;
 exports.computeRide = computeRide;
+exports.readRideSummary = readRideSummary;
 exports.finalReason = finalReason;
 exports.rideView = rideView;
 const bind_1 = require("./bind");
@@ -165,6 +166,16 @@ function computeRide(plan, rows, opts) {
             fixes: rows.length,
         },
     };
+}
+/** Підсумок із рядка поїздки; іншої версії чи зіпсований — null (звіти його пропускають) */
+function readRideSummary(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+        return null;
+    const summary = raw;
+    if (summary.v !== exports.RIDE_SUMMARY_VERSION || !Array.isArray(summary.legs))
+        return null;
+    const legsOk = summary.legs.every((leg) => leg && Array.isArray(leg.passes) && leg.binding && typeof leg.key === 'string');
+    return legsOk ? summary : null;
 }
 const compactTrack = (track) => track.map((p) => [p.t, p.lat, p.lng, p.speedKmh, p.accuracy]);
 exports.compactTrack = compactTrack;

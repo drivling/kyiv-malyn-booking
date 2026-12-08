@@ -30,7 +30,8 @@ import { loadTransportDataset, type TransportDataset } from '../local-transport'
 import { safeEqual } from '../middleware/require-admin';
 import { SITES } from '../site-domains';
 import type { RidesConfig } from './config';
-import { buildRidePlan, readRidePlan } from './plan';
+import type { RideLiveSource } from './live';
+import { buildRidePlan, readRidePlan, type RidePlan } from './plan';
 import {
   RIDE_BATCH_MAX,
   RIDE_CONSENT_VERSION,
@@ -38,6 +39,7 @@ import {
   computeRide,
   finalReason,
   isServerEndCause,
+  readRideSummary,
   type RawFix,
   type RideBatchInput,
   type RideFinalReason,
@@ -524,6 +526,70 @@ export function createRides(deps: RidesDeps) {
 }
 
 export type Rides = ReturnType<typeof createRides>;
+
+/** завершених поїздок у звіті не більше за це (план — 12–24 КБ) */
+export const RIDE_HISTORY_MAX = 1000;
+
+export interface RideHistoryRow {
+  rideId: number;
+  routeId: string;
+  startedAt: Date;
+  summary: RideSummary;
+  /** лише якщо просили (`plan: true`); null — план іншої версії */
+  plan: RidePlan | null;
+}
+
+/**
+ * Завершені поїздки міста, почати не раніше за `since`, найновіші першими (фаза 3: калібрування, точність,
+ * знахідки графіка). Поїздки з підсумком іншої версії пропускаються. `truncated` — їх більше за `take`.
+ */
+export async function listRideHistory(
+  prisma: PrismaClient,
+  cityCode: string,
+  since: Date,
+  opts: { plan?: boolean; take?: number } = {}
+): Promise<{ rides: RideHistoryRow[]; truncated: boolean }> {
+  const take = Math.min(Math.max(opts.take ?? RIDE_HISTORY_MAX, 1), RIDE_HISTORY_MAX);
+  const rows = await prisma.transportRide.findMany({
+    where: { cityCode, status: 'ended', startedAt: { gte: since } },
+    orderBy: { id: 'desc' },
+    take: take + 1,
+    select: { id: true, routeId: true, startedAt: true, summary: true, ...(opts.plan ? { plan: true } : {}) },
+  });
+  const rides: RideHistoryRow[] = [];
+  for (const row of rows.slice(0, take)) {
+    const summary = readRideSummary(row.summary);
+    if (!summary) continue;
+    const plan = opts.plan ? readRidePlan((row as { plan?: unknown }).plan) : null;
+    if (opts.plan && !plan) continue;
+    rides.push({ rideId: row.id, routeId: row.routeId, startedAt: row.startedAt, summary, plan });
+  }
+  return { rides, truncated: rows.length > take };
+}
+
+/**
+ * Поїздки, що зараз дають живий час (фаза 3, «у тіні»): активні й ті, що завершились не давніше за `recentSec` —
+ * людина вийшла, а табло ще кілька хвилин показує «за GPS N хв тому».
+ */
+export async function listRidesOnLine(prisma: PrismaClient, cityCode: string, now: Date, recentSec: number): Promise<RideLiveSource[]> {
+  const rows = await prisma.transportRide.findMany({
+    where: {
+      cityCode,
+      OR: [{ status: 'active' }, { status: { in: ['finalizing', 'ended'] }, endedAt: { gte: new Date(now.getTime() - recentSec * 1000) } }],
+    },
+    // понад межу лишаються найновіші: давні рядки, що застрягли в `active`, табло вже не дають
+    orderBy: { id: 'desc' },
+    take: 500,
+    select: { id: true, routeId: true, plan: true, summary: true },
+  });
+  const out: RideLiveSource[] = [];
+  for (const row of rows) {
+    const plan = readRidePlan(row.plan);
+    const summary = readRideSummary(row.summary);
+    if (plan && summary) out.push({ rideId: row.id, routeId: row.routeId, plan, summary });
+  }
+  return out;
+}
 
 const RIDE_ADMIN_SELECT = {
   cityCode: true,

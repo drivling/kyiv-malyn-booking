@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PROJECTION_GAP_M = exports.CONFIDENCE_FEW = exports.CONFIDENCE_OK = exports.TERMINAL_M = exports.STANDING_KMH = exports.PASS_MAX_KMH = exports.PASS_MIN_KMH = exports.PASS_MIN_M = exports.PASS_MAX_SEC = exports.PASS_MIN_SEC = exports.GPS_OFF_LINE_M = void 0;
+exports.PROJECTION_GAP_M = exports.CONFIDENCE_FEW = exports.CONFIDENCE_OK = exports.TERMINAL_M = exports.STANDING_KMH = exports.PASS_MAX_KMH = exports.PASS_MIN_KMH = exports.PASS_MIN_M = exports.PASS_MAX_SEC = exports.PASS_MIN_SEC = exports.GPS_OFF_LINE_M = exports.OBSERVATION_MIN_M = void 0;
 exports.toXY = toXY;
 exports.fromXY = fromXY;
 exports.normalizeRouteNo = normalizeRouteNo;
@@ -9,8 +9,11 @@ exports.projectOnChain = projectOnChain;
 exports.projectAllOnChain = projectAllOnChain;
 exports.findPasses = findPasses;
 exports.weightedMedian = weightedMedian;
+exports.observationPasses = observationPasses;
 exports.buildRunTimes = buildRunTimes;
 const transport_chains_1 = require("./transport-chains");
+/** коротший проїзд між зупинками з поїздки — шум, м */
+exports.OBSERVATION_MIN_M = 30;
 /** точка далі від лінії — не на цьому маршруті */
 exports.GPS_OFF_LINE_M = 60;
 /** проміжок між точками одного проїзду, с */
@@ -208,7 +211,27 @@ function median(values) {
     const s = [...values].sort((a, b) => a - b);
     return s.length % 2 ? s[(s.length - 1) / 2] : Math.round((s[s.length / 2 - 1] + s[s.length / 2]) / 2);
 }
-function buildRunTimes(dataset, points) {
+/** Проїзди з поїздок → проїзди лінії; лише вперед, у розумних межах швидкості й довжини */
+function observationPasses(line, observations) {
+    const out = [];
+    for (const o of observations) {
+        const i = line.ids.indexOf(o.fromStopId);
+        const j = line.ids.indexOf(o.toStopId);
+        if (i < 0 || j <= i || !(o.sec > 0))
+            continue;
+        const m = line.at[j] - line.at[i];
+        const kmh = (m / o.sec) * 3.6;
+        if (m < exports.OBSERVATION_MIN_M || kmh < exports.PASS_MIN_KMH || kmh > exports.PASS_MAX_KMH)
+            continue;
+        out.push({ from: line.at[i], to: line.at[j], sec: o.sec });
+    }
+    return out;
+}
+/**
+ * @param observations проїзди між зупинками з поїздок «Маячка» (Малин трекерів не має — там це єдине джерело);
+ *   кожен важить як проїзд трекера: відрізок отримує темп із вагою = накрита частка
+ */
+function buildRunTimes(dataset, points, observations = []) {
     const stops = new Map(dataset.stops.map((s) => [s.id, s]));
     const defaultSec = Number(dataset.meta?.defaultSec) > 0 ? Number(dataset.meta.defaultSec) : 120;
     const seg = new Map(dataset.segments.map((s) => [`${s.routeId}|${s.fromStopId}|${s.toStopId}`, s.seconds]));
@@ -241,7 +264,8 @@ function buildRunTimes(dataset, points) {
         for (const chain of (0, transport_chains_1.chainLinesForRoute)(rows, null, stops)) {
             const direction = chain.direction;
             const line = buildChainLine(chain.points);
-            const passes = findPasses(line, routePoints);
+            const riderPasses = observationPasses(line, observations.filter((o) => o.routeId === r.id && o.direction === direction));
+            const passes = [...findPasses(line, routePoints), ...riderPasses];
             const spans = [];
             let start = line.technical.findIndex((t) => !t);
             for (let i = start + 1; start >= 0 && i < line.ids.length; i++) {
@@ -297,6 +321,7 @@ function buildRunTimes(dataset, points) {
                 covered: meters ? Math.round((known.reduce((n, s) => n + s.meters, 0) / meters) * 100) / 100 : 0,
                 timetableSec: median(timetable),
                 passes: passes.length,
+                riderPasses: riderPasses.length,
                 spans,
             });
         }

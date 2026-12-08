@@ -122,6 +122,10 @@ function matches(row, where) {
     if (!where || typeof where !== 'object')
         return true;
     return Object.entries(where).every(([field, cond]) => {
+        if (field === 'OR')
+            return cond.some((w) => matches(row, w));
+        if (field === 'AND')
+            return (Array.isArray(cond) ? cond : [cond]).every((w) => matches(row, w));
         // Складений унікальний ключ Prisma: { clientId_clientEventId: { clientId, clientEventId } }
         if (field.includes('_') && cond && typeof cond === 'object' && !(field in row))
             return matches(row, cond);

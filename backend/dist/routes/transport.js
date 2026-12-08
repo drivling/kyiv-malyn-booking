@@ -18,6 +18,8 @@ const arrival_reports_1 = require("../arrival-reports");
 const gtfs_feed_1 = require("../gtfs-feed");
 const transport_gps_1 = require("../transport-gps");
 const transport_gps_times_1 = require("../transport-gps-times");
+const runs_1 = require("../rides/runs");
+const store_1 = require("../rides/store");
 const transport_time_check_1 = require("../transport-time-check");
 const city_campaign_1 = require("../dovede/city-campaign");
 const lviv_gtfs_sync_1 = require("../lviv-gtfs-sync");
@@ -514,7 +516,13 @@ function createTransportRouter(deps) {
             if (!days)
                 return res.status(400).json({ error: `days: ціле від 1 до ${transport_gps_1.RUN_TIMES_DAYS_MAX}` });
             const since = new Date(Date.now() - days * 86400000);
-            const [dataset, points] = await Promise.all([(0, local_transport_1.loadTransportDataset)(prisma, cityCode), (0, transport_gps_1.listGpsPointsSince)(prisma, { cityCode, since })]);
+            const [dataset, points, history] = await Promise.all([
+                (0, local_transport_1.loadTransportDataset)(prisma, cityCode),
+                (0, transport_gps_1.listGpsPointsSince)(prisma, { cityCode, since }),
+                // «Маячок» (фаза 3): проїзди між зупинками з поїздок пасажирів — у Малині трекерів немає
+                (0, store_1.listRideHistory)(prisma, cityCode, since),
+            ]);
+            const observations = history.rides.flatMap((ride) => (0, runs_1.rideRunObservations)(ride.routeId, ride.summary));
             // без Math.min(...): точок буває сотні тисяч
             let first = Infinity;
             let last = -Infinity;
@@ -525,7 +533,7 @@ function createTransportRouter(deps) {
                 if (t > last)
                     last = t;
             }
-            const runTimes = (0, transport_gps_times_1.buildRunTimes)(dataset, points);
+            const runTimes = (0, transport_gps_times_1.buildRunTimes)(dataset, points, observations);
             // друга думка — остання звірка розкладу з Google (Коростень); не прочиталась — картка без неї
             const check = await (0, city_campaign_1.latestCheckResults)(prisma, cityCode).catch((e) => {
                 console.error('[GET /admin/transport/gps/run-times] звірка з Google:', e);
@@ -536,6 +544,7 @@ function createTransportRouter(deps) {
                 cityCode,
                 days,
                 points: points.length,
+                rides: history.rides.length,
                 from: points.length ? new Date(first).toISOString() : null,
                 to: points.length ? new Date(last).toISOString() : null,
                 revision: dataset.revision ?? null,

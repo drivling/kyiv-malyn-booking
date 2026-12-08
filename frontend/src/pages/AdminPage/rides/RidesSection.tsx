@@ -5,6 +5,9 @@ import type { AdminRideDetail, AdminRideRow, RideSettingsView } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
 import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone } from './ridesText';
+import { RidesAccuracyPanel } from './RidesAccuracyPanel';
+import { RidesFindingsPanel } from './RidesFindingsPanel';
+import { RidesLivePanel } from './RidesLivePanel';
 import './RidesSection.css';
 
 const RideTrackMap = lazy(() => import('./RideTrackMap'));
@@ -173,9 +176,10 @@ function RideDetail({ id, city, stopName, onClose }: { id: number; city: string;
 }
 
 /**
- * «Поїздки» в «Графік транспорту» (`/admin/route-schedule/rides?city=&ride=`; Docs/transport-rides-roadmap.md, фаза 2б):
- * вимикач і тестові номери «Маячка», останні поїздки міста і одна поїздка з треком на карті та позначкою
- * «частина маршруту A → B». `stopNames` — назви зупинок міста з датасету, що вже завантажив редактор розкладу.
+ * «Поїздки» в «Графік транспорту» (`/admin/route-schedule/rides?city=&ride=`; Docs/transport-rides-roadmap.md, фази 2б і 3):
+ * вимикач і тестові номери «Маячка»; «Зараз на лінії — у тіні» (що табло показало б із поїздок поруч із позначками);
+ * останні поїздки міста й одна поїздка з треком на карті та позначкою «частина маршруту A → B»; «Точність прогнозу» і
+ * «Знахідки графіка». `stopNames` — назви зупинок міста з датасету, що вже завантажив редактор розкладу.
  */
 export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<string, string> }> = ({ city, stopNames }) => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -212,6 +216,8 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
   return (
     <div className="admin-rides">
       <RideSettingsBlock city={city} />
+
+      <RidesLivePanel city={city} stopName={stopName} />
 
       <div className="admin-rides-toolbar">
         <ChipGroup label="Стан поїздок" options={FILTERS} value={filter} onChange={setFilter} />
@@ -265,6 +271,9 @@ export const RidesSection: React.FC<{ city: string; stopNames: ReadonlyMap<strin
           </table>
         </div>
       )}
+
+      <RidesAccuracyPanel city={city} stopName={stopName} />
+      <RidesFindingsPanel city={city} />
     </div>
   );
 };
