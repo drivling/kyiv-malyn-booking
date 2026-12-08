@@ -19,9 +19,14 @@ exports.TRANSPORT_MODELS = [
     'transportVehiclePosition',
     'transportRide',
     'transportRideFix',
+    'transportRideReward',
+    'transportRidePayout',
 ];
-/** Таблиці без cityCode, які зачіпає транспорт: каталог міст, джерела, налаштування сайту, база людей (доступ до «Маячка») */
-const OTHER_MODELS = ['tripPoint', 'watchedSource', 'siteSetting', 'peopleIdentity', 'peopleVisitor', 'person'];
+/**
+ * Таблиці без cityCode, які зачіпає транспорт: каталог міст, джерела, налаштування сайту, база людей (доступ до «Маячка»,
+ * подія поїздки в історії людини)
+ */
+const OTHER_MODELS = ['tripPoint', 'watchedSource', 'siteSetting', 'peopleIdentity', 'peopleVisitor', 'peopleEvent', 'person'];
 /** Моделі з автоінкрементним числовим id */
 const AUTO_ID = new Set([
     'transportRouteStop',
@@ -34,9 +39,12 @@ const AUTO_ID = new Set([
     'transportVehiclePosition',
     'transportRide',
     'transportRideFix',
+    'transportRideReward',
+    'transportRidePayout',
     'tripPoint',
     'peopleIdentity',
     'peopleVisitor',
+    'peopleEvent',
     'person',
 ]);
 /** Значення за замовчуванням із схеми (колонки з DEFAULT і необовʼязкові — null, як у Postgres) */
@@ -65,6 +73,8 @@ const DEFAULTS = {
         track: null,
     },
     transportRideFix: { cityCode: 'Malyn', accuracy: null, sentAt: null },
+    transportRideReward: { cityCode: 'Malyn', slot: null, points: 0, tripKey: null, voidedAt: null, voidReason: null },
+    transportRidePayout: { cityCode: 'Malyn', status: 'due', note: null, paidAt: null },
 };
 /** Унікальні ключі таблиць — як у схемі після tenancy M2: тест має падати там, де впала б база (P2002) */
 const UNIQUE_KEYS = {
@@ -79,8 +89,11 @@ const UNIQUE_KEYS = {
     stickerPerson: [['cityCode', 'clientId']],
     transportRide: [['cityCode', 'clientId', 'clientRideId']],
     transportRideFix: [['rideId', 'deviceAt']],
+    transportRideReward: [['cityCode', 'rideId'], ['cityCode', 'personId', 'day', 'slot']],
+    transportRidePayout: [['cityCode', 'personId', 'seq']],
     siteSetting: [['key']],
     peopleIdentity: [['source', 'externalId']],
+    peopleEvent: [['source', 'externalEventId']],
 };
 const cmp = (a, b) => {
     const x = a instanceof Date ? a.getTime() : a;
@@ -274,6 +287,8 @@ function createTransportTestStore(initial = {}) {
     for (const name of [...exports.TRANSPORT_MODELS, ...OTHER_MODELS])
         prisma[name] = model(name);
     prisma.$transaction = async (arg) => typeof arg === 'function' ? arg(prisma) : Promise.all(arg);
+    // підсумки людини (people/store.ts recomputeVisitors) — сирий SQL; тут він нічого не рахує
+    prisma.$executeRaw = async () => 0;
     return {
         prisma: prisma,
         tables,

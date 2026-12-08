@@ -224,9 +224,12 @@ export function siteBrowserOf(headers: Record<string, string | string[] | undefi
 }
 
 export type SiteEventInput = {
-  /** Стандартні події Meta: бронювання маршрутки / номер у слоті акцій; власна — номер для подарунка пасажирові № 1000 */
-  name: 'Schedule' | 'Lead' | 'GiftPhone';
-  /** Id події: `booking:<id>`, `phone_left:<хеш id браузера>:<доба>` — повтор Meta не порахує двічі. Самого id браузера тут бути не може */
+  /**
+   * Стандартні події Meta: бронювання маршрутки / номер у слоті акцій; власні — номер для подарунка пасажирові № 1000 і
+   * поїздка «Маячка», що дала бали (rides/store.ts: без маршруту, зупинок і часу поїздки)
+   */
+  name: 'Schedule' | 'Lead' | 'GiftPhone' | 'RideCompleted';
+  /** Id події: `booking:<id>`, `phone_left:<хеш id браузера>:<доба>`, `ride:<місто>:<id>` — повтор Meta не порахує двічі. Самого id браузера тут бути не може */
   eventId: string;
   at: Date;
   /** Номер, який людина назвала сама: 380XXXXXXXXX. Не такий чи технічна заглушка — події нема */

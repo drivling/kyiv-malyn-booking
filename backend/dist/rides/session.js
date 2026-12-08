@@ -190,8 +190,8 @@ function finalReason(matchReason, cause) {
         return cause;
     return matchReason ?? 'user';
 }
-/** Що бачить браузер: без координат і без секрету */
-function rideView(row, cfg) {
+/** Що бачить браузер: без координат і без секрету; `reward` — нагорода завершеної поїздки (rides/rewards.ts) */
+function rideView(row, cfg, reward = null) {
     const summary = (row.summary && typeof row.summary === 'object' ? row.summary : null);
     const active = row.status === 'active';
     const lastLeg = summary?.legs[summary.legs.length - 1];
@@ -212,5 +212,6 @@ function rideView(row, cfg) {
         nextStopId: active ? (summary?.nextStopId ?? null) : null,
         trip,
         sendEverySec: cfg.session.sendEverySec,
+        reward: active ? null : reward,
     };
 }

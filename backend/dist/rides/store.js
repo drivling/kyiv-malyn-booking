@@ -25,8 +25,9 @@ exports.rideAdminRow = rideAdminRow;
  * **Завершення** — із захопленням і повторюване: `active` → `finalizing` тим самим умовним записом (разом із
  * замороженим підсумком і прорідженим треком) → точки пасажира в `TransportVehiclePosition` (повтор пропускається)
  * → `ended` → видалення сирих точок. Що б не впало посередині, сторож (`watch`) доробить із того самого рядка.
- * Після захоплення поїздка не міняється: пізній пакет отримує підсумок і нічого не пише. Подія в базі людей і
- * слот нагороди стануть між точками й `ended` у фазі 4.
+ * Після захоплення поїздка не міняється: пізній пакет отримує підсумок і нічого не пише. Між точками й `ended` —
+ * нагорода (`rides/rewards.ts`, рядок на поїздку, повтор нічого не міняє) і подія `ride` у базі людей (ключ — номер
+ * поїздки); після `ended` той, хто його записав, надсилає `RideCompleted` у Meta (лише хеш номера, без місця).
  *
  * Сирі точки живуть лише під час поїздки. У базі лишається проріджений трек від посадки до місця, куди доїхали
  * транспортом, — дорога до зупинки й від неї не зберігається (так рахує `matchRide`).
@@ -35,9 +36,12 @@ const crypto_1 = require("crypto");
 const client_1 = require("@prisma/client");
 const local_transport_1 = require("../local-transport");
 const require_admin_1 = require("../middleware/require-admin");
+const meta_capi_1 = require("../people/meta-capi");
+const store_1 = require("../people/store");
 const site_domains_1 = require("../site-domains");
 const plan_1 = require("./plan");
 const session_1 = require("./session");
+const rewards_1 = require("./rewards");
 /** скільки разів перерахунок читає поїздку наново, коли його запис випередили */
 const RECOMPUTE_TRIES = 4;
 /** завершення, захоплене давніше за це й не дороблене, доробляє сторож, мс */
@@ -49,7 +53,6 @@ exports.HOLE_GRACE_MS = 2 * 60000;
 const isUniqueViolation = (e) => e?.code === 'P2002';
 const errorText = (e) => (e instanceof Error ? e.message : String(e));
 const json = (v) => v;
-const transportCities = () => Object.values(site_domains_1.SITES).filter((s) => s.transport).map((s) => s.cityCode);
 /** Номер, під яким точки поїздки лежать серед точок автобусів */
 const rideVehicleId = (rideId) => `ride:${rideId}`;
 exports.rideVehicleId = rideVehicleId;
@@ -58,7 +61,8 @@ function createRides(deps) {
     const loadDataset = deps.loadDataset ?? ((cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode));
     const newSecret = deps.newSecret ?? (() => (0, crypto_1.randomBytes)(16).toString('hex'));
     const retentionMs = (deps.retentionDays ?? 30) * 86400000;
-    const cities = deps.cities ?? transportCities;
+    const cities = deps.cities ?? site_domains_1.transportCityCodes;
+    const rewards = (0, rewards_1.createRideRewards)(prisma);
     let retentionAt = 0;
     const findRide = (cityCode, id) => prisma.transportRide.findFirst({ where: { cityCode, id } });
     /** Поїздка за номером і секретом; інша — null (відповідь 404, не кажучи, чого саме бракує) */
@@ -128,6 +132,63 @@ function createRides(deps) {
         });
         return count > 0;
     }
+    const personOf = (personId) => personId == null ? Promise.resolve(null) : prisma.person.findUnique({ where: { id: personId }, select: { phoneNormalized: true, fullName: true } });
+    /** Людина дійшла до порогу виплати — повідомлення власникові; збій лише в лог */
+    function alertPayout(payout, person) {
+        const notify = deps.notifyAdmin;
+        if (!notify)
+            return;
+        void (async () => {
+            const credited = await prisma.transportRideReward.count({ where: { cityCode: payout.cityCode, personId: payout.personId, status: 'credited' } });
+            await notify((0, rewards_1.payoutAlertHtml)({
+                payout,
+                personId: payout.personId,
+                phone: person?.phoneNormalized ?? null,
+                name: person?.fullName ?? null,
+                credited,
+                adminUrl: `https://${site_domains_1.PRIMARY_SITE.domain}/admin/route-schedule/rides?city=${encodeURIComponent(payout.cityCode)}#rewards`,
+            }));
+        })().catch((e) => console.error('❌ Маячок: повідомлення про виплату не надіслано:', errorText(e)));
+    }
+    /**
+     * Подія `ride` в історії людини (база людей): зупинка посадки, маршрут, зупинок і бали. Ключ — номер поїздки, тож
+     * повтор не дублює. Збій лише в лог: історія не варта того, щоб поїздка застрягла в `finalizing`.
+     */
+    async function recordRideEvent(row, reward, now) {
+        const stopId = (0, session_1.readRideSummary)(row.summary)?.boarding?.stopId ?? row.boardStopId;
+        try {
+            await (0, store_1.recordPeopleEvents)(prisma, [
+                {
+                    identity: { source: 'web', externalId: row.clientId },
+                    source: 'web',
+                    kind: 'ride',
+                    externalEventId: `ride:${row.cityCode}:${row.id}`,
+                    occurredAt: row.endedAt ?? now,
+                    cityCode: row.cityCode,
+                    ...(stopId ? { placeType: 'stop', placeId: stopId } : {}),
+                    detail: { route: row.routeNo, stops: row.stopsCounted, end: row.endReason, ...(reward ? { points: reward.points, reward: reward.status } : {}) },
+                },
+            ]);
+        }
+        catch (e) {
+            console.error(`❌ Маячок: поїздку ${row.cityCode}/${row.id} не записано в базу людей:`, errorText(e));
+        }
+    }
+    /**
+     * Завершена поїздка, що дала бали (нараховані чи ні через ліміт), — `RideCompleted` у Meta: хеш номера й хеш id
+     * браузера, без маршруту, зупинок і часу (рішення власника, 2026-12-08). Запиту браузера тут немає (завершує й
+     * сторож), тож подія йде як `other`.
+     */
+    function sendRideToMeta(row, phone, now) {
+        (0, meta_capi_1.sendSiteEvent)(deps.metaSend ?? null, () => (0, meta_capi_1.siteMetaEvent)({
+            name: 'RideCompleted',
+            eventId: `ride:${row.cityCode}:${row.id}`,
+            at: row.endedAt ?? now,
+            phone,
+            clientId: row.clientId,
+            browser: { sourceUrl: `https://${(0, site_domains_1.siteForCityCode)(row.cityCode).domain}/`, userAgent: null, fbp: null, fbc: null },
+        }));
+    }
     /**
      * Доробити захоплене завершення; кожен крок можна повторити. Викликає той, хто захопив, а якщо він упав —
      * сторож. Завершену поїздку лише звільняє від сирих точок, що могли дописатися в останню мить.
@@ -157,8 +218,18 @@ function createRides(deps) {
                     skipDuplicates: true,
                 });
             }
-            // фаза 4: подія в базі людей і слот нагороди — тут, перед `ended` (обидва з ключем, що не дає повтору)
-            await prisma.transportRide.updateMany({ where: { cityCode, id, status: 'finalizing' }, data: { status: 'ended', track: client_1.Prisma.DbNull } });
+            const cfg = await settings.get();
+            const person = await personOf(row.personId);
+            const phone = person?.phoneNormalized ?? null;
+            // нагорода й подія — до `ended` і з ключем поїздки: повтор завершення (сторож) нічого не задвоює
+            const awarded = await rewards.award(row, cfg, phone);
+            if (awarded?.payout)
+                alertPayout(awarded.payout, person);
+            await recordRideEvent(row, awarded?.reward ?? null, now);
+            const { count } = await prisma.transportRide.updateMany({ where: { cityCode, id, status: 'finalizing' }, data: { status: 'ended', track: client_1.Prisma.DbNull } });
+            const earned = awarded && awarded.reward.points > 0 && awarded.reward.status !== 'blocked' && awarded.reward.status !== 'void';
+            if (count && earned)
+                sendRideToMeta(row, phone, now);
         }
         await purgeRaw(cityCode, id, now);
         return findRide(cityCode, id);
@@ -432,6 +503,13 @@ function createRides(deps) {
             }
         }
     }
+    /** Нагороди поїздок для адмінки: номер поїздки → статус і бали */
+    async function rewardsOf(cityCode, ids) {
+        if (!ids.length)
+            return new Map();
+        const rows = await prisma.transportRideReward.findMany({ where: { cityCode, rideId: { in: ids } }, select: { rideId: true, status: true, points: true, voidReason: true } });
+        return new Map(rows.map((r) => [r.rideId, { status: r.status, points: r.points, voidReason: r.voidReason }]));
+    }
     /** Адмінка: останні поїздки міста, без плану, треку й секрету */
     async function list(cityCode, opts = {}) {
         const rows = await prisma.transportRide.findMany({
@@ -440,7 +518,8 @@ function createRides(deps) {
             take: Math.min(Math.max(opts.limit ?? 50, 1), 200),
             select: RIDE_ADMIN_SELECT,
         });
-        return rows.map(rideAdminRow);
+        const reward = await rewardsOf(cityCode, rows.map((r) => r.id));
+        return rows.map((row) => rideAdminRow(row, reward.get(row.id) ?? null));
     }
     /**
      * Адмінка: одна поїздка з планом (лінії, якими рахував розбір) і треком. Трек завершеної — її точки серед точок
@@ -469,9 +548,10 @@ function createRides(deps) {
             });
             track = points.map((p) => ({ at: p.at.toISOString(), lat: p.lat, lng: p.lng, speed: p.speed, accuracy: p.accuracy }));
         }
-        return { ride: rideAdminRow(row), summary: row.summary, plan: row.plan, track };
+        const reward = await rewardsOf(cityCode, [row.id]);
+        return { ride: rideAdminRow(row, reward.get(row.id) ?? null), summary: row.summary, plan: row.plan, track };
     }
-    return { start, findStarted, addPoints, end, recompute, watch, list, detail, finishFinalizing };
+    return { start, findStarted, addPoints, end, recompute, watch, list, detail, finishFinalizing, rewards };
 }
 /** завершених поїздок у звіті не більше за це (план — 12–24 КБ) */
 exports.RIDE_HISTORY_MAX = 1000;
@@ -546,8 +626,8 @@ const RIDE_ADMIN_SELECT = {
     stopsCounted: true,
     summary: true,
 };
-/** Рядок поїздки для адмінки: підсумок коротко — звідки й куди, до якого рейсу привʼязано */
-function rideAdminRow(row) {
+/** Рядок поїздки для адмінки: підсумок коротко — звідки й куди, до якого рейсу привʼязано, що дала в балах */
+function rideAdminRow(row, reward = null) {
     const summary = (row.summary && typeof row.summary === 'object' && !Array.isArray(row.summary) ? row.summary : null);
     const iso = (d) => (d ? d.toISOString() : null);
     return {
@@ -571,6 +651,7 @@ function rideAdminRow(row) {
         rawPurgedAt: iso(row.rawPurgedAt),
         fixCount: row.fixCount,
         stopsCounted: row.stopsCounted,
+        reward,
         fromStopId: summary?.boarding?.stopId ?? null,
         toStopId: summary?.lastStopId ?? null,
         legs: (summary?.legs ?? []).map((leg) => ({

@@ -6,6 +6,8 @@
  * `onDelete: Cascade` на Person не спрацює — усі залежні рядки треба видаляти явно.
  */
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { detachPersonRides } from './person-erase';
+import { transportCityCodes } from './site-domains';
 
 /** Скільки рядків видалено/знеособлено з кожної таблиці. */
 export type PersonArchiveCounts = {
@@ -22,6 +24,10 @@ export type PersonArchiveCounts = {
   smsSendLogs: number;
   telegramUserSendErrors: number;
   pendingReferralCodes: number;
+  /** «Маячок»: поїздок без людини, точок треку видалено, виплат скасовано */
+  rides: number;
+  ridePositions: number;
+  ridePayoutsCancelled: number;
 };
 
 export type PersonArchiveResult = {
@@ -92,6 +98,21 @@ export async function archivePersonData(
         },
       });
 
+      // «Маячок»: поїздки (без плану й треку — лише підсумок), бали й виплати, по кожному місту
+      const cities = transportCityCodes();
+      const rides = (
+        await Promise.all(
+          cities.map((cityCode) =>
+            tx.transportRide.findMany({
+              where: { cityCode, personId: id },
+              select: { cityCode: true, id: true, routeNo: true, boardStopId: true, startedAt: true, endedAt: true, endReason: true, stopsCounted: true, consentVersion: true, summary: true },
+            }),
+          ),
+        )
+      ).flat();
+      const rideRewards = (await Promise.all(cities.map((cityCode) => tx.transportRideReward.findMany({ where: { cityCode, personId: id } })))).flat();
+      const ridePayouts = (await Promise.all(cities.map((cityCode) => tx.transportRidePayout.findMany({ where: { cityCode, personId: id } })))).flat();
+
       // ---------- 2. ЗНІМОК ----------
       // Prisma.InputJsonValue не приймає Date — прогін через JSON робить з них ISO-рядки.
       const payload = JSON.parse(
@@ -110,6 +131,9 @@ export async function archivePersonData(
           smsSendLogs,
           telegramUserSendErrors,
           pendingReferralCodes,
+          rides,
+          rideRewards,
+          ridePayouts,
         }),
       ) as Prisma.InputJsonValue;
 
@@ -186,6 +210,10 @@ export async function archivePersonData(
         });
       }
 
+      // 3d. «Маячок»: трек телефона геть, поїздки без людини (розкладу лишається час проїзду зупинок), виплата, що
+      //     чекала, — скасована; бали — в обліку, як виплачені нарахування рефералки.
+      const detached = await detachPersonRides(tx, id, `Дані заархівовано: ${reason}`);
+
       // ---------- 4. PERSON: вичистити, НЕ видаляти ----------
       const now = new Date();
       await tx.person.update({
@@ -222,6 +250,9 @@ export async function archivePersonData(
         smsSendLogs: smsSendLogs.length,
         telegramUserSendErrors: telegramUserSendErrors.length,
         pendingReferralCodes: pendingReferralCodes.length,
+        rides: detached.rides,
+        ridePositions: detached.positions,
+        ridePayoutsCancelled: detached.payoutsCancelled,
       };
 
       // Архів пишемо в тій самій транзакції: якщо видалення впаде, знімок теж відкотиться.

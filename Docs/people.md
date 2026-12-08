@@ -51,12 +51,19 @@
 | `AdEvent` | `ad_shown` / `ad_started` / `ad_completed` / `ad_page` / `ad_punched` (`placement`, ролик, пристрій) | `ad:<id>` |
 | `TransportArrivalReport` | `arrival_report` (маршрут, напрямок, час за розкладом, запізнення) | `arrival:<id>` |
 
+Поїздка «Маячка» (`TransportRide`) не чекає на `people-sync`: завершуючи поїздку, сервер одразу пише подію `ride`
+(`backend/src/rides/store.ts`, `recordRideEvent`; ключ `ride:<місто>:<id>`, ідентифікатор — id браузера, місце —
+зупинка посадки, `detail`: `route` — номер маршруту, `stops` — зараховані зупинки, `end` — чим закінчилась, `points` /
+`reward` — бали й статус нарахування). Помилка запису події лише в журнал: поїздка все одно завершується. Координат
+у події нема.
+
 ### Події сайту в рекламних кабінетах
 
 Кожна подія сайту, що потрапляє в історію людини, у ту саму мить іде в рекламні кабінети — щоб аудиторію
 («сканував наклейку», «додивився ролик», «забронював») можна було зібрати просто в Meta чи Google Ads, без
 вивантаження списків. Майже всі йдуть із браузера й без номера; три події, в яких людина сама назвала номер
-(`phone_left`, `booking`, `gift_phone`), у Meta шле сервер — разом із хешем номера:
+(`phone_left`, `booking`, `gift_phone`), і поїздка «Маячка» від 3 зупинок (`ride`), у Meta шле сервер —
+разом із хешем номера:
 
 | Вид у базі | Піксель Meta | Google Analytics |
 |---|---|---|
@@ -69,6 +76,7 @@
 | `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) |
 | `booking` (модалка на сайті) | `Schedule` — з сервера, з хешем номера | `booking_submit` |
 | `gift_phone` (номер для подарунка пасажирові № 1000) | `GiftPhone` — з сервера, з хешем номера | `transport_gift` (`action: sent`) |
+| `ride` (поїздка «Маячка» від першого рівня балів) | `RideCompleted` — з сервера, з хешем номера, без маршруту й зупинок | `transport_ride` (`action: end`, з браузера) |
 
 Параметри й правила — `Docs/transport-analytics.md`. `Lead` і `Schedule` (`backend/src/people/meta-capi.ts`
 `siteMetaEvent`, Conversions API, потрібен `META_CAPI_TOKEN`) несуть SHA-256 номера з форми, хеш id браузера сайту,

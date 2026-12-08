@@ -334,6 +334,10 @@ export interface PersonArchiveCounts {
   smsSendLogs: number;
   telegramUserSendErrors: number;
   pendingReferralCodes: number;
+  /** «Маячок» (у старих архівах немає): поїздок без людини, точок треку видалено, виплат скасовано */
+  rides?: number;
+  ridePositions?: number;
+  ridePayoutsCancelled?: number;
 }
 
 /** Рядок вкладки «Архів» (без payload — він великий). */
@@ -2039,11 +2043,34 @@ export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone' | 'even
 export interface RideConfig {
   enabled: boolean;
   allowed: boolean;
-  /** чому ні: `off` — вимкнено, `phone` — браузер не лишав номера, `testers` — номер не у списку */
-  reason: 'off' | 'phone' | 'testers' | null;
+  /** чому ні: `off` — вимкнено, `phone` — браузер не лишав номера, `testers` — номер не у списку, `blocked` — відключено */
+  reason: 'off' | 'phone' | 'testers' | 'blocked' | null;
   consentVersion?: string;
   sendEverySec?: number;
   minStops?: number;
+  /** правила балів (фаза 4) */
+  reward?: RideRewardRules;
+  /** баланс людини й зарахованих сьогодні поїздок; null — номер невідомий */
+  points?: { balance: number; todayCredited: number } | null;
+}
+
+export interface RideRewardRules {
+  tiers: Array<{ minStops: number; points: number }>;
+  dailyLimit: number;
+  payoutPoints: number;
+  payoutUah: number;
+}
+
+/** credited — нараховано; short — замало зупинок; daily — денний ліміт; budget — бюджет місяця; trip — межа на рейс; blocked; void */
+export type RideRewardStatus = 'credited' | 'short' | 'daily' | 'budget' | 'trip' | 'blocked' | 'void';
+
+/** Що завершена поїздка дала в балах (backend rides/rewards.ts RewardView) */
+export interface RideReward {
+  status: RideRewardStatus;
+  points: number;
+  balance: number;
+  payoutPoints: number;
+  payoutUah: number;
 }
 
 export type RidePhase = 'waiting' | 'riding' | 'ended';
@@ -2066,6 +2093,8 @@ export interface RideView {
   nextStopId: string | null;
   trip: { tripId: string; serviceDate: string; status: string } | null;
   sendEverySec: number;
+  /** бали завершеної поїздки людини з номером (фаза 4); поки триває — null */
+  reward?: RideReward | null;
 }
 
 /** Точка GPS у пакеті: `t` — годинник телефона, мс */
@@ -2111,6 +2140,8 @@ export interface AdminRideRow {
   rawPurgedAt: string | null;
   fixCount: number;
   stopsCounted: number;
+  /** що поїздка дала в балах; null — без нагороди (власник без номера, ще не завершено) */
+  reward?: { status: RideRewardStatus; points: number; voidReason: string | null } | null;
   fromStopId: string | null;
   toStopId: string | null;
   legs: AdminRideLeg[];

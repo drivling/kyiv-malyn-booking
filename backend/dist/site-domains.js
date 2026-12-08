@@ -9,6 +9,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.PRIMARY_SITE = exports.SITES = void 0;
+exports.transportCityCodes = transportCityCodes;
 exports.siteForCityCode = siteForCityCode;
 exports.siteForRoute = siteForRoute;
 exports.siteUrl = siteUrl;
@@ -61,6 +62,10 @@ exports.SITES = {
     },
 };
 exports.PRIMARY_SITE = exports.SITES.malyn;
+/** Коди міст із транспортом (`transport: true`): по них обходять міста сторож «Маячка» й дані людини (вивантаження, видалення) */
+function transportCityCodes() {
+    return Object.values(exports.SITES).filter((s) => s.transport).map((s) => s.cityCode);
+}
 /** Активні сайти, крім головного (перевіряються першими) */
 function secondarySites() {
     return Object.values(exports.SITES).filter((s) => s.active && !s.isPrimary);

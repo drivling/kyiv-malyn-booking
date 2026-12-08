@@ -32,6 +32,7 @@ import { createEltrainSyncTick } from './eltrain-sync';
 import { createLvivGtfsSync, defaultLvivGtfsSyncDeps } from './lviv-gtfs-sync';
 import { createRidesSettings } from './rides/settings';
 import { createRides } from './rides/store';
+import { metaSenderFromEnv } from './people/meta-capi';
 
 export { CODE_VERSION, createApp, getRegisteredRoutes, getSupportPhoneForRoute } from './create-app';
 
@@ -78,7 +79,14 @@ function main(): void {
   const lvivGtfsSync = createLvivGtfsSync(prisma, defaultLvivGtfsSyncDeps(sendAdminAlertHtml));
   // «Маячок» (Docs/transport-rides-roadmap.md): одні налаштування й одне сховище поїздок — для роутера й сторожа нижче
   const ridesSettings = createRidesSettings(prisma);
-  const rides = createRides({ prisma, settings: ridesSettings, retentionDays: Number(process.env.TRANSPORT_GPS_RETENTION_DAYS ?? 30) });
+  // бали (фаза 4): людина дійшла до порогу виплати — повідомлення в адмін-чат; поїздка з балами — `RideCompleted` у Meta
+  const rides = createRides({
+    prisma,
+    settings: ridesSettings,
+    retentionDays: Number(process.env.TRANSPORT_GPS_RETENTION_DAYS ?? 30),
+    notifyAdmin: sendAdminAlertHtml,
+    metaSend: metaSenderFromEnv(),
+  });
   const app = createApp({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, lvivGtfsSync, rides: { rides, settings: ridesSettings }, ...(kyivGps ? { kyivGps } : {}) });
   // Журнал ревізій транспорту: порожній журнал при наявному датасеті → перший рядок із поточного стану (без diff)
   void ensureInitialTransportRevision(prisma).then((row) => {

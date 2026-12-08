@@ -19,7 +19,13 @@ export const COUNT_LABELS: ReadonlyArray<[keyof PersonArchiveCounts, string]> = 
   ['smsSendLogs', 'SMS'],
   ['telegramUserSendErrors', 'помилок акаунта'],
   ['pendingReferralCodes', 'кодів запрошень'],
+  ['rides', 'поїздок Маячка знеособлено'],
+  ['ridePositions', 'точок треку'],
+  ['ridePayoutsCancelled', 'виплат за бали скасовано'],
 ];
+
+/** Лічильники того, що лишилось у робочих таблицях (збережено чи лише знеособлено), — не «прибрано» */
+const KEPT_COUNTS: ReadonlyArray<keyof PersonArchiveCounts> = ['referralRewardsKeptPaid', 'rides', 'ridePayoutsCancelled'];
 
 /** Ненульові лічильники знімка підписами: «бронювань 3» */
 export function countTags(c: Partial<PersonArchiveCounts> | null | undefined): string[] {
@@ -30,7 +36,7 @@ export function countTags(c: Partial<PersonArchiveCounts> | null | undefined): s
 /** Скільки записів прибрано з робочих таблиць (без збережених виплачених нарахувань) */
 export function removedTotal(c: Partial<PersonArchiveCounts> | null | undefined): number {
   if (!c) return 0;
-  return COUNT_LABELS.filter(([k]) => k !== 'referralRewardsKeptPaid').reduce((s, [k]) => s + (c[k] ?? 0), 0);
+  return COUNT_LABELS.filter(([k]) => !KEPT_COUNTS.includes(k)).reduce((s, [k]) => s + (c[k] ?? 0), 0);
 }
 
 export function archiveTiles(list: readonly PersonDataArchiveSummary[], now: Date = new Date()) {
@@ -57,6 +63,9 @@ const SECTION_LABELS: Record<string, string> = {
   smsSendLogs: 'SMS',
   telegramUserSendErrors: 'Помилки особистого акаунта',
   pendingReferralCodes: 'Коди запрошень',
+  rides: 'Поїздки з Маячком',
+  rideRewards: 'Бали за поїздки',
+  ridePayouts: 'Виплати за бали',
 };
 
 export interface PayloadSection {

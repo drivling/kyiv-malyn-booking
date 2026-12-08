@@ -3,6 +3,7 @@
  * синтетичні, вздовж справжньої лінії №11 Малина (`testkit.ts`); база — `transport-test-store.ts`.
  * «Два контейнери» — два застосунки над однією базою, кожен зі своїми `createRides` / `createRidesSettings`.
  */
+import { createHash } from 'crypto';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { PrismaClient } from '@prisma/client';
@@ -12,7 +13,8 @@ import { adminAuthToken } from '../middleware/require-admin';
 import { createTransportTestStore, type StoreRow, type TransportTestStore } from '../transport-test-store';
 import type { RideSummary, RideView } from './session';
 import { createRidesSettings, type RidesSettings } from './settings';
-import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides } from './store';
+import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides, type RidesDeps } from './store';
+import type { MetaEvent } from '../people/meta-capi';
 import { RideSim, kyiv, malynDataset, planOf, scheduledAt } from './testkit';
 import type { RideFix } from './track';
 
@@ -83,7 +85,7 @@ interface Container {
 interface World {
   store: TransportTestStore;
   clock: number;
-  container(): Promise<Container>;
+  container(extra?: Pick<RidesDeps, 'notifyAdmin' | 'metaSend'>): Promise<Container>;
   rows(): StoreRow[];
   fixes(): StoreRow[];
   positions(): StoreRow[];
@@ -111,11 +113,11 @@ function world(setting: Record<string, unknown> = {}): World {
   const w: World = {
     store,
     clock: kyiv('2026-12-08 08:00'),
-    async container() {
+    async container(extra = {}) {
       const hooks: Hooks = {};
       const prisma = hooked(store.prisma, hooks);
       const settings = createRidesSettings(prisma, { ttlMs: 0 });
-      const rides = createRides({ prisma, settings, loadDataset: async () => malynDataset(), cities: () => ['Malyn'] });
+      const rides = createRides({ prisma, settings, loadDataset: async () => malynDataset(), cities: () => ['Malyn'], ...extra });
       const app = await listenLocal(createApp({ prisma, adminPassword: ADMIN, now: () => new Date(w.clock), rides: { rides, settings } }));
       return { app, rides, settings, hooks };
     },
@@ -1116,5 +1118,159 @@ describe('ліміт стартів', () => {
     // а свою поїздку людина повертає й після цього
     const last = await request(c.app).post('/transport/rides').send(body('ride-0030-next')).expect(200);
     expect(last.body.ride).toMatchObject({ status: 'active' });
+  });
+});
+
+describe('бали (фаза 4)', () => {
+  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
+  /** Meta й адмін-чат — у масиви; подія в Meta йде без очікування, тож тест чекає мить */
+  function sinks() {
+    const meta: MetaEvent[] = [];
+    const alerts: string[] = [];
+    return {
+      meta,
+      alerts,
+      deps: {
+        metaSend: async (events: MetaEvent[]) => {
+          meta.push(...events);
+          return { sent: events.length };
+        },
+        notifyAdmin: async (html: string) => {
+          alerts.push(html);
+          return true;
+        },
+      },
+      settle: () => new Promise((r) => setTimeout(r, 20)),
+    };
+  }
+
+  it('поїздка людини з номером: бали й баланс у відповіді, подія в історії людини, `RideCompleted` у Meta один раз', async () => {
+    const w = world();
+    const io = sinks();
+    const c = await w.container(io.deps);
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    const last = views[views.length - 1];
+    expect(last).toMatchObject({ status: 'ended', stopsCounted: 6, reward: { status: 'credited', points: 2, balance: 2, payoutPoints: 10, payoutUah: 100 } });
+    // поки поїздка триває — нагороди у відповіді немає
+    expect(views[0].reward).toBeNull();
+
+    expect(w.store.tables.transportRideReward).toEqual([
+      expect.objectContaining({ cityCode: 'Malyn', rideId: ride.rideId, personId: TESTER.personId, day: '2026-12-08', slot: 1, status: 'credited', points: 2, stops: 6, tripKey: '2026-12-08|11-07' }),
+    ]);
+    const events = w.store.tables.peopleEvent;
+    expect(events).toEqual([
+      expect.objectContaining({
+        source: 'web',
+        kind: 'ride',
+        externalEventId: `ride:Malyn:${ride.rideId}`,
+        cityCode: 'Malyn',
+        placeType: 'stop',
+        placeId: 'st_0043',
+        detail: { route: '11/1', stops: 6, end: 'alighted', points: 2, reward: 'credited' },
+      }),
+    ]);
+    // подія в людини того самого браузера
+    expect(events[0].visitorId).toBe(1);
+
+    await io.settle();
+    expect(io.meta).toHaveLength(1);
+    expect(io.meta[0]).toMatchObject({ event_name: 'RideCompleted', event_id: `ride:Malyn:${ride.rideId}`, action_source: 'other', custom_data: {} });
+    expect(io.meta[0].user_data.ph).toEqual([sha(TESTER.phone)]);
+    expect(io.meta[0].user_data.external_id).toEqual([sha(TESTER.clientId)]);
+    // ні маршруту, ні зупинок, ні id браузера
+    expect(JSON.stringify(io.meta)).not.toMatch(/st_00|11\/1|tester-browser|"lat"/);
+    expect(io.alerts).toEqual([]);
+
+    // сторож чи повтор завершення нічого не задвоюють
+    await c.rides.finishFinalizing('Malyn', ride.rideId, new Date(w.clock));
+    await io.settle();
+    expect(w.store.tables.transportRideReward).toHaveLength(1);
+    expect(w.store.tables.peopleEvent).toHaveLength(1);
+    expect(io.meta).toHaveLength(1);
+
+    // повтор старту тієї самої поїздки (сторінка після перезавантаження) теж бачить нагороду
+    expect((await start(c)).ride.reward).toMatchObject({ status: 'credited', balance: 2 });
+    const cfg = (await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body;
+    expect(cfg).toMatchObject({ allowed: true, points: { balance: 2, todayCredited: 1 }, reward: { dailyLimit: 2, payoutPoints: 10, payoutUah: 100, tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }] } });
+  });
+
+  it('власник з адмін-токеном без номера: поїздка без балів, але в історії браузера є', async () => {
+    const w = world();
+    const io = sinks();
+    const c = await w.container(io.deps);
+    const t = trip();
+    w.clock = t.startAt;
+    const res = await request(c.app).post('/transport/rides').set(auth).send({ clientId: NOBODY, clientRideId: 'ride-0009-owner', routeId: '11', tripId: '11-07', stopId: 'st_0043', consent: true }).expect(201);
+    const views = await drive(w, c, { rideId: res.body.ride.rideId, secret: res.body.secret, ride: res.body.ride }, t.fixes);
+    expect(views[views.length - 1]).toMatchObject({ status: 'ended', stopsCounted: 6, reward: null });
+    expect(w.store.tables.transportRideReward).toEqual([]);
+    expect(w.store.tables.peopleEvent).toEqual([expect.objectContaining({ kind: 'ride', visitorId: 3, detail: { route: '11/1', stops: 6, end: 'alighted' } })]);
+    await io.settle();
+    expect(io.meta).toEqual([]);
+  });
+
+  it('поріг виплати: повідомлення власникові один раз; адмінка показує й позначає «Виплачено»', async () => {
+    const w = world({ reward: { payoutPoints: 2, payoutUah: 50 } });
+    const io = sinks();
+    const c = await w.container(io.deps);
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views[views.length - 1].reward).toMatchObject({ status: 'credited', points: 2, balance: 0, payoutPoints: 2, payoutUah: 50 });
+    await io.settle();
+    expect(io.alerts).toHaveLength(1);
+    expect(io.alerts[0]).toContain('2 балів — поповнити 50 ₴');
+    expect(io.alerts[0]).toContain('+380 67 111 22 33');
+
+    await request(c.app).get('/admin/transport/rides/rewards').expect(401);
+    const view = (await request(c.app).get('/admin/transport/rides/rewards').set(auth).expect(200)).body;
+    expect(view).toMatchObject({ cityCode: 'Malyn', budget: { used: 2, limit: 300 }, people: [{ personId: TESTER.personId, phone: TESTER.phone, balance: 0, due: 2, credited: 1 }] });
+    const payout = view.payouts[0];
+    expect(payout).toMatchObject({ status: 'due', points: 2, uah: 50, seq: 1, phone: TESTER.phone });
+    await request(c.app).post(`/admin/transport/rides/payouts/${payout.id}`).set(auth).send({ action: 'later' }).expect(400);
+    await request(c.app).post(`/admin/transport/rides/payouts/${payout.id}`).send({ action: 'paid' }).expect(401);
+    const paid = (await request(c.app).post(`/admin/transport/rides/payouts/${payout.id}`).set(auth).send({ action: 'paid', note: 'Київстар' }).expect(200)).body;
+    expect(paid.payout).toMatchObject({ status: 'paid', note: 'Київстар' });
+    await request(c.app).post(`/admin/transport/rides/payouts/${payout.id}`).set(auth).send({ action: 'paid' }).expect(409);
+    // список поїздок адмінки знає, що поїздка дала
+    const list = (await request(c.app).get('/admin/transport/rides').set(auth).expect(200)).body;
+    expect(list.rides[0].reward).toEqual({ status: 'credited', points: 2, voidReason: null });
+  });
+
+  it('анулювати бали поїздки й повернути; відключений номер: старт — 403 `blocked`, поїздка, що вже йшла, балів не дає', async () => {
+    const w = world();
+    const io = sinks();
+    const c = await w.container(io.deps);
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    await drive(w, c, ride, t.fixes);
+    await request(c.app).post(`/admin/transport/rides/${ride.rideId}/reward`).set(auth).send({ action: 'void', reason: 'їхав машиною' }).expect(200);
+    expect(w.store.tables.transportRideReward[0]).toMatchObject({ status: 'void', voidReason: 'їхав машиною' });
+    await request(c.app).post(`/admin/transport/rides/${ride.rideId}/reward`).set(auth).send({ action: 'void' }).expect(409);
+    expect((await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body.points).toEqual({ balance: 0, todayCredited: 0 });
+    await request(c.app).post(`/admin/transport/rides/${ride.rideId}/reward`).set(auth).send({ action: 'restore' }).expect(200);
+    expect(w.store.tables.transportRideReward[0]).toMatchObject({ status: 'credited', voidReason: null });
+
+    // друга поїздка: номер відключили, поки вона йшла
+    const t2 = trip(2);
+    const shift = t2.startAt + 3 * 3600_000 - t2.startAt;
+    w.clock = t.startAt + shift;
+    const second = await start(c, { clientRideId: 'ride-0002-bbbb' });
+    await request(c.app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true, testers: [TESTER.phone], blocked: [TESTER.phone] } }).expect(200);
+    const fixes = t2.fixes.map((f) => ({ ...f, t: f.t + shift }));
+    const views = await drive(w, c, second, fixes);
+    expect(views[views.length - 1].reward).toMatchObject({ status: 'blocked', points: 2, balance: 2 });
+    await io.settle();
+    // у Meta — лише перша поїздка
+    expect(io.meta).toHaveLength(1);
+    const cfg = (await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body;
+    expect(cfg).toMatchObject({ allowed: false, reason: 'blocked', points: null });
+    const denied = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0003-cccc', routeId: '11', consent: true }).expect(403);
+    expect(denied.body.reason).toBe('blocked');
   });
 });

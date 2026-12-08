@@ -177,6 +177,7 @@ describe('rideView', () => {
       nextStopId: null,
       trip: null,
       sendEverySec: 15,
+      reward: null,
     });
   });
 

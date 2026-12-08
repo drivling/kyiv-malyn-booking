@@ -6,6 +6,7 @@
 import type { Direction } from '../gtfs-stop-times';
 import { bindLeg, type BindStatus } from './bind';
 import type { RidesConfig } from './config';
+import type { RewardView } from './rewards';
 import { lastStopOf } from './estimate';
 import { chainStops, type RidePlan } from './plan';
 import { FIX_MAX_WAIT_MS, clockOffsetMs, correctFixTimes, matchRide, silentCutAt, type FixBatch, type KeptFix, type RideEndReason, type RideLeg, type RideMatch, type RidePhase } from './track';
@@ -318,10 +319,12 @@ export interface RideView {
   trip: { tripId: string; serviceDate: string; status: BindStatus } | null;
   /** як часто надсилати пакет, с */
   sendEverySec: number;
+  /** що поїздка дала в балах (фаза 4) — лише завершена поїздка людини з номером; інакше null */
+  reward: RewardView | null;
 }
 
-/** Що бачить браузер: без координат і без секрету */
-export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'session'>): RideView {
+/** Що бачить браузер: без координат і без секрету; `reward` — нагорода завершеної поїздки (rides/rewards.ts) */
+export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'session'>, reward: RewardView | null = null): RideView {
   const summary = (row.summary && typeof row.summary === 'object' ? row.summary : null) as RideSummary | null;
   const active = row.status === 'active';
   const lastLeg = summary?.legs[summary.legs.length - 1];
@@ -342,5 +345,6 @@ export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'se
     nextStopId: active ? (summary?.nextStopId ?? null) : null,
     trip,
     sendEverySec: cfg.session.sendEverySec,
+    reward: active ? null : reward,
   };
 }

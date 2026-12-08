@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.RIDE_CITIES_MAX = exports.RIDE_TESTERS_MAX = exports.DEFAULT_SESSION = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
+exports.REWARD_TIERS_MAX = exports.DEFAULT_RIDES_CONFIG = exports.RIDE_CITIES_MAX = exports.RIDE_BLOCKED_MAX = exports.RIDE_TESTERS_MAX = exports.DEFAULT_SESSION = exports.DEFAULT_REWARD = exports.DEFAULT_ESTIMATE = exports.DEFAULT_BIND = exports.DEFAULT_MATCH = void 0;
 exports.testerPhone = testerPhone;
 exports.parseRidesConfig = parseRidesConfig;
 exports.checkRidesSetting = checkRidesSetting;
@@ -63,7 +63,10 @@ exports.DEFAULT_REWARD = {
         { minStops: 6, points: 2 },
     ],
     dailyLimit: 2,
-    monthlyBudget: null,
+    monthlyBudget: 300,
+    payoutPoints: 10,
+    payoutUah: 100,
+    perTripLimit: 3,
 };
 exports.DEFAULT_SESSION = {
     sendEverySec: 15,
@@ -72,11 +75,13 @@ exports.DEFAULT_SESSION = {
     lateBatchSec: 600,
 };
 exports.RIDE_TESTERS_MAX = 50;
+exports.RIDE_BLOCKED_MAX = 500;
 exports.RIDE_CITIES_MAX = 20;
 exports.DEFAULT_RIDES_CONFIG = {
     enabled: false,
     access: 'testers',
     testers: [],
+    blocked: [],
     cities: ['Malyn'],
     session: exports.DEFAULT_SESSION,
     publicDelays: false,
@@ -178,22 +183,33 @@ function rewardTiers(raw) {
     }
     return tiers;
 }
+/** Цілі ключі нагороди: [від, до]; `nullable` — null означає «без межі» */
+const REWARD_INTS = {
+    dailyLimit: { min: 0, max: 50, nullable: false },
+    monthlyBudget: { min: 0, max: 1000000, nullable: true },
+    payoutPoints: { min: 1, max: 10000, nullable: false },
+    payoutUah: { min: 1, max: 100000, nullable: false },
+    perTripLimit: { min: 1, max: 100, nullable: true },
+};
+const rewardIntOk = (key, v) => {
+    const r = REWARD_INTS[key];
+    if (v === null)
+        return r.nullable;
+    return typeof v === 'number' && Number.isInteger(v) && v >= r.min && v <= r.max;
+};
 function reward(raw) {
     const src = obj(raw);
     const out = { ...exports.DEFAULT_REWARD, tiers: exports.DEFAULT_REWARD.tiers.map((t) => ({ ...t })) };
     const tiers = rewardTiers(src.tiers);
     if (tiers)
         out.tiers = tiers;
-    if (typeof src.dailyLimit === 'number' && Number.isInteger(src.dailyLimit) && src.dailyLimit >= 0 && src.dailyLimit <= 50)
-        out.dailyLimit = src.dailyLimit;
-    if (src.monthlyBudget === null)
-        out.monthlyBudget = null;
-    else if (typeof src.monthlyBudget === 'number' && Number.isInteger(src.monthlyBudget) && src.monthlyBudget >= 0 && src.monthlyBudget <= 1000000) {
-        out.monthlyBudget = src.monthlyBudget;
+    for (const key of Object.keys(REWARD_INTS)) {
+        if (key in src && rewardIntOk(key, src[key]))
+            out[key] = src[key];
     }
     return out;
 }
-/** Номер тестера: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
+/** Номер тестера чи відключеної людини: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
 function testerPhone(raw) {
     if (typeof raw !== 'string' && typeof raw !== 'number')
         return null;
@@ -202,8 +218,8 @@ function testerPhone(raw) {
         return `38${d}`;
     return /^380\d{9}$/.test(d) ? d : null;
 }
-function testers(raw) {
-    if (!Array.isArray(raw) || raw.length > exports.RIDE_TESTERS_MAX)
+function phones(raw, max) {
+    if (!Array.isArray(raw) || raw.length > max)
         return null;
     const out = [];
     for (const item of raw) {
@@ -258,7 +274,8 @@ function parseRidesConfig(raw) {
     return {
         enabled: src.enabled === true,
         access: isAccess(src.access) ? src.access : exports.DEFAULT_RIDES_CONFIG.access,
-        testers: testers(src.testers) ?? [...exports.DEFAULT_RIDES_CONFIG.testers],
+        testers: phones(src.testers, exports.RIDE_TESTERS_MAX) ?? [...exports.DEFAULT_RIDES_CONFIG.testers],
+        blocked: phones(src.blocked, exports.RIDE_BLOCKED_MAX) ?? [...exports.DEFAULT_RIDES_CONFIG.blocked],
         cities: cities(src.cities) ?? [...exports.DEFAULT_RIDES_CONFIG.cities],
         session: numbers(exports.DEFAULT_SESSION, SESSION_LIMITS, src.session),
         publicDelays: src.publicDelays === true,
@@ -308,7 +325,11 @@ function checkRidesSetting(raw) {
                 bad.push(key);
         }
         else if (key === 'testers') {
-            if (!testers(value))
+            if (!phones(value, exports.RIDE_TESTERS_MAX))
+                bad.push(key);
+        }
+        else if (key === 'blocked') {
+            if (!phones(value, exports.RIDE_BLOCKED_MAX))
                 bad.push(key);
         }
         else if (key === 'cities') {
@@ -332,14 +353,9 @@ function checkRidesSetting(raw) {
                     if (!rewardTiers(r.tiers))
                         bad.push('reward.tiers');
                 }
-                else if (sub === 'dailyLimit') {
-                    if (typeof r.dailyLimit !== 'number' || !Number.isInteger(r.dailyLimit) || r.dailyLimit < 0 || r.dailyLimit > 50)
-                        bad.push('reward.dailyLimit');
-                }
-                else if (sub === 'monthlyBudget') {
-                    const m = r.monthlyBudget;
-                    if (m !== null && (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 1000000))
-                        bad.push('reward.monthlyBudget');
+                else if (sub in REWARD_INTS) {
+                    if (!rewardIntOk(sub, r[sub]))
+                        bad.push(`reward.${sub}`);
                 }
                 else
                     bad.push(`reward.${sub}`);

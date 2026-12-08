@@ -20,7 +20,7 @@ function stub(rows: Rows, person: Record<string, unknown> | null) {
       // мінімальна фільтрація за where.personId / telegramUserId / senderPersonId / participantId
       const w = args.where ?? {};
       return all.filter((row) => {
-        for (const key of ['personId', 'telegramUserId', 'senderPersonId', 'participantId', 'referrerId', 'phoneNormalized']) {
+        for (const key of ['personId', 'telegramUserId', 'senderPersonId', 'participantId', 'referrerId', 'phoneNormalized', 'cityCode', 'source']) {
           if (key in w && typeof w[key] !== 'object' && row[key] !== w[key]) return false;
         }
         return true;
@@ -150,4 +150,34 @@ test('без Person, але з бронюванням за telegramUserId — ф
   assert.equal(data.bookings[0].driverName, null);
   assert.deepEqual(data.listings, []);
   assert.equal(data.lunch, null);
+});
+
+test('«Маячок»: поїздки з балами й треком телефона, виплати — лише свої; транспортні таблиці читаються з містом', async () => {
+  const ride = (id: number, personId: number) => ({
+    cityCode: 'Malyn', id, personId, routeNo: '11/1', startedAt: NOW, endedAt: NOW, endReason: 'alighted', stopsCounted: 6, boardStopId: 'st_0043',
+    summary: { boarding: { stopId: 'st_0043' }, lastStopId: 'st_0024' }, plan: { secret: 'план' }, secret: 'abc',
+  });
+  const { prisma } = stub(
+    {
+      transportRide: [ride(5, 42), ride(6, 99)],
+      transportRideReward: [{ cityCode: 'Malyn', rideId: 5, personId: 42, points: 2, status: 'credited' }],
+      transportRidePayout: [{ cityCode: 'Malyn', personId: 42, points: 10, uah: 100, status: 'due', createdAt: NOW, paidAt: null }],
+      transportVehiclePosition: [
+        { cityCode: 'Malyn', source: 'rider', rideId: 5, at: NOW, lat: 50.77, lng: 29.24 },
+        { cityCode: 'Malyn', source: 'feed', rideId: null, at: NOW, lat: 50.9, lng: 28.6 },
+      ],
+    },
+    PERSON,
+  );
+  const data = await collectPersonData(prisma, { telegramUserId: '123456789', now: NOW });
+  assert.ok(data);
+  assert.deepEqual(data.rides, [
+    {
+      id: 5, city: 'Malyn', route: '11/1', startedAt: NOW.toISOString(), endedAt: NOW.toISOString(), endReason: 'alighted', stops: 6,
+      fromStopId: 'st_0043', toStopId: 'st_0024', points: 2, reward: 'credited', track: [{ at: NOW.toISOString(), lat: 50.77, lng: 29.24 }],
+    },
+  ]);
+  assert.deepEqual(data.ridePayouts, [{ city: 'Malyn', points: 10, uah: 100, status: 'due', createdAt: NOW.toISOString(), paidAt: null }]);
+  // секрет і план поїздки у файл не йдуть
+  assert.doesNotMatch(JSON.stringify(data), /"secret"|план/);
 });

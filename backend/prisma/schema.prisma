@@ -1816,6 +1816,62 @@ model TransportRideFix {
   @@index([cityCode, receivedAt])
 }
 
+/// «Маячок», фаза 4 (src/rides/rewards.ts): що поїздка людини дала в балах — рядок на завершену поїздку людини з номером
+/// (власник з адмін-токеном без номера рядка не має). Рядок пишеться при завершенні, до `ended`, і більше не зникає —
+/// це журнал нарахувань. Ліміт «N зарахованих поїздок на людину за київську добу» тримає база: зарахована поїздка
+/// займає слот (людина, доба, номер), і дві поїздки, що завершуються одночасно в різних контейнерах, одного слота не візьмуть
+model TransportRideReward {
+  /// Місто датасету — TripPoint.code; кожен запит обмежується ним
+  cityCode   String    @default("Malyn")
+  id         Int       @id @default(autoincrement())
+  rideId     Int
+  /// Person.id (без зовнішнього ключа, як у TransportRide)
+  personId   Int
+  /// Київська доба старту поїздки (YYYY-MM-DD) і місяць (YYYY-MM) — для денного ліміту й місячного бюджету
+  day        String
+  month      String
+  /// Номер зарахованої поїздки за добу, 1…dailyLimit; null — бали не нараховано
+  slot       Int?
+  /// credited — нараховано; short — замало зупинок; daily — денний ліміт; budget — бюджет місяця вичерпано;
+  /// trip — межа оплачуваних поїздок на рейс; blocked — людину відключено; void — анульовано в адмінці
+  status     String
+  /// Бали за поїздку за рівнями (і в тих, кому не нараховано, — скільки було б); у баланс ідуть лише `credited`
+  points     Int       @default(0)
+  stops      Int
+  /// `<serviceDate>|<tripId>` рейсу найдовшого відрізка поїздки; null — поза графіком
+  tripKey    String?
+  voidedAt   DateTime?
+  voidReason String?
+  createdAt  DateTime  @default(now())
+
+  @@unique([cityCode, rideId])
+  @@unique([cityCode, personId, day, slot])
+  @@index([cityCode, personId])
+  @@index([cityCode, month, status])
+  @@index([cityCode, tripKey])
+}
+
+/// «Маячок», фаза 4: виплата за бали — поповнення мобільного вручну. Рядок `due` зʼявляється, коли баланс людини
+/// дійшов до порогу (і власникові йде повідомлення в адмін-чат); власник поповнює й позначає `paid`. `seq` — номер
+/// виплати людини в місті: дві поїздки, що одночасно перейшли поріг, не створять дві виплати за ті самі бали
+model TransportRidePayout {
+  /// Місто датасету — TripPoint.code; кожен запит обмежується ним
+  cityCode  String    @default("Malyn")
+  id        Int       @id @default(autoincrement())
+  personId  Int
+  seq       Int
+  points    Int
+  uah       Int
+  /// due — чекає поповнення; paid — поповнено; cancelled — скасовано (бали повертаються в баланс)
+  status    String    @default("due")
+  note      String?
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  @@unique([cityCode, personId, seq])
+  @@index([cityCode, status])
+}
+
 /// Єдина база людей (Docs/people.md): одна людина з усіх сервісів — сайт транспорту (анонімний id браузера з
 /// наклейок, реклами «Доведе», «Факту прибуття»), QR-меню й магазини LiveShop (cookie гостя), телефон. Номер людини — id.
 /// Підсумкові поля (first*, lastSeenAt, events, activeDays, sources, kinds, cities) перераховує people/store.ts з

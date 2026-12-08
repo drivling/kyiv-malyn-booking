@@ -26,6 +26,7 @@ const eltrain_sync_1 = require("./eltrain-sync");
 const lviv_gtfs_sync_1 = require("./lviv-gtfs-sync");
 const settings_2 = require("./rides/settings");
 const store_1 = require("./rides/store");
+const meta_capi_1 = require("./people/meta-capi");
 var create_app_2 = require("./create-app");
 Object.defineProperty(exports, "CODE_VERSION", { enumerable: true, get: function () { return create_app_2.CODE_VERSION; } });
 Object.defineProperty(exports, "createApp", { enumerable: true, get: function () { return create_app_2.createApp; } });
@@ -74,7 +75,14 @@ function main() {
     const lvivGtfsSync = (0, lviv_gtfs_sync_1.createLvivGtfsSync)(prisma, (0, lviv_gtfs_sync_1.defaultLvivGtfsSyncDeps)(telegram_1.sendAdminAlertHtml));
     // «Маячок» (Docs/transport-rides-roadmap.md): одні налаштування й одне сховище поїздок — для роутера й сторожа нижче
     const ridesSettings = (0, settings_2.createRidesSettings)(prisma);
-    const rides = (0, store_1.createRides)({ prisma, settings: ridesSettings, retentionDays: Number(process.env.TRANSPORT_GPS_RETENTION_DAYS ?? 30) });
+    // бали (фаза 4): людина дійшла до порогу виплати — повідомлення в адмін-чат; поїздка з балами — `RideCompleted` у Meta
+    const rides = (0, store_1.createRides)({
+        prisma,
+        settings: ridesSettings,
+        retentionDays: Number(process.env.TRANSPORT_GPS_RETENTION_DAYS ?? 30),
+        notifyAdmin: telegram_1.sendAdminAlertHtml,
+        metaSend: (0, meta_capi_1.metaSenderFromEnv)(),
+    });
     const app = (0, create_app_1.createApp)({ prisma, cityRoutes, dovedeSettings, cityCampaigns, zubastykPhones, lvivGtfsSync, rides: { rides, settings: ridesSettings }, ...(kyivGps ? { kyivGps } : {}) });
     // Журнал ревізій транспорту: порожній журнал при наявному датасеті → перший рядок із поточного стану (без diff)
     void (0, transport_revisions_1.ensureInitialTransportRevision)(prisma).then((row) => {

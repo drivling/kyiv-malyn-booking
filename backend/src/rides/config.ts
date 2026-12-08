@@ -110,8 +110,13 @@ export interface RideRewardConfig {
   tiers: RideRewardTier[];
   /** зарахованих поїздок на людину на київську добу */
   dailyLimit: number;
-  /** балів на місяць на всіх; null — без межі */
+  /** балів на місяць на всіх (у місті); null — без межі */
   monthlyBudget: number | null;
+  /** поріг виплати: стільки балів — поповнення мобільного на `payoutUah` гривень (рішення власника, 2026-12-08: 10 = 100 ₴) */
+  payoutPoints: number;
+  payoutUah: number;
+  /** зарахованих поїздок на один рейс (доба + рейс) на всіх; далі поїздки того рейсу балів не дають; null — без межі */
+  perTripLimit: number | null;
 }
 
 /** Коли рейс поза графіком стає видимим людям */
@@ -141,6 +146,8 @@ export interface RidesConfig {
   access: RideAccess;
   /** номери 380XXXXXXXXX, яким поїздки відкриті в режимі `testers` */
   testers: string[];
+  /** відключені номери 380XXXXXXXXX: поїздку не почнуть, а поїздка, що вже триває, балів не дасть */
+  blocked: string[];
   /** міста (TripPoint.code), де поїздки ввімкнено */
   cities: string[];
   session: RideSessionConfig;
@@ -210,7 +217,10 @@ export const DEFAULT_REWARD: RideRewardConfig = {
     { minStops: 6, points: 2 },
   ],
   dailyLimit: 2,
-  monthlyBudget: null,
+  monthlyBudget: 300,
+  payoutPoints: 10,
+  payoutUah: 100,
+  perTripLimit: 3,
 };
 
 export const DEFAULT_SESSION: RideSessionConfig = {
@@ -221,12 +231,14 @@ export const DEFAULT_SESSION: RideSessionConfig = {
 };
 
 export const RIDE_TESTERS_MAX = 50;
+export const RIDE_BLOCKED_MAX = 500;
 export const RIDE_CITIES_MAX = 20;
 
 export const DEFAULT_RIDES_CONFIG: RidesConfig = {
   enabled: false,
   access: 'testers',
   testers: [],
+  blocked: [],
   cities: ['Malyn'],
   session: DEFAULT_SESSION,
   publicDelays: false,
@@ -338,20 +350,33 @@ function rewardTiers(raw: unknown): RideRewardTier[] | null {
   return tiers;
 }
 
+/** Цілі ключі нагороди: [від, до]; `nullable` — null означає «без межі» */
+const REWARD_INTS: Record<'dailyLimit' | 'monthlyBudget' | 'payoutPoints' | 'payoutUah' | 'perTripLimit', { min: number; max: number; nullable: boolean }> = {
+  dailyLimit: { min: 0, max: 50, nullable: false },
+  monthlyBudget: { min: 0, max: 1_000_000, nullable: true },
+  payoutPoints: { min: 1, max: 10_000, nullable: false },
+  payoutUah: { min: 1, max: 100_000, nullable: false },
+  perTripLimit: { min: 1, max: 100, nullable: true },
+};
+
+const rewardIntOk = (key: keyof typeof REWARD_INTS, v: unknown): boolean => {
+  const r = REWARD_INTS[key];
+  if (v === null) return r.nullable;
+  return typeof v === 'number' && Number.isInteger(v) && v >= r.min && v <= r.max;
+};
+
 function reward(raw: unknown): RideRewardConfig {
   const src = obj(raw);
   const out: RideRewardConfig = { ...DEFAULT_REWARD, tiers: DEFAULT_REWARD.tiers.map((t) => ({ ...t })) };
   const tiers = rewardTiers(src.tiers);
   if (tiers) out.tiers = tiers;
-  if (typeof src.dailyLimit === 'number' && Number.isInteger(src.dailyLimit) && src.dailyLimit >= 0 && src.dailyLimit <= 50) out.dailyLimit = src.dailyLimit;
-  if (src.monthlyBudget === null) out.monthlyBudget = null;
-  else if (typeof src.monthlyBudget === 'number' && Number.isInteger(src.monthlyBudget) && src.monthlyBudget >= 0 && src.monthlyBudget <= 1_000_000) {
-    out.monthlyBudget = src.monthlyBudget;
+  for (const key of Object.keys(REWARD_INTS) as Array<keyof typeof REWARD_INTS>) {
+    if (key in src && rewardIntOk(key, src[key])) (out as unknown as Record<string, unknown>)[key] = src[key];
   }
   return out;
 }
 
-/** Номер тестера: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
+/** Номер тестера чи відключеної людини: «067 123 45 67», «+380 67 123-45-67», 380671234567 → 380671234567; інше — null */
 export function testerPhone(raw: unknown): string | null {
   if (typeof raw !== 'string' && typeof raw !== 'number') return null;
   const d = String(raw).replace(/\D/g, '');
@@ -359,8 +384,8 @@ export function testerPhone(raw: unknown): string | null {
   return /^380\d{9}$/.test(d) ? d : null;
 }
 
-function testers(raw: unknown): string[] | null {
-  if (!Array.isArray(raw) || raw.length > RIDE_TESTERS_MAX) return null;
+function phones(raw: unknown, max: number): string[] | null {
+  if (!Array.isArray(raw) || raw.length > max) return null;
   const out: string[] = [];
   for (const item of raw) {
     const phone = testerPhone(item);
@@ -409,7 +434,8 @@ export function parseRidesConfig(raw: unknown): RidesConfig {
   return {
     enabled: src.enabled === true,
     access: isAccess(src.access) ? src.access : DEFAULT_RIDES_CONFIG.access,
-    testers: testers(src.testers) ?? [...DEFAULT_RIDES_CONFIG.testers],
+    testers: phones(src.testers, RIDE_TESTERS_MAX) ?? [...DEFAULT_RIDES_CONFIG.testers],
+    blocked: phones(src.blocked, RIDE_BLOCKED_MAX) ?? [...DEFAULT_RIDES_CONFIG.blocked],
     cities: cities(src.cities) ?? [...DEFAULT_RIDES_CONFIG.cities],
     session: numbers(DEFAULT_SESSION, SESSION_LIMITS, src.session),
     publicDelays: src.publicDelays === true,
@@ -451,7 +477,9 @@ export function checkRidesSetting(raw: unknown): string[] {
     } else if (key === 'unscheduledConfidence') {
       if (!isConfidence(value)) bad.push(key);
     } else if (key === 'testers') {
-      if (!testers(value)) bad.push(key);
+      if (!phones(value, RIDE_TESTERS_MAX)) bad.push(key);
+    } else if (key === 'blocked') {
+      if (!phones(value, RIDE_BLOCKED_MAX)) bad.push(key);
     } else if (key === 'cities') {
       if (!cities(value)) bad.push(key);
     } else if (key === 'session') bad.push(...badNumbers(key, SESSION_LIMITS, value));
@@ -464,11 +492,8 @@ export function checkRidesSetting(raw: unknown): string[] {
       for (const sub of Object.keys(r)) {
         if (sub === 'tiers') {
           if (!rewardTiers(r.tiers)) bad.push('reward.tiers');
-        } else if (sub === 'dailyLimit') {
-          if (typeof r.dailyLimit !== 'number' || !Number.isInteger(r.dailyLimit) || r.dailyLimit < 0 || r.dailyLimit > 50) bad.push('reward.dailyLimit');
-        } else if (sub === 'monthlyBudget') {
-          const m = r.monthlyBudget;
-          if (m !== null && (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 1_000_000)) bad.push('reward.monthlyBudget');
+        } else if (sub in REWARD_INTS) {
+          if (!rewardIntOk(sub as keyof typeof REWARD_INTS, r[sub])) bad.push(`reward.${sub}`);
         } else bad.push(`reward.${sub}`);
       }
     } else bad.push(key);

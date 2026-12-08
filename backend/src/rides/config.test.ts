@@ -22,7 +22,15 @@ describe('parseRidesConfig', () => {
     expect(DEFAULT_MATCH).toMatchObject({ maxGapSec: 180, stallSec: 600, terminalStallSec: 1200, silentSec: 300, noBoardingSec: 1800, keepEverySec: 15 });
     expect(DEFAULT_BIND).toMatchObject({ lateMaxMin: 25, lateHeadwayShare: 0.6, earlyBaseMin: 3, earlyMaxMin: 8, earlyCostFactor: 3, pickedBonusMin: 4, confidentGapMin: 8 });
     expect(DEFAULT_ESTIMATE).toEqual({ delayMinSec: -300, delayMaxSec: 1800, liveSec: 90, recentSec: 900 });
-    expect(DEFAULT_REWARD).toEqual({ tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }], dailyLimit: 2, monthlyBudget: null });
+    // рішення власника (2026-12-07, 2026-12-08): 3–5 зупинок — 1 бал, 6+ — 2; до 2 поїздок на добу; 10 балів = 100 ₴, бюджет 3000 ₴
+    expect(DEFAULT_REWARD).toEqual({
+      tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }],
+      dailyLimit: 2,
+      monthlyBudget: 300,
+      payoutPoints: 10,
+      payoutUah: 100,
+      perTripLimit: 3,
+    });
   });
 
   it('перемикачі вмикає лише true', () => {
@@ -52,10 +60,13 @@ describe('parseRidesConfig', () => {
 
   it('рівні балів: упорядковуються; зіпсовані — типові', () => {
     const tiers = [{ minStops: 8, points: 3 }, { minStops: 2, points: 1 }];
-    expect(parseRidesConfig({ reward: { tiers, dailyLimit: 3, monthlyBudget: 500 } }).reward).toEqual({
+    expect(parseRidesConfig({ reward: { tiers, dailyLimit: 3, monthlyBudget: 500, payoutPoints: 20, payoutUah: 150, perTripLimit: null } }).reward).toEqual({
       tiers: [{ minStops: 2, points: 1 }, { minStops: 8, points: 3 }],
       dailyLimit: 3,
       monthlyBudget: 500,
+      payoutPoints: 20,
+      payoutUah: 150,
+      perTripLimit: null,
     });
     const bad = [
       [],
@@ -67,8 +78,9 @@ describe('parseRidesConfig', () => {
       'x',
     ];
     for (const value of bad) expect(parseRidesConfig({ reward: { tiers: value } }).reward.tiers).toEqual(DEFAULT_REWARD.tiers);
-    expect(parseRidesConfig({ reward: { dailyLimit: -1, monthlyBudget: 1.5 } }).reward).toEqual(DEFAULT_REWARD);
+    expect(parseRidesConfig({ reward: { dailyLimit: -1, monthlyBudget: 1.5, payoutPoints: 0, payoutUah: null, perTripLimit: 0 } }).reward).toEqual(DEFAULT_REWARD);
     expect(parseRidesConfig({ reward: { monthlyBudget: 0 } }).reward.monthlyBudget).toBe(0);
+    expect(parseRidesConfig({ reward: { monthlyBudget: null } }).reward.monthlyBudget).toBeNull();
   });
 
   it('результат — копія: правка не зачіпає типові', () => {
@@ -97,6 +109,14 @@ describe('доступ і сесія (фаза 2а)', () => {
     expect(parseRidesConfig({ testers: ['0671112233', 'мій номер'] }).testers).toEqual([]);
     expect(parseRidesConfig({ testers: '0671112233' }).testers).toEqual([]);
     expect(parseRidesConfig({ testers: Array.from({ length: 51 }, (_, i) => `38067${String(i).padStart(7, '0')}`) }).testers).toEqual([]);
+  });
+
+  it('відключені номери (фаза 4): той самий запис, що в тестерів; типово порожньо', () => {
+    expect(DEFAULT_RIDES_CONFIG.blocked).toEqual([]);
+    expect(parseRidesConfig({ blocked: ['067 111 22 33', '380671112233'] }).blocked).toEqual(['380671112233']);
+    expect(parseRidesConfig({ blocked: ['067', '380671112233'] }).blocked).toEqual([]);
+    expect(checkRidesSetting({ blocked: ['0671112233'] })).toEqual([]);
+    expect(checkRidesSetting({ blocked: 'x' })).toEqual(['blocked']);
   });
 
   it('режим доступу, міста й числа сесії — у межах; інакше типові', () => {
@@ -143,7 +163,7 @@ describe('checkRidesSetting', () => {
         match: { silentSec: 240 },
         bind: { lateMaxMin: 30 },
         estimate: { liveSec: 120 },
-        reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, monthlyBudget: null },
+        reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, monthlyBudget: null, payoutPoints: 10, payoutUah: 100, perTripLimit: null },
       }),
     ).toEqual([]);
   });
@@ -162,10 +182,27 @@ describe('checkRidesSetting', () => {
         session: { maxFixes: 5, extra: 1 },
         match: { silentSec: '300' },
         bind: [],
-        reward: { tiers: [], dailyLimit: 2.5, monthlyBudget: -1, bonus: 1 },
+        reward: { tiers: [], dailyLimit: 2.5, monthlyBudget: -1, payoutPoints: null, perTripLimit: 0, bonus: 1 },
         future: true,
       }),
-    ).toEqual(['enabled', 'access', 'testers', 'cities', 'unscheduledConfidence', 'session.maxFixes', 'session.extra', 'match.silentSec', 'bind', 'reward.tiers', 'reward.dailyLimit', 'reward.monthlyBudget', 'reward.bonus', 'future']);
+    ).toEqual([
+      'enabled',
+      'access',
+      'testers',
+      'cities',
+      'unscheduledConfidence',
+      'session.maxFixes',
+      'session.extra',
+      'match.silentSec',
+      'bind',
+      'reward.tiers',
+      'reward.dailyLimit',
+      'reward.monthlyBudget',
+      'reward.payoutPoints',
+      'reward.perTripLimit',
+      'reward.bonus',
+      'future',
+    ]);
   });
 });
 

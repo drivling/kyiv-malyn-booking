@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.archivePersonData = archivePersonData;
+const person_erase_1 = require("./person-erase");
+const site_domains_1 = require("./site-domains");
 /**
  * Знімок + очищення. Повертає null, якщо персони немає.
  *
@@ -53,6 +55,14 @@ async function archivePersonData(prisma, opts) {
                 ],
             },
         });
+        // «Маячок»: поїздки (без плану й треку — лише підсумок), бали й виплати, по кожному місту
+        const cities = (0, site_domains_1.transportCityCodes)();
+        const rides = (await Promise.all(cities.map((cityCode) => tx.transportRide.findMany({
+            where: { cityCode, personId: id },
+            select: { cityCode: true, id: true, routeNo: true, boardStopId: true, startedAt: true, endedAt: true, endReason: true, stopsCounted: true, consentVersion: true, summary: true },
+        })))).flat();
+        const rideRewards = (await Promise.all(cities.map((cityCode) => tx.transportRideReward.findMany({ where: { cityCode, personId: id } })))).flat();
+        const ridePayouts = (await Promise.all(cities.map((cityCode) => tx.transportRidePayout.findMany({ where: { cityCode, personId: id } })))).flat();
         // ---------- 2. ЗНІМОК ----------
         // Prisma.InputJsonValue не приймає Date — прогін через JSON робить з них ISO-рядки.
         const payload = JSON.parse(JSON.stringify({
@@ -70,6 +80,9 @@ async function archivePersonData(prisma, opts) {
             smsSendLogs,
             telegramUserSendErrors,
             pendingReferralCodes,
+            rides,
+            rideRewards,
+            ridePayouts,
         }));
         // ---------- 3. ВИДАЛЕННЯ: діти → батьки ----------
         // 3a. Гроші. Виплачені нарахування лишаються в робочій таблиці, щоб звіт
@@ -137,6 +150,9 @@ async function archivePersonData(prisma, opts) {
                 where: { id: { in: pendingReferralCodes.map((c) => c.id) } },
             });
         }
+        // 3d. «Маячок»: трек телефона геть, поїздки без людини (розкладу лишається час проїзду зупинок), виплата, що
+        //     чекала, — скасована; бали — в обліку, як виплачені нарахування рефералки.
+        const detached = await (0, person_erase_1.detachPersonRides)(tx, id, `Дані заархівовано: ${reason}`);
         // ---------- 4. PERSON: вичистити, НЕ видаляти ----------
         const now = new Date();
         await tx.person.update({
@@ -172,6 +188,9 @@ async function archivePersonData(prisma, opts) {
             smsSendLogs: smsSendLogs.length,
             telegramUserSendErrors: telegramUserSendErrors.length,
             pendingReferralCodes: pendingReferralCodes.length,
+            rides: detached.rides,
+            ridePositions: detached.positions,
+            ridePayoutsCancelled: detached.payoutsCancelled,
         };
         // Архів пишемо в тій самій транзакції: якщо видалення впаде, знімок теж відкотиться.
         const archive = await tx.personDataArchive.create({

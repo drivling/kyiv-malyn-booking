@@ -61,6 +61,8 @@ function korostenRows(): Record<string, StoreRow[]> {
     transportVehiclePosition: [{ cityCode, id: 9001, vehicleId: '863071012345678', plate: 'АМ 2298 ЕК', routeNo: '2Б', at: new Date('2026-11-17T07:59:45Z'), lat: 50.96, lng: 28.65, speed: 0, satellites: 9, createdAt: new Date() }],
     transportRide: [{ cityCode, id: 9001, clientId: 'kkkk-1111-kkkk', clientRideId: 'ride-9001-kkkk', personId: null, secret: 'c'.repeat(32), routeId: 'k1', routeNo: '1', plan: {}, consentVersion: 'rides-2026-12', status: 'active', phase: 'waiting', startedAt: new Date(), version: 0, fixCount: 1, stopsCounted: 0 }],
     transportRideFix: [{ cityCode, id: 9001, rideId: 9001, deviceAt: new Date(), lat: 50.95, lng: 28.64, accuracy: 6, sentAt: null, receivedAt: new Date() }],
+    transportRideReward: [{ cityCode, id: 9001, rideId: 9000, personId: 77, day: '2026-12-08', month: '2026-12', slot: 1, status: 'credited', points: 10, stops: 7, tripKey: null }],
+    transportRidePayout: [{ cityCode, id: 9001, personId: 77, seq: 1, points: 10, uah: 100, status: 'due', createdAt: new Date() }],
   };
 }
 

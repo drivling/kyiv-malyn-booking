@@ -10,6 +10,9 @@ describe('archiveText', () => {
     expect(countTags({ bookings: 2, viberListings: 0, smsSendLogs: 4 })).toEqual(['бронювань 2', 'SMS 4']);
     expect(countTags(null)).toEqual([]);
     expect(removedTotal({ bookings: 2, viberListings: 1, referralRewardsKeptPaid: 3 })).toBe(3);
+    // поїздки «Маячка» лише знеособлено, виплати скасовано — не «прибрано»; точки треку — прибрано
+    expect(removedTotal({ bookings: 1, rides: 4, ridePositions: 90, ridePayoutsCancelled: 1 })).toBe(91);
+    expect(countTags({ rides: 4, ridePositions: 90 })).toEqual(['поїздок Маячка знеособлено 4', 'точок треку 90']);
   });
 
   it('плитки рахують знімки, свіжі, прибране й збережене', () => {
