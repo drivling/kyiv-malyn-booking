@@ -587,6 +587,10 @@
   margin-top: 0;
 }
 
+.ride__nowrap {
+  white-space: nowrap;
+}
+
 /* ── Кнопки: унизу під великим пальцем, тримаються низу екрана ── */
 .ride__actions {
   position: sticky;
@@ -729,6 +733,24 @@
   to {
     opacity: 0.85;
     transform: translateY(-50%) rotate(-9deg) scale(1);
+  }
+}
+
+/* Планшет і компʼютер (так їздять хіба тестери): колонка посередині екрана, кнопки одразу під карткою, а не
+   внизу порожнього поля */
+@media (min-width: 700px) {
+  .ride__card {
+    justify-content: center;
+    padding-bottom: 32px;
+  }
+  .ride__status,
+  .ride__actions {
+    margin-top: 0;
+  }
+  .ride__actions {
+    position: static;
+    padding-bottom: 0;
+    background: none;
   }
 }
 

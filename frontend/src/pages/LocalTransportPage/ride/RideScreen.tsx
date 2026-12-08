@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
@@ -111,6 +111,24 @@ function useBackGuard(active: boolean, onBack: () => void): void {
   }, [active]);
 }
 
+/**
+ * Тире не переноситься на початок рядка: слово перед ним і саме тире тримаються разом («вийшли —»). Текст і назва
+ * заголовка для читача екрана не міняються — лише обгортка без переносу.
+ */
+function keepDash(text: string): ReactNode {
+  const at = text.indexOf(' — ');
+  if (at < 0) return text;
+  const head = text.slice(0, at);
+  const cut = head.lastIndexOf(' ') + 1;
+  return (
+    <>
+      {head.slice(0, cut)}
+      <span className="ride__nowrap">{head.slice(cut)} —</span>
+      {keepDash(text.slice(at + 2))}
+    </>
+  );
+}
+
 /** Найбільше клітинок компостера на корінці: поріг зупинок більший — решту каже текст */
 const PUNCH_SLOTS_MAX = 6;
 
@@ -213,7 +231,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
       </span>
       <div className="ride__heading">
         <h2 id={titleId} ref={title} tabIndex={-1} className="ride__title">
-          {text}
+          {keepDash(text)}
         </h2>
         {withDestination && route.destination ? <p className="ride__dest">→ {route.destination}</p> : null}
       </div>

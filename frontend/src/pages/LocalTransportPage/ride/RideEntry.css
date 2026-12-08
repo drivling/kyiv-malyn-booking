@@ -1,77 +1,224 @@
-/* «Маячок» на табло (RideEntry.tsx): кнопка «Я їду цим» під карткою рейсу і рядок «Сідаєте в інший автобус?» */
+/*
+ * «Маячок» на табло (RideEntry.tsx) — мовою «Доведе», як і сам екран поїздки (RideScreen.css):
+ * - «Я їду цим» — відривний корінець картки рейсу: перфорація, вирізи по краях, маячок, що пульсує, і стрілка;
+ * - «Сідаєте в інший автобус?» — паперова картка з табличками маршрутів, як за склом автобуса.
+ */
+
+/* картка рейсу з корінцем — без нижньої рамки й заокруглень: корінець продовжує її, а перфорацію малює він сам.
+   Половинки вирізів — і в картці, і в корінці, тож разом це кружечок, крізь який видно сторінку */
+.lt-board-cards > li:has(> .lt-ride-btn) > .lt-board-card {
+  border-bottom: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  -webkit-mask:
+    radial-gradient(circle at 0 100%, transparent 7px, #000 7.5px) left bottom / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 100%, transparent 7px, #000 7.5px) right bottom / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle at 0 100%, transparent 7px, #000 7.5px) left bottom / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 100%, transparent 7px, #000 7.5px) right bottom / 51% 100% no-repeat;
+}
+
 .lt-ride-btn {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  min-height: 44px;
-  margin-top: 6px;
-  padding: 8px 14px;
-  border: 2px solid var(--lt-accent, #00aff5);
-  border-radius: var(--lt-radius-sm, 12px);
-  background: var(--lt-accent-light, rgba(0, 175, 245, 0.12));
+  min-height: 48px;
+  margin: 0;
+  padding: 9px 12px 9px 16px;
+  border: 1px solid var(--lt-border, #dde3e6);
+  border-top: 2px dashed var(--lt-border, #dde3e6);
+  border-radius: 0 0 var(--lt-radius-sm, 12px) var(--lt-radius-sm, 12px);
+  background:
+    linear-gradient(to bottom, rgba(5, 71, 82, 0.055), rgba(5, 71, 82, 0.015) 70%),
+    #fbfdfd;
   color: var(--lt-text, #054752);
   font: inherit;
   font-size: var(--lt-fs-md, 1rem);
   font-weight: 700;
+  text-align: left;
   cursor: pointer;
+  /* вирізи по краях перфорації: крізь них видно сторінку, хоч який у неї фон */
+  -webkit-mask:
+    radial-gradient(circle at 0 0, transparent 7px, #000 7.5px) left top / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 0, transparent 7px, #000 7.5px) right top / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle at 0 0, transparent 7px, #000 7.5px) left top / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 0, transparent 7px, #000 7.5px) right top / 51% 100% no-repeat;
+  transition: background-color 0.15s;
+}
+/* під найближчим рейсом корінець продовжує зелену смугу картки */
+.lt-board-cards > li:has(> .lt-board-card--next) > .lt-ride-btn {
+  border-left-color: var(--lt-origin, #0fa573);
+  border-right-color: var(--lt-origin, #0fa573);
+  border-bottom-color: var(--lt-origin, #0fa573);
+  box-shadow: inset 3px 0 0 var(--lt-origin, #0fa573);
 }
 .lt-ride-btn:hover {
-  background: rgba(0, 175, 245, 0.2);
+  background:
+    linear-gradient(to bottom, rgba(0, 175, 245, 0.1), rgba(0, 175, 245, 0.04) 70%),
+    #fbfdfd;
 }
-.lt-ride-btn:focus-visible,
-.lt-ride-other__route:focus-visible {
-  outline: 3px solid rgba(0, 175, 245, 0.5);
-  outline-offset: 2px;
+.lt-ride-btn:focus-visible {
+  outline: none;
+  background:
+    linear-gradient(to bottom, rgba(0, 175, 245, 0.16), rgba(0, 175, 245, 0.06) 70%),
+    #fbfdfd;
 }
-.lt-ride-btn__dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--lt-accent, #00aff5);
+.lt-ride-btn:focus-visible .lt-ride-btn__go {
+  box-shadow: 0 0 0 3px rgba(0, 175, 245, 0.55);
 }
 
+/* маячок: крапка бренду з білим обідком; під найближчим рейсом — ще й хвиля */
+.lt-ride-btn__dot {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid #fff;
+  border-radius: 50%;
+  background: var(--lt-accent, #00aff5);
+  box-shadow: 0 1px 3px rgba(5, 71, 82, 0.35);
+}
+.lt-ride-btn__dot::after {
+  content: '';
+  position: absolute;
+  inset: -2.5px;
+  z-index: -1;
+  border-radius: 50%;
+  background: var(--lt-accent, #00aff5);
+  opacity: 0;
+}
+.lt-board-cards > li:has(> .lt-board-card--next) .lt-ride-btn__dot::after {
+  animation: lt-ride-ping 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) 0.6s infinite;
+}
+.lt-ride-btn__text {
+  flex: 1;
+  min-width: 0;
+}
+.lt-ride-btn__tag {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--lt-text-muted, #708c91);
+}
+.lt-ride-btn__go {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  color: #fff;
+  background:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 55%),
+    var(--lt-text, #054752);
+  box-shadow: 0 2px 5px rgba(5, 71, 82, 0.28);
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* ── «Сідаєте в інший автобус?»: паперова картка з табличками маршрутів ── */
 .lt-ride-other {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
+  display: grid;
+  gap: 4px 12px;
   margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px dashed var(--lt-border, #dde3e6);
-  border-radius: var(--lt-radius-sm, 12px);
+  padding: 12px 14px 14px;
+  border: 1px solid var(--lt-border, #dde3e6);
+  border-radius: 16px;
+  background:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0) 40px),
+    linear-gradient(to bottom, rgba(5, 71, 82, 0.03), rgba(5, 71, 82, 0.01)),
+    #fbfdfd;
+  box-shadow: 0 2px 12px rgba(5, 71, 82, 0.06);
 }
 .lt-ride-other__title {
   margin: 0;
-  font-size: var(--lt-fs-base, 0.875rem);
-  font-weight: 600;
+  font-size: var(--lt-fs-md, 1rem);
+  font-weight: 700;
   color: var(--lt-text, #054752);
+}
+.lt-ride-other__hint {
+  margin: 0;
+  font-size: var(--lt-fs-sm, 0.8125rem);
+  line-height: 1.35;
+  color: var(--lt-text-muted, #708c91);
 }
 .lt-ride-other__routes {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 0;
+  gap: 10px 12px;
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
 }
+/* табличка за склом автобуса: світлий пластик у темній рамці, смуга кольору маршруту знизу */
 .lt-ride-other__route {
-  min-width: 48px;
-  min-height: 40px;
-  padding: 6px 12px;
-  border: 2px solid var(--lt-route-color, var(--lt-accent, #00aff5));
-  border-radius: 999px;
-  background: var(--lt-route-color, var(--lt-accent, #00aff5));
-  color: var(--lt-route-fg, #fff);
+  display: grid;
+  place-items: center;
+  min-width: 62px;
+  min-height: 48px;
+  padding: 4px 12px 9px;
+  border: 2px solid #1b2a2f;
+  border-radius: 8px;
+  color: #10201f;
+  background:
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.07)),
+    #fdf6d8;
+  box-shadow:
+    inset 0 -6px 0 var(--lt-route-color, var(--lt-accent, #00aff5)),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.6),
+    0 2px 5px rgba(5, 71, 82, 0.22);
   font: inherit;
-  font-size: var(--lt-fs-base, 0.875rem);
-  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.05;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transform: rotate(-1.5deg);
+  transition: transform 0.15s;
+}
+.lt-ride-other__routes li:nth-child(even) .lt-ride-other__route {
+  transform: rotate(1deg);
+}
+.lt-ride-other__route:hover,
+.lt-ride-other__routes li:nth-child(even) .lt-ride-other__route:hover {
+  transform: translateY(-2px) rotate(0deg);
+}
+.lt-ride-other__route:focus-visible {
+  outline: 3px solid rgba(0, 175, 245, 0.55);
+  outline-offset: 3px;
 }
 
 .lt-ride-note {
   margin: 10px 0 0;
   font-size: var(--lt-fs-sm, 0.75rem);
   color: var(--lt-text-muted, #708c91);
+}
+
+@keyframes lt-ride-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.5;
+  }
+  70%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lt-board-cards > li:has(> .lt-board-card--next) .lt-ride-btn__dot::after {
+    animation: none;
+  }
+  .lt-ride-other__route,
+  .lt-ride-other__routes li:nth-child(even) .lt-ride-other__route,
+  .lt-ride-other__route:hover {
+    transition: none;
+  }
 }

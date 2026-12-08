@@ -908,13 +908,17 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates).
   The page (phase 2б, `frontend/src/pages/LocalTransportPage/ride/`): on the stop board a card of today within −15…+10 min
   of its time gets «Я їду цим» and under the cards «Сідаєте в інший автобус?» lists the stop's routes (a ride without
-  `tripId`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`). Only a browser the server allows sees them, and an
+  `tripId`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`); both are drawn like the ride screen (`RideEntry.css`:
+  the button is a tear-off stub of the card with notches and a beacon, the routes are bus-window signs). Only a browser the server allows sees them, and an
   ordinary visitor never asks: `rideAccess.ts` calls `GET /transport/rides/config` only with a local hint (phone left —
   `hasLeftPhone()` in `promo/boardPromo.ts`, an admin token, a stored ride, or `?ride=1` on the board address, remembered
   in `transport-ride-tester:v1`, `?ride=0` clears it; with that flag a refusal is explained under the cards). `RideScreen.tsx`
   is a lazy full-screen portal: consent → «Чекаємо автобус» → «Їдемо» (next stop, a window of the line, «N зупинок з M»,
   GPS and network state) → summary; Esc never ends a running ride; the screen stays on (`utils/screenAwake.ts`, shared
-  with the sticker wall). `rideTracker.ts` has no React and no globals (geolocation, API, clock, storage injected; the
+  with the sticker wall). It is drawn in «Доведе»'s visual language (`RideScreen.css` borrows its tokens, paper card,
+  enamel plate and deal animation — the reference for the planned site-wide UI refactor): a bus-window route sign, one
+  card per ride with the plate «Наступна зупинка», the line in the route colour with a pulsing beacon «автобус тут»
+  (colour = GPS state) and a talon stub whose punch cells are the counted stops (stamp «зараховано» at `minStops`). `rideTracker.ts` has no React and no globals (geolocation, API, clock, storage injected; the
   screen calls `tick()` every second): a fix at most every 3 s, a tab-only buffer in `sessionStorage`
   (`transport-ride-buf:v1`), batches ≤ 240 oldest first every `sendEverySec`, a backlog sent back to back; network / 5xx /
   404 = retry (five 404s in a row = the ride is gone), 400 drops the batch; an empty batch once a minute only to learn

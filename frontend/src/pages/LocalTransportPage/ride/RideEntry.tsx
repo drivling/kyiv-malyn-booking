@@ -1,8 +1,9 @@
 /**
  * «Маячок» на табло зупинки (Docs/transport-rides-roadmap.md, фаза 2б): вхід у поїздку. Стан — useRideEntry.ts.
  *
- * - `RideCardButton` — «Я їду цим» під карткою найближчого рейсу (`inRideWindow`).
- * - `RideOtherBus` — «Сідаєте в інший автобус?»: поїздка маршрутом без рейсу з розкладу.
+ * - `RideCardButton` — «Я їду цим» під карткою рейсу у вікні `inRideWindow`: відривний корінець картки з маячком.
+ * - `RideOtherBus` — «Сідаєте в інший автобус?»: поїздка маршрутом без рейсу з розкладу; маршрути — таблички, як за
+ *   склом автобуса. Вигляд — мовою «Доведе», як і екран поїздки (RideEntry.css).
  * - `RideScreenHost` — сам екран окремим чанком: звичайний відвідувач його коду не завантажує.
  */
 import { Suspense, lazy } from 'react';
@@ -20,7 +21,9 @@ export function RideCardButton({ routeId, onClick }: { routeId: string; onClick:
   return (
     <button type="button" className="lt-ride-btn" onClick={onClick} aria-label={`Я їду цим автобусом, маршрут ${routeNo(routeId)}`}>
       <span className="lt-ride-btn__dot" aria-hidden />
-      Я їду цим
+      <span className="lt-ride-btn__text">Я їду цим</span>
+      <span className="lt-ride-btn__tag" aria-hidden>Маячок</span>
+      <span className="lt-ride-btn__go" aria-hidden>→</span>
     </button>
   );
 }
@@ -31,6 +34,7 @@ export function RideOtherBus({ routeIds, onPick }: { routeIds: readonly string[]
   return (
     <div className="lt-ride-other">
       <p className="lt-ride-other__title">Сідаєте в інший автобус?</p>
+      <p className="lt-ride-other__hint">Автобуса немає серед карток? Оберіть номер маршруту.</p>
       <ul className="lt-ride-other__routes">
         {routeIds.map((id) => (
           <li key={id}>
