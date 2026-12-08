@@ -77,15 +77,16 @@ function createRideRewards(prisma) {
      * Баланс дійшов до порогу — виплата `due` (одна на виклик); у гонці другий бачить меншу решту й не створює.
      * Спершу номер останньої виплати, потім баланс: виплата, записана між ними, впреться в той самий `seq` (P2002 → ще
      * раз), а записана раніше вже є в балансі. Навпаки (баланс, потім номер) дві поїздки створили б дві виплати.
+     * `rideId` — поїздка, чиє нарахування дотягло до порогу: за ним підсумок поїздки обіцяє поповнення (`payoutOf`).
      */
-    async function maybePayout(cityCode, personId, cfg) {
+    async function maybePayout(cityCode, personId, rideId, cfg) {
         for (let attempt = 0; attempt < 4; attempt++) {
             const last = await prisma.transportRidePayout.findFirst({ where: { cityCode, personId }, orderBy: { seq: 'desc' }, select: { seq: true } });
             if ((await balanceOf(cityCode, personId)) < cfg.payoutPoints)
                 return null;
             try {
                 return await prisma.transportRidePayout.create({
-                    data: { cityCode, personId, seq: (last?.seq ?? 0) + 1, points: cfg.payoutPoints, uah: cfg.payoutUah, status: 'due' },
+                    data: { cityCode, personId, rideId, seq: (last?.seq ?? 0) + 1, points: cfg.payoutPoints, uah: cfg.payoutUah, status: 'due' },
                 });
             }
             catch (e) {
@@ -151,21 +152,36 @@ function createRideRewards(prisma) {
             if (done === 'slot')
                 continue;
             // виплату перевіряє лише той, хто нарахував: повтор завершення другої не створить
-            return { reward: done.reward, payout: done.created ? await maybePayout(ride.cityCode, personId, cfg.reward) : null };
+            return { reward: done.reward, payout: done.created ? await maybePayout(ride.cityCode, personId, ride.id, cfg.reward) : null };
         }
         return final('daily');
+    }
+    /**
+     * Виплата, яку створило нарахування поїздки (`TransportRidePayout.rideId`, пише `maybePayout`). Нарахування, що не
+     * `credited`, поповнення не обіцяє; скасована виплата — теж.
+     */
+    async function payoutOf(reward) {
+        if (reward.status !== 'credited')
+            return null;
+        const payout = await prisma.transportRidePayout.findFirst({
+            where: { cityCode: reward.cityCode, personId: reward.personId, rideId: reward.rideId, status: { in: ['due', 'paid'] } },
+            orderBy: { id: 'asc' },
+        });
+        return payout ? { points: payout.points, uah: payout.uah, status: payout.status } : null;
     }
     /** Що людина бачить після поїздки; null — поїздка без нагороди (власник без номера) */
     async function viewOf(cityCode, rideId, cfg) {
         const reward = await rewardOf(cityCode, rideId);
         if (!reward)
             return null;
+        const [balance, payout] = await Promise.all([balanceOf(cityCode, reward.personId), payoutOf(reward)]);
         return {
             status: reward.status,
             points: reward.points,
-            balance: await balanceOf(cityCode, reward.personId),
+            balance,
             payoutPoints: cfg.reward.payoutPoints,
             payoutUah: cfg.reward.payoutUah,
+            payout,
         };
     }
     /**

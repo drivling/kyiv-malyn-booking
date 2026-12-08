@@ -171,6 +171,24 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(configCalls[0].searchParams.has('city')).toBe(false);
   });
 
+  it('екран поїздки закрили — табло питає сервер знову: наступна згода бачить свіжий ліміт доби', async () => {
+    localStorage.setItem('board-promo:v1', JSON.stringify({ phone: 'left' }));
+    serveConfig({ enabled: true, allowed: true, reason: null, reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, payoutPoints: 10, payoutUah: 100 }, points: { balance: 1, todayCredited: 1 } });
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    let consent = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(consent).not.toHaveTextContent('Сьогодні вже зараховано');
+    // тим часом поїздку зараховано: сервер тепер каже 2 з 2
+    serveConfig({ enabled: true, allowed: true, reason: null, reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, payoutPoints: 10, payoutUah: 100 }, points: { balance: 2, todayCredited: 2 } });
+    await user.click(within(consent).getByRole('button', { name: 'Не зараз' }));
+    await waitFor(() => expect(configCalls).toHaveLength(2));
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    consent = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(consent).toHaveTextContent('Сьогодні вже зараховано 2 поїздки');
+  });
+
   it('«Я їду цим» → згода → «Почати»: старт несе рейс картки й зупинку табло', async () => {
     const gtag = vi.fn();
     window.gtag = gtag as unknown as typeof window.gtag;

@@ -115,11 +115,21 @@ describe('бали (фаза 4б)', () => {
     );
   });
 
-  it('підсумок: +бали й баланс; поїздка, що дотягла до порога, — поповнення', () => {
+  it('підсумок: +бали й баланс; поїздка, що створила виплату, — поповнення', () => {
     expect(rewardLines(reward({}), view)).toEqual({ head: '+1 бал', note: 'Дякуємо! Тепер у вас 3 бали з 10. За 10 балів поповнимо мобільний на 100 ₴.' });
     // 9 + 2 = 11: 10 пішли на поповнення, 1 лишився
-    expect(rewardLines(reward({ points: 2, balance: 1 }), view)?.note).toBe('Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів. Ще 1 бал лишилось на наступне.');
-    expect(rewardLines(reward({ balance: 0 }), view)?.note).toMatch(/^Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів\.$/);
+    const due = { points: 10, uah: 100, status: 'due' as const };
+    expect(rewardLines(reward({ points: 2, balance: 1, payout: due }), view)?.note).toBe('Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів. Ще 1 бал лишилось на наступне.');
+    expect(rewardLines(reward({ balance: 0, payout: due }), view)?.note).toMatch(/^Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів\.$/);
+    expect(rewardLines(reward({ balance: 0, payout: { ...due, status: 'paid' } }), view)?.note).toBe('Набрали 10 балів — мобільний уже поповнено на 100 ₴ на ваш номер.');
+  });
+
+  it('баланс сам по собі поповнення не обіцяє: від’ємний після анулювання, порогу досягнуто без виплати', () => {
+    // анулювали бали, що вже пішли у виплату: −1 + 1 = 0 — це не «набрали 10»
+    expect(rewardLines(reward({ balance: 0, payout: null }), view)).toEqual({ head: '+1 бал', note: 'Дякуємо! Тепер у вас 0 балів з 10. За 10 балів поповнимо мобільний на 100 ₴.' });
+    expect(rewardLines(reward({ balance: -2, payout: null }), view)?.note).toMatch(/^Дякуємо! Тепер у вас 0 балів з 10\./);
+    expect(rewardLines(reward({ status: 'daily', balance: -3 }), view)?.note).toMatch(/Балів у вас: 0 з 10\.$/);
+    expect(rewardLines(reward({ balance: 11, payout: null }), view)?.note).toBe('Дякуємо! Тепер у вас 11 балів.');
   });
 
   it('підсумок без балів каже чому; поїздка без номера — що бали йдуть на номер', () => {

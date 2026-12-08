@@ -12,7 +12,7 @@
  * - POST /transport/rides `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, age14: true,
  *   consentVersion }` → 201 `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка (ліміту
  *   стартів не витрачає). 400 — без згоди чи «Мені вже є 14 років», 409 `reason: 'consent'` — вкладка показала старий
- *   текст згоди, 403 — немає доступу, 404 — маршрут, 429 — забагато нових стартів.
+ *   текст згоди (перевіряється першим: `consent: true` без поточної версії), 403 — немає доступу, 404 — маршрут, 429 — забагато нових стартів.
  * - POST /transport/rides/points `{ rideId, secret, sentAt, fixes: [{ t, lat, lng, acc? }] }` → `{ ride }`.
  *   Завершена поїздка відповідає підсумком (`ride.status: 'ended'`) і нічого не пише. 404 — не та поїздка чи секрет.
  * - POST /transport/rides/end `{ rideId, secret, pressedAt?, sentAt?, fixes? }` → `{ ride }` — «Завершити поїздку».
@@ -143,14 +143,15 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
   });
 
   r.post('/transport/rides', async (req, res) => {
+    // вкладка показала старий текст згоди (людина погодилась, але не з тим, що діє зараз) — хай оновить сторінку.
+    // Раніше за розбір тіла: вкладка до фази 4б не шле ні `age14`, ні версії, і їй потрібна саме ця підказка, а не 400
+    if (req.body?.consent === true && !consentIsCurrent(req.body)) {
+      res.status(409).json({ error: 'Consent text changed', reason: 'consent', consentVersion: RIDE_CONSENT_VERSION });
+      return;
+    }
     const input = parseRideStart(req.body);
     if (!input) {
       res.status(400).json({ error: 'Invalid request' });
-      return;
-    }
-    // вкладка показала старий текст згоди: погодились не з тим, що діє зараз — хай оновить сторінку
-    if (!consentIsCurrent(req.body)) {
-      res.status(409).json({ error: 'Consent text changed', reason: 'consent', consentVersion: RIDE_CONSENT_VERSION });
       return;
     }
     try {

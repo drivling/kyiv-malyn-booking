@@ -232,6 +232,37 @@ describe('RidesSection', () => {
     confirm.mockRestore();
   });
 
+  it('правила: рівні з третього форма не губить; денний ліміт — у межах сервера (до 50)', async () => {
+    const tiers3 = [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }, { minStops: 10, points: 4 }];
+    server.use(http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(settingsView({ reward: { ...reward, tiers: tiers3 } }, { reward: { tiers: tiers3 } }))));
+    const user = userEvent.setup();
+    renderSection();
+    expect(await screen.findByText(/Вищі рівні, яких тут немає, зберігаються як є: від 10 зупинок — 4/)).toBeInTheDocument();
+    const daily = screen.getByRole('textbox', { name: 'Поїздок на добу' });
+    await user.clear(daily);
+    await user.type(daily, '30');
+    await user.click(screen.getByRole('button', { name: 'Зберегти правила' }));
+    await waitFor(() => expect(puts[0]?.value.reward).toMatchObject({ tiers: tiers3, dailyLimit: 30 }));
+  });
+
+  it('збереження з іншого блоку не стирає набране; два збереження поспіль не затирають одне одного', async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderSection();
+    const testers = await screen.findByLabelText(/Тестові номери/);
+    await user.type(testers, '\n050 999 88 77');
+    const panel = await screen.findByRole('region', { name: 'Бали й виплати' });
+    const people = await within(panel).findByRole('table', { name: 'Люди з балами' });
+    await user.click(within(people).getByRole('button', { name: 'Відключити' }));
+    await waitFor(() => expect(puts[0]?.value).toMatchObject({ blocked: ['380671112233'] }));
+    // набране, але не збережене, лишилось у полі
+    expect(testers).toHaveValue('093 123 45 67\n050 999 88 77');
+    await user.click(screen.getByRole('button', { name: 'Зберегти список' }));
+    // другий запис будується з відповіді на перший: відключений номер не загубився
+    await waitFor(() => expect(puts[1]?.value).toMatchObject({ blocked: ['380671112233'], testers: ['380931234567', '380509998877'] }));
+    confirm.mockRestore();
+  });
+
   it('поїздок немає — підказка, з чого почати', async () => {
     server.use(http.get(`${TEST_API_URL}/admin/transport/rides`, () => HttpResponse.json({ cityCode: 'Malyn', rides: [] })));
     renderSection();

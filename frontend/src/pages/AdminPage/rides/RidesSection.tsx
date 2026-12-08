@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '@/api/client';
 import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView } from '@/types';
@@ -8,7 +8,7 @@ import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, rideP
 import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
-import { RidesRewardsPanel, type RideSettingsHandle } from './RidesRewardsPanel';
+import { RidesRewardsPanel, type RideSettingsHandle, type RideSettingsPatch } from './RidesRewardsPanel';
 import './RidesSection.css';
 
 const RideTrackMap = lazy(() => import('./RideTrackMap'));
@@ -22,29 +22,43 @@ const FILTERS: ReadonlyArray<{ value: StatusFilter; label: string }> = [
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
-/** Налаштування `transport.rides` одне на розділ: його читають і блок налаштувань, і «Бали й виплати» */
+/**
+ * Налаштування `transport.rides` одне на розділ: його читають і блок налаштувань, і «Бали й виплати». Записи йдуть
+ * по черзі, і кожен будується з того, що сервер віддав останнім (`latest`), а не з того, що було на екрані в мить
+ * натискання: два збереження поспіль із різних блоків не затирають одне одного.
+ */
 function useRideSettings(): RideSettingsHandle & { error: string } {
   const [view, setView] = useState<RideSettingsView | null>(null);
   const [error, setError] = useState('');
+  const latest = useRef<RideSettingsView | null>(null);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     let alive = true;
     apiClient.getRideSettings().then(
-      (v) => alive && setView(v),
+      (v) => {
+        if (!alive) return;
+        latest.current = v;
+        setView(v);
+      },
       (e) => alive && setError(message(e, 'Не вдалося прочитати налаштування')),
     );
     return () => {
       alive = false;
     };
   }, []);
-  const save = useCallback(
-    async (patch: Record<string, unknown>) => {
-      if (!view) throw new Error('Налаштування ще не прочитано');
-      const next = await apiClient.putRideSettings({ ...view.value, ...patch });
+  const save = useCallback((patch: RideSettingsPatch) => {
+    const run = async () => {
+      const current = latest.current;
+      if (!current) throw new Error('Налаштування ще не прочитано');
+      const next = await apiClient.putRideSettings({ ...current.value, ...(typeof patch === 'function' ? patch(current) : patch) });
+      latest.current = next;
       setView(next);
       return next;
-    },
-    [view],
-  );
+    };
+    const done = queue.current.then(run, run);
+    queue.current = done.catch(() => undefined);
+    return done;
+  }, []);
   return { view, error, save };
 }
 
@@ -78,13 +92,17 @@ const RULE_FIELDS: ReadonlyArray<{ key: keyof RulesForm; label: string; hint?: s
   { key: 'payoutUah', label: 'Поповнення, ₴' },
 ];
 
-/** Форма → `reward` налаштування; помилка — текст для людини */
-function rulesValue(f: RulesForm): { reward: Record<string, unknown> } | { error: string } {
+/**
+ * Форма → `reward` налаштування; помилка — текст для людини. Форма править два перші рівні; рівні з третього (сервер
+ * приймає до шести, `REWARD_TIERS_MAX`) — `extra` — зберігаються як були, після другого.
+ */
+function rulesValue(f: RulesForm, extra: ReadonlyArray<{ minStops: number; points: number }> = []): { reward: Record<string, unknown> } | { error: string } {
   const s1 = ruleInt(f.s1, 1, 100);
   const p1 = ruleInt(f.p1, 0, 100);
   const s2 = ruleInt(f.s2, 1, 100, true);
   const p2 = ruleInt(f.p2, 0, 100, true);
-  const daily = ruleInt(f.daily, 0, 20);
+  // межі ті самі, що на сервері (backend rides/config.ts `REWARD_INTS`)
+  const daily = ruleInt(f.daily, 0, 50);
   const trip = ruleInt(f.trip, 1, 100, true);
   const budget = ruleInt(f.budget, 0, 1_000_000, true);
   const payoutPoints = ruleInt(f.payoutPoints, 1, 10_000);
@@ -97,6 +115,14 @@ function rulesValue(f: RulesForm): { reward: Record<string, unknown> } | { error
   if (s2 !== null && p2 !== null) {
     if (s2 <= s1 || p2 < p1) return { error: 'Другий рівень — більше зупинок і не менше балів, ніж перший' };
     tiers.push({ minStops: s2, points: p2 });
+  }
+  if (extra.length) {
+    if (s2 === null) return { error: `Є ще ${extra.length} вищих рівнів — другий рівень порожнім лишити не можна` };
+    for (const t of extra) {
+      const prev = tiers[tiers.length - 1];
+      if (t.minStops <= prev.minStops || t.points < prev.points) return { error: 'Вищі рівні мають іти після другого: більше зупинок і не менше балів' };
+      tiers.push({ minStops: t.minStops, points: t.points });
+    }
   }
   return { reward: { tiers, dailyLimit: daily, perTripLimit: trip, monthlyBudget: budget, payoutPoints, payoutUah } };
 }
@@ -115,17 +141,20 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // нове значення з сервера переписує поля одразу, у тому самому рендері (похідний стан, без мигання порожніх полів)
+  // нове значення з сервера переписує поля одразу, у тому самому рендері (похідний стан, без мигання порожніх полів) —
+  // але лише ті поля, чиє значення на сервері справді змінилось: збереження іншого блоку не стирає те, що тут набрано
   const [seen, setSeen] = useState<RideSettingsView | null>(null);
   if (view && view !== seen) {
+    const changed = (pick: (v: RideSettingsView) => unknown) => !seen || JSON.stringify(pick(seen)) !== JSON.stringify(pick(view));
     setSeen(view);
-    setTesters(view.config.testers.map(showPhone).join('\n'));
-    setBlockedText((view.config.blocked ?? []).map(showPhone).join('\n'));
+    if (changed((v) => v.config.testers)) setTesters(view.config.testers.map(showPhone).join('\n'));
+    if (changed((v) => v.config.blocked ?? [])) setBlockedText((view.config.blocked ?? []).map(showPhone).join('\n'));
     // сервер без фази 4 правил не віддає — форми тоді немає
-    setRules(view.config.reward ? rulesForm(view.config.reward) : null);
+    if (changed((v) => v.config.reward ?? null)) setRules(view.config.reward ? rulesForm(view.config.reward) : null);
   }
+  const extraTiers = view?.config.reward?.tiers.slice(2) ?? [];
 
-  const save = async (patch: Record<string, unknown>, done: string) => {
+  const save = async (patch: RideSettingsPatch, done: string) => {
     setBusy(true);
     setError('');
     setSaved('');
@@ -151,14 +180,15 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
 
   const saveRules = () => {
     if (!rules || !view) return;
-    const r = rulesValue(rules);
+    const r = rulesValue(rules, extraTiers);
     if ('error' in r) {
       setSaved('');
       setError(r.error);
       return;
     }
-    const stored = view.value.reward && typeof view.value.reward === 'object' ? (view.value.reward as Record<string, unknown>) : {};
-    void save({ reward: { ...stored, ...r.reward } }, 'Правила балів збережено');
+    // інші ключі `reward` (якщо колись зʼявляться) — з того, що сервер віддав останнім
+    const stored = (v: RideSettingsView) => (v.value.reward && typeof v.value.reward === 'object' ? (v.value.reward as Record<string, unknown>) : {});
+    void save((current) => ({ reward: { ...stored(current), ...r.reward } }), 'Правила балів збережено');
   };
 
   const setAccess = (access: 'testers' | 'phone') => {
@@ -218,6 +248,11 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
               </label>
             ))}
           </div>
+          {extraTiers.length ? (
+            <p className="admin-rides-dim">
+              Вищі рівні, яких тут немає, зберігаються як є: {extraTiers.map((t) => `від ${t.minStops} зупинок — ${t.points}`).join(', ')}.
+            </p>
+          ) : null}
           <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveRules}>
             Зберегти правила
           </button>

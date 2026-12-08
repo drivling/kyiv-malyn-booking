@@ -16,7 +16,7 @@ const estimate_1 = require("./estimate");
 const plan_1 = require("./plan");
 const track_1 = require("./track");
 /**
- * Версія тексту згоди на поїздку; новий текст — нова версія (копія у фронтенді — `ride/rideText.ts`, тест звіряє).
+ * Версія тексту згоди на поїздку; новий текст — нова версія (копія у фронтенді — `ride/rideSession.ts`, тест у `ride/rideText.test.ts` звіряє).
  * `rides-2026-12` — тестовий режим без балів (фаза 2б); `rides-2026-12-points` — бали, правила й «Мені вже є 14 років»
  * (фаза 4б, рішення власника 2026-12-08: від 14 років самостійно).
  */
@@ -39,7 +39,8 @@ const datasetId = (v) => (typeof v === 'string' && DATASET_ID_RE.test(v) ? v : n
 /**
  * Тіло `POST /transport/rides`: `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, age14: true,
  * consentVersion, city? }`. Без згоди, без «Мені вже є 14 років», без id браузера чи маршруту — null (400).
- * Версію згоди перевіряє `consentIsCurrent` окремо: стара вкладка з іншим текстом — 409, а не 400.
+ * Версію згоди перевіряє `consentIsCurrent` окремо й раніше: стара вкладка (`consent: true` без поточної версії, навіть
+ * без `age14`) — 409, а не 400.
  */
 function parseRideStart(body) {
     const b = (body ?? {});

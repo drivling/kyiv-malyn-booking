@@ -1860,6 +1860,8 @@ model TransportRidePayout {
   id        Int       @id @default(autoincrement())
   personId  Int
   seq       Int
+  /// поїздка, чиє нарахування дотягло людину до порогу (TransportRideReward.rideId; без FK, як і там)
+  rideId    Int?
   points    Int
   uah       Int
   /// due — чекає поповнення; paid — поповнено; cancelled — скасовано (бали повертаються в баланс)

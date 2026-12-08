@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { isPrerendering } from '@/utils/prerender';
-import { noteRideTesterFlag, useRideAccess } from './rideAccess';
+import { noteRideTesterFlag, refreshRideConfig, useRideAccess } from './rideAccess';
 import { createRideStore, type RideSession, type RideTarget } from './rideSession';
 import type { RideConfig } from '@/types';
 
@@ -65,7 +65,11 @@ export function useRideEntry(city: string): RideEntry {
     gaTrackEvent('transport_ride', { action: 'open', route_id: target.routeId, source });
     setOpen({ target, resume: null });
   }, []);
-  const close = useCallback(() => setOpen(null), []);
+  // екран поїздки закрили — після поїздки (чи без неї) баланс і ліміт доби могли змінитись: питаємо сервер знову
+  const close = useCallback(() => {
+    setOpen(null);
+    refreshRideConfig();
+  }, []);
 
   return { allowed: access.allowed, note: access.note, config: access.config, open, start, close };
 }

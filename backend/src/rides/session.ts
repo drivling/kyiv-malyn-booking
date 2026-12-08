@@ -12,7 +12,7 @@ import { chainStops, type RidePlan } from './plan';
 import { FIX_MAX_WAIT_MS, clockOffsetMs, correctFixTimes, matchRide, silentCutAt, type FixBatch, type KeptFix, type RideEndReason, type RideLeg, type RideMatch, type RidePhase } from './track';
 
 /**
- * Версія тексту згоди на поїздку; новий текст — нова версія (копія у фронтенді — `ride/rideText.ts`, тест звіряє).
+ * Версія тексту згоди на поїздку; новий текст — нова версія (копія у фронтенді — `ride/rideSession.ts`, тест у `ride/rideText.test.ts` звіряє).
  * `rides-2026-12` — тестовий режим без балів (фаза 2б); `rides-2026-12-points` — бали, правила й «Мені вже є 14 років»
  * (фаза 4б, рішення власника 2026-12-08: від 14 років самостійно).
  */
@@ -48,7 +48,8 @@ export interface RideStartInput {
 /**
  * Тіло `POST /transport/rides`: `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, age14: true,
  * consentVersion, city? }`. Без згоди, без «Мені вже є 14 років», без id браузера чи маршруту — null (400).
- * Версію згоди перевіряє `consentIsCurrent` окремо: стара вкладка з іншим текстом — 409, а не 400.
+ * Версію згоди перевіряє `consentIsCurrent` окремо й раніше: стара вкладка (`consent: true` без поточної версії, навіть
+ * без `age14`) — 409, а не 400.
  */
 export function parseRideStart(body: unknown): RideStartInput | null {
   const b = (body ?? {}) as Record<string, unknown>;

@@ -2068,9 +2068,12 @@ export type RideRewardStatus = 'credited' | 'short' | 'daily' | 'budget' | 'trip
 export interface RideReward {
   status: RideRewardStatus;
   points: number;
+  /** баланс людини на мить запиту (не «одразу після поїздки») */
   balance: number;
   payoutPoints: number;
   payoutUah: number;
+  /** виплата, яку створила саме ця поїздка (дотягла до порогу); лише за нею екран обіцяє поповнення */
+  payout?: { points: number; uah: number; status: 'due' | 'paid' } | null;
 }
 
 export type RidePhase = 'waiting' | 'riding' | 'ended';

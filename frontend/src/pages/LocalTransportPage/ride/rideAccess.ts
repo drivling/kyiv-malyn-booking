@@ -78,6 +78,18 @@ export function forgetRideConfig(): void {
   cache.clear();
 }
 
+/** Подія «відповідь сервера про доступ застаріла» — табло питає знову (`useRideAccess`) */
+export const RIDE_CONFIG_STALE_EVENT = 'transport-ride-config-stale';
+
+/**
+ * Поїздка скінчилась (екран поїздки закрили): баланс і зараховані сьогодні поїздки в збереженій відповіді вже не ті —
+ * наступний екран згоди має показати свіжі (денний ліміт, баланс).
+ */
+export function refreshRideConfig(): void {
+  forgetRideConfig();
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(RIDE_CONFIG_STALE_EVENT));
+}
+
 export interface RideAccess {
   /** сервер дозволив цьому браузеру поїздки в цьому місті */
   allowed: boolean;
@@ -112,9 +124,12 @@ export function useRideAccess(city: string): RideAccess {
       ask();
     };
     window.addEventListener(PHONE_LEFT_EVENT, onPhone);
+    // поїздка скінчилась — бали й ліміт доби змінились (кеш уже очистив `refreshRideConfig`)
+    window.addEventListener(RIDE_CONFIG_STALE_EVENT, ask);
     return () => {
       alive = false;
       window.removeEventListener(PHONE_LEFT_EVENT, onPhone);
+      window.removeEventListener(RIDE_CONFIG_STALE_EVENT, ask);
     };
   }, [city]);
   return access;

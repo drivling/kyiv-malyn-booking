@@ -84,10 +84,15 @@ export interface RewardView {
   status: RewardStatus;
   /** бали цієї поїздки (нараховані чи ні) */
   points: number;
-  /** баланс після неї */
+  /** баланс людини зараз (на мить запиту), не «одразу після поїздки» */
   balance: number;
   payoutPoints: number;
   payoutUah: number;
+  /**
+   * Виплата, яку створило саме це нарахування (поїздка дотягла людину до порогу), якщо вона ще чекає або вже
+   * поповнена; null — поїздка до порогу не дотягла (або виплату скасовано). Лише за нею екран обіцяє поповнення.
+   */
+  payout: { points: number; uah: number; status: 'due' | 'paid' } | null;
 }
 
 export interface PersonPoints {
@@ -133,14 +138,15 @@ export function createRideRewards(prisma: PrismaClient) {
    * Баланс дійшов до порогу — виплата `due` (одна на виклик); у гонці другий бачить меншу решту й не створює.
    * Спершу номер останньої виплати, потім баланс: виплата, записана між ними, впреться в той самий `seq` (P2002 → ще
    * раз), а записана раніше вже є в балансі. Навпаки (баланс, потім номер) дві поїздки створили б дві виплати.
+   * `rideId` — поїздка, чиє нарахування дотягло до порогу: за ним підсумок поїздки обіцяє поповнення (`payoutOf`).
    */
-  async function maybePayout(cityCode: string, personId: number, cfg: RideRewardConfig): Promise<TransportRidePayout | null> {
+  async function maybePayout(cityCode: string, personId: number, rideId: number, cfg: RideRewardConfig): Promise<TransportRidePayout | null> {
     for (let attempt = 0; attempt < 4; attempt++) {
       const last = await prisma.transportRidePayout.findFirst({ where: { cityCode, personId }, orderBy: { seq: 'desc' }, select: { seq: true } });
       if ((await balanceOf(cityCode, personId)) < cfg.payoutPoints) return null;
       try {
         return await prisma.transportRidePayout.create({
-          data: { cityCode, personId, seq: (last?.seq ?? 0) + 1, points: cfg.payoutPoints, uah: cfg.payoutUah, status: 'due' },
+          data: { cityCode, personId, rideId, seq: (last?.seq ?? 0) + 1, points: cfg.payoutPoints, uah: cfg.payoutUah, status: 'due' },
         });
       } catch (e) {
         if (!isUniqueViolation(e)) throw e;
@@ -199,21 +205,36 @@ export function createRideRewards(prisma: PrismaClient) {
       const done = await write({ ...base, status: 'credited', slot });
       if (done === 'slot') continue;
       // виплату перевіряє лише той, хто нарахував: повтор завершення другої не створить
-      return { reward: done.reward, payout: done.created ? await maybePayout(ride.cityCode, personId, cfg.reward) : null };
+      return { reward: done.reward, payout: done.created ? await maybePayout(ride.cityCode, personId, ride.id, cfg.reward) : null };
     }
     return final('daily');
+  }
+
+  /**
+   * Виплата, яку створило нарахування поїздки (`TransportRidePayout.rideId`, пише `maybePayout`). Нарахування, що не
+   * `credited`, поповнення не обіцяє; скасована виплата — теж.
+   */
+  async function payoutOf(reward: TransportRideReward): Promise<RewardView['payout']> {
+    if (reward.status !== 'credited') return null;
+    const payout = await prisma.transportRidePayout.findFirst({
+      where: { cityCode: reward.cityCode, personId: reward.personId, rideId: reward.rideId, status: { in: ['due', 'paid'] } },
+      orderBy: { id: 'asc' },
+    });
+    return payout ? { points: payout.points, uah: payout.uah, status: payout.status as 'due' | 'paid' } : null;
   }
 
   /** Що людина бачить після поїздки; null — поїздка без нагороди (власник без номера) */
   async function viewOf(cityCode: string, rideId: number, cfg: Pick<RidesConfig, 'reward'>): Promise<RewardView | null> {
     const reward = await rewardOf(cityCode, rideId);
     if (!reward) return null;
+    const [balance, payout] = await Promise.all([balanceOf(cityCode, reward.personId), payoutOf(reward)]);
     return {
       status: reward.status as RewardStatus,
       points: reward.points,
-      balance: await balanceOf(cityCode, reward.personId),
+      balance,
       payoutPoints: cfg.reward.payoutPoints,
       payoutUah: cfg.reward.payoutUah,
+      payout,
     };
   }
 

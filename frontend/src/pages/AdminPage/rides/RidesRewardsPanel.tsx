@@ -6,10 +6,13 @@ import { budgetText, kyivStamp, payoutStatusText, rewardStatusText, showPhone } 
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
+/** Що записати: ключі поверх збереженого `value` або функція від останнього стану сервера (для списків) */
+export type RideSettingsPatch = Record<string, unknown> | ((current: RideSettingsView) => Record<string, unknown>);
+
 export interface RideSettingsHandle {
   view: RideSettingsView | null;
-  /** записати поверх того, що вже збережено (`value`); помилка сервера — виняток із його текстом */
-  save: (patch: Record<string, unknown>) => Promise<RideSettingsView>;
+  /** записати поверх того, що вже збережено (`value`), по черзі; помилка сервера — виняток із його текстом */
+  save: (patch: RideSettingsPatch) => Promise<RideSettingsView>;
 }
 
 /**
@@ -57,11 +60,14 @@ export const RidesRewardsPanel: React.FC<{ city: string; settings: RideSettingsH
     }
   }, []);
 
-  const blocked = settings.view?.config.blocked ?? [];
   const toggleBlock = (phone: string, block: boolean) => {
     if (block && !window.confirm(`Відключити номер ${showPhone(phone)}? Нові поїздки не почнуться, а завершені не дадуть балів.`)) return;
-    const next = block ? [...blocked.filter((p) => p !== phone), phone] : blocked.filter((p) => p !== phone);
-    void act(() => settings.save({ blocked: next }), block ? `Номер ${showPhone(phone)} відключено` : `Номер ${showPhone(phone)} повернуто`);
+    // список — з останньої відповіді сервера, а не з екрана: інше збереження могло його щойно змінити
+    const next = (current: RideSettingsView) => {
+      const list = (current.config.blocked ?? []).filter((p) => p !== phone);
+      return { blocked: block ? [...list, phone] : list };
+    };
+    void act(() => settings.save(next), block ? `Номер ${showPhone(phone)} відключено` : `Номер ${showPhone(phone)} повернуто`);
   };
 
   const payout = (id: number, action: 'paid' | 'cancel', phone: string | null) => {
@@ -136,17 +142,19 @@ export const RidesRewardsPanel: React.FC<{ city: string; settings: RideSettingsH
                         </td>
                         <td className="admin-rides-num">{kyivStamp(p.paidAt ?? p.createdAt)}</td>
                         <td className="admin-rides-wrap">{p.note ?? ''}</td>
-                        <td className="admin-rides-actions">
-                          {p.status === 'due' ? (
-                            <>
-                              <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={() => payout(p.id, 'paid', p.phone)}>
-                                Поповнено
-                              </button>
-                              <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => payout(p.id, 'cancel', p.phone)}>
-                                Скасувати
-                              </button>
-                            </>
-                          ) : null}
+                        <td>
+                          <div className="admin-rides-actions">
+                            {p.status === 'due' ? (
+                              <>
+                                <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={() => payout(p.id, 'paid', p.phone)}>
+                                  Поповнено
+                                </button>
+                                <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => payout(p.id, 'cancel', p.phone)}>
+                                  Скасувати
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -196,12 +204,14 @@ export const RidesRewardsPanel: React.FC<{ city: string; settings: RideSettingsH
                       <td className="admin-rides-num">
                         <b>{p.balance}</b>
                       </td>
-                      <td className="admin-rides-actions">
-                        {p.phone && settings.view ? (
-                          <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => toggleBlock(p.phone as string, !p.blocked)}>
-                            {p.blocked ? 'Повернути' : 'Відключити'}
-                          </button>
-                        ) : null}
+                      <td>
+                        <div className="admin-rides-actions">
+                          {p.phone && settings.view ? (
+                            <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => toggleBlock(p.phone as string, !p.blocked)}>
+                              {p.blocked ? 'Повернути' : 'Відключити'}
+                            </button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -239,19 +249,21 @@ export const RidesRewardsPanel: React.FC<{ city: string; settings: RideSettingsH
                           <StatusPill tone={st.tone}>{st.label}</StatusPill>
                           {r.voidReason ? <span className="admin-rides-dim"> · {r.voidReason}</span> : null}
                         </td>
-                        <td className="admin-rides-actions">
-                          <button type="button" className="admin-rides-btn" onClick={() => onOpenRide(r.rideId)} aria-label={`Показати трек поїздки ${r.rideId}`}>
-                            Трек
-                          </button>
-                          {r.status === 'credited' ? (
-                            <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => reward(r.rideId, 'void')}>
-                              Анулювати
+                        <td>
+                          <div className="admin-rides-actions">
+                            <button type="button" className="admin-rides-btn" onClick={() => onOpenRide(r.rideId)} aria-label={`Показати трек поїздки ${r.rideId}`}>
+                              Трек
                             </button>
-                          ) : r.status === 'void' ? (
-                            <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => reward(r.rideId, 'restore')}>
-                              Повернути бали
-                            </button>
-                          ) : null}
+                            {r.status === 'credited' ? (
+                              <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => reward(r.rideId, 'void')}>
+                                Анулювати
+                              </button>
+                            ) : r.status === 'void' ? (
+                              <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => reward(r.rideId, 'restore')}>
+                                Повернути бали
+                              </button>
+                            ) : null}
+                          </div>
                         </td>
                       </tr>
                     );

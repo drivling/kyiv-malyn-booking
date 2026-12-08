@@ -64,14 +64,23 @@ export function rewardLines(reward: RideReward | null | undefined, view: Pick<Ri
   if (!reward) {
     return stopsCounted > 0 ? { head: null, note: 'Дякуємо! Бали нараховуються на номер телефону, який ви залишали на сайті, — цей браузер із ним не повʼязаний.' } : null;
   }
-  const total = `Балів у вас: ${reward.balance} з ${reward.payoutPoints}.`;
+  // баланс буває від’ємним (анулювали бали, що вже пішли у виплату) — людині це показуємо як нуль
+  const total = `Балів у вас: ${Math.max(0, reward.balance)} з ${reward.payoutPoints}.`;
   const goal = `За ${pointsCount(reward.payoutPoints)} поповнимо мобільний на ${reward.payoutUah} ₴.`;
   switch (reward.status) {
-    case 'credited':
-      // баланс після поїздки менший за її бали лише тоді, коли саме вона дотягла до порога й бали пішли на поповнення
-      return reward.balance < reward.points
-        ? { head: `+${pointsCount(reward.points)}`, note: `Набрали ${pointsCount(reward.payoutPoints)} — поповнимо мобільний на ${reward.payoutUah} ₴ на ваш номер, зазвичай протягом 14 робочих днів.${reward.balance > 0 ? ` Ще ${pointsCount(reward.balance)} лишилось на наступне.` : ''}` }
-        : { head: `+${pointsCount(reward.points)}`, note: `Дякуємо! Тепер у вас ${pointsCount(reward.balance)} з ${reward.payoutPoints}. ${goal}` };
+    case 'credited': {
+      const head = `+${pointsCount(reward.points)}`;
+      // поповнення обіцяємо лише за виплатою, яку створила саме ця поїздка (сервер каже `payout`), — не за балансом
+      if (reward.payout) {
+        const { points, uah } = reward.payout;
+        const left = reward.balance > 0 ? ` Ще ${pointsCount(reward.balance)} лишилось на наступне.` : '';
+        const when = reward.payout.status === 'paid' ? 'мобільний уже поповнено' : 'поповнимо мобільний';
+        return { head, note: `Набрали ${pointsCount(points)} — ${when} на ${uah} ₴ на ваш номер${reward.payout.status === 'paid' ? '.' : ', зазвичай протягом 14 робочих днів.'}${left}` };
+      }
+      // поріг уже позаду, а виплати ще немає (її вирішить власник) — без «з 10», щоб не писати «11 балів з 10»
+      if (reward.balance >= reward.payoutPoints) return { head, note: `Дякуємо! Тепер у вас ${pointsCount(reward.balance)}.` };
+      return { head, note: `Дякуємо! Тепер у вас ${pointsCount(Math.max(0, reward.balance))} з ${reward.payoutPoints}. ${goal}` };
+    }
     case 'short':
       return stopsCounted > 0 ? { head: null, note: `Дякуємо! Бали — від ${minStops} ${fromWord(minStops, 'зупинки', 'зупинок')}, ця поїздка була коротшою.` } : null;
     case 'daily':

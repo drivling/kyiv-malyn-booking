@@ -244,6 +244,9 @@ describe('доступ: GET /transport/rides/config і старт', () => {
     const stale = await request(c.app).post('/transport/rides').send({ ...base, consentVersion: 'rides-2026-12' }).expect(409);
     expect(stale.body).toMatchObject({ reason: 'consent', consentVersion: RIDE_CONSENT_VERSION });
     await request(c.app).post('/transport/rides').send({ ...base, consentVersion: undefined }).expect(409);
+    // вкладка до фази 4б: ні «мені 14», ні версії — підказка оновити сторінку, а не 400
+    const old = await request(c.app).post('/transport/rides').send({ clientId: TESTER.clientId, clientRideId: 'ride-0001-aaaa', routeId: '11', consent: true }).expect(409);
+    expect(old.body.reason).toBe('consent');
     await request(c.app).post('/transport/rides').send({ ...base, clientRideId: 'x' }).expect(400);
     await request(c.app).post('/transport/rides').send({ ...base, clientId: 'short' }).expect(400);
     await request(c.app).post('/transport/rides').send({ ...base, routeId: 'no such route' }).expect(400);
@@ -1161,7 +1164,7 @@ describe('бали (фаза 4)', () => {
     const ride = await start(c);
     const views = await drive(w, c, ride, t.fixes);
     const last = views[views.length - 1];
-    expect(last).toMatchObject({ status: 'ended', stopsCounted: 6, reward: { status: 'credited', points: 2, balance: 2, payoutPoints: 10, payoutUah: 100 } });
+    expect(last).toMatchObject({ status: 'ended', stopsCounted: 6, reward: { status: 'credited', points: 2, balance: 2, payoutPoints: 10, payoutUah: 100, payout: null } });
     // поки поїздка триває — нагороди у відповіді немає
     expect(views[0].reward).toBeNull();
 
@@ -1245,7 +1248,7 @@ describe('бали (фаза 4)', () => {
     w.clock = t.startAt;
     const ride = await start(c);
     const views = await drive(w, c, ride, t.fixes);
-    expect(views[views.length - 1].reward).toMatchObject({ status: 'credited', points: 2, balance: 0, payoutPoints: 2, payoutUah: 50 });
+    expect(views[views.length - 1].reward).toMatchObject({ status: 'credited', points: 2, balance: 0, payoutPoints: 2, payoutUah: 50, payout: { points: 2, uah: 50, status: 'due' } });
     await io.settle();
     expect(io.alerts).toHaveLength(1);
     expect(io.alerts[0]).toContain('2 балів — поповнити 50 ₴');
