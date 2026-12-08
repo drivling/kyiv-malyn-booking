@@ -972,8 +972,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   opens `ArrivalReportSheet`, which starts with «Я їду цим — увімкнути Маячок» when the browser may ride that trip now
   (`onRide`); long press stays. Admin: «Хто може їхати» (`access`), blocked phones, points rules and «Бали й виплати»
   (`#rewards`, `AdminPage/rides/RidesRewardsPanel.tsx`: payouts «Поповнено» / «Скасувати», people «Відключити», rides
-  «Анулювати»). Rules on `/about#rides` (`RIDES_RULES_SECTION_ID`) and privacy paragraphs (`#privacy-rides`, retention,
-  Meta, the 14+ exception) — a draft for the owner's lawyers; keep them true when rides change.
+  «Анулювати»). The participation rules and the privacy text for rides are the owner's, written with lawyers (2026-12-08);
+  phase 4б does not change `/about`, and the consent screen links nowhere until those texts exist.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

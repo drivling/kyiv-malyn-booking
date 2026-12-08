@@ -4,10 +4,7 @@
 import type { RideEndReason, RideReward, RideRewardRules, RideView } from '@/types';
 import type { GpsState, RideFailure, RideState } from './rideTracker';
 
-/**
- * Правила балів, поки сервер не відповів (ті самі, що `DEFAULT_REWARD` у backend/src/rides/config.ts; тест звіряє).
- * Їх же називають правила участі на /about (CompanyLegalPage, розділ «Маячок»).
- */
+/** Правила балів, поки сервер не відповів (ті самі, що `DEFAULT_REWARD` у backend/src/rides/config.ts; тест звіряє) */
 export const DEFAULT_RIDE_RULES: RideRewardRules = {
   tiers: [
     { minStops: 3, points: 1 },

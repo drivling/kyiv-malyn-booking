@@ -145,7 +145,7 @@ describe('RideScreen', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('згода (фаза 4б): правила балів із сервера, посилання на правила; без «Мені вже є 14 років» «Почати» не працює', () => {
+  it('згода (фаза 4б): правила балів із сервера; без «Мені вже є 14 років» «Почати» не працює', () => {
     renderScreen({
       config: {
         enabled: true,
@@ -159,7 +159,8 @@ describe('RideScreen', () => {
     expect(dialog).toHaveTextContent('Від 4 зупинок — 1 бал. Зараховуємо до 3 поїздок на добу. 20 балів — поповнення мобільного на 150 ₴ на ваш номер.');
     expect(dialog).toHaveTextContent('Сьогодні вже зараховано 3 поїздки');
     expect(dialog).not.toHaveTextContent('Тестовий режим');
-    expect(screen.getByRole('link', { name: 'правилами Маячка' })).toHaveAttribute('href', '/about#rides');
+    // правила участі й політику власник пише з юристами окремо: екран згоди нікуди не посилає
+    expect(screen.queryByRole('link')).toBeNull();
     const go = screen.getByRole('button', { name: 'Почати' });
     expect(go).toBeDisabled();
     fireEvent.click(go);

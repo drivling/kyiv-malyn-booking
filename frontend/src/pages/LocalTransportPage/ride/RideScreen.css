@@ -127,11 +127,6 @@
   color: var(--ride-bad);
   background: color-mix(in srgb, var(--ride-bad) 9%, #fff);
 }
-.ride__link {
-  color: var(--ride-accent-ink);
-  font-weight: 600;
-}
-
 /* «Мені вже є 14 років»: без галочки «Почати» неактивна (фаза 4б) */
 .ride__age {
   display: flex;

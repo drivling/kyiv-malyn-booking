@@ -6,7 +6,6 @@ import { cityField } from '@/site/transportCity';
 import { keepScreenAwake } from '@/utils/screenAwake';
 import { coverRoot } from '@/utils/coverRoot';
 import { routeNo } from '@/utils/routeNames';
-import { RIDES_RULES_PAGE_LINK } from '@/legal/sitePublic';
 import type { RideConfig, RideView } from '@/types';
 import { routeColorStyle } from '../routeColors';
 import { RIDE_SESSION_KEY, createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
@@ -29,9 +28,6 @@ export interface RideScreenProps {
   config?: RideConfig | null;
   onClose: () => void;
 }
-
-/** Правила участі на /about (CompanyLegalPage, розділ «Маячок») */
-export const RIDE_RULES_HREF = RIDES_RULES_PAGE_LINK;
 
 const NO_STATE: RideState | null = null;
 const noSubscribe = () => () => {};
@@ -279,13 +275,6 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
           <input id={ageId} type="checkbox" checked={age14} onChange={(e) => setAge14(e.target.checked)} />
           <span>Мені вже є 14 років</span>
         </label>
-        <p className="ride__note">
-          Натискаючи «Почати», ви погоджуєтесь із{' '}
-          <a className="ride__link" href={RIDE_RULES_HREF} target="_blank" rel="noopener">
-            правилами Маячка
-          </a>
-          .
-        </p>
         <div className="ride__actions">
           <button type="button" className="ride__btn ride__btn--primary" disabled={!age14} onClick={start}>Почати</button>
           <button type="button" className="ride__btn" onClick={close}>Не зараз</button>
