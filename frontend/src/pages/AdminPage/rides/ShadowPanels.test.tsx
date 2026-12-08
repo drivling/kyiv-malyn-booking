@@ -96,7 +96,7 @@ describe('Точність прогнозу', () => {
     expect(screen.getByText('замало даних: 4 з 20 пар')).toBeInTheDocument();
     expect(screen.getByText(/08\.12 · рейс 9-03 · «Базар» · поїздка № 1: \+40 с/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '90 днів' }));
-    await waitFor(() => expect(calls.at(-1)?.searchParams.get('days')).toBe('90'));
+    await waitFor(() => expect(calls[calls.length - 1]?.searchParams.get('days')).toBe('90'));
   });
 });
 
