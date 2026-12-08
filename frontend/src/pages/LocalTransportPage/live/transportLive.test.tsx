@@ -361,7 +361,8 @@ describe('«Маячок»: GPS пасажирів на табло', () => {
 
   it('an unscheduled bus gets its own «≈» card among the trips by time; open participation invites to leave a phone', async () => {
     liveAnswer = { ...EXTRA, ridesOpen: true };
-    renderAt(`/transport/stop/st_b?d=${TODAY}`);
+    // «з якого часу» — явно: без `h` табло бере годинник браузера, а в CI він в UTC
+    renderAt(`/transport/stop/st_b?d=${TODAY}&h=08%3A38`);
     const extra = await screen.findByRole('link', { name: /Маршрут 2, поза графіком, очікується приблизно о 08:41, Лікарня, поза графіком · за GPS пасажира щойно/ }, { timeout: 5000 });
     expect(extra).toHaveTextContent('≈ 08:41');
     expect(extra).toHaveTextContent('через 3 хв');
