@@ -195,4 +195,33 @@ describe('ScheduleEditorTab: shared admin kit', () => {
     expect(within(nav).getByRole('link', { name: 'Час у дорозі за GPS' })).toHaveClass('is-active');
     await screen.findByText(/Даних ще немає/);
   });
+
+  it('the «Поїздки» section shows passenger rides of the editor\'s city with stop names from its dataset', async () => {
+    let ridesCity = '';
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () =>
+        HttpResponse.json({
+          value: {},
+          config: { enabled: true, access: 'testers', testers: [], cities: ['Malyn'], session: { sendEverySec: 15, maxRideSec: 10800, maxFixes: 3000, lateBatchSec: 600 } },
+          defaults: {},
+          updatedAt: null,
+        })
+      ),
+      http.get(`${TEST_API_URL}/admin/transport/rides`, ({ request }) => {
+        ridesCity = new URL(request.url).searchParams.get('city') ?? '';
+        return HttpResponse.json({ cityCode: 'Malyn', rides: [] });
+      })
+    );
+    render(
+      <MemoryRouter initialEntries={['/admin/route-schedule/rides']}>
+        <ScheduleEditorTab section="rides" />
+      </MemoryRouter>
+    );
+    const nav = await screen.findByRole('navigation', { name: 'Розділи «Графік транспорту»' }, { timeout: 5000 });
+    expect(within(nav).getByRole('link', { name: 'Поїздки' })).toHaveClass('is-active');
+    expect(within(nav).getByRole('link', { name: 'Поїздки' })).toHaveAttribute('href', '/admin/route-schedule/rides');
+    expect(await screen.findByText(/Поїздок ще немає/)).toBeInTheDocument();
+    expect(await screen.findByText('Поїздки ввімкнено')).toBeInTheDocument();
+    expect(ridesCity).toBe('Malyn');
+  });
 });

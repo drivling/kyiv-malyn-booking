@@ -861,7 +861,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1 and 2а built: the pure core and the ride server; no page yet, switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1, 2а and 2б built: the pure core, the ride server, the ride screen and the admin section — for the owner and tester phones only, switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -902,7 +902,27 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   starts per browser a day). `cities` holds only transport city codes and point counters only integers
   (`checkRidesSetting`). Raw fixes exist only while the ride lasts; the stored track runs from boarding to the place reached by
   vehicle. Tracker reads and the feed's cleanup filter `source: 'feed'` (`GPS_SOURCE_FEED`) — keep that filter in any new
-  read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates). Not done yet: people
+  read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates).
+  The page (phase 2б, `frontend/src/pages/LocalTransportPage/ride/`): on the stop board a card of today within −15…+10 min
+  of its time gets «Я їду цим» and under the cards «Сідаєте в інший автобус?» lists the stop's routes (a ride without
+  `tripId`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`). Only a browser the server allows sees them, and an
+  ordinary visitor never asks: `rideAccess.ts` calls `GET /transport/rides/config` only with a local hint (phone left —
+  `hasLeftPhone()` in `promo/boardPromo.ts`, an admin token, a stored ride, or `?ride=1` on the board address, remembered
+  in `transport-ride-tester:v1`, `?ride=0` clears it; with that flag a refusal is explained under the cards). `RideScreen.tsx`
+  is a lazy full-screen portal: consent → «Чекаємо автобус» → «Їдемо» (next stop, a window of the line, «N зупинок з M»,
+  GPS and network state) → summary; Esc never ends a running ride; the screen stays on (`utils/screenAwake.ts`, shared
+  with the sticker wall). `rideTracker.ts` has no React and no globals (geolocation, API, clock, storage injected; the
+  screen calls `tick()` every second): a fix at most every 3 s, a tab-only buffer in `sessionStorage`
+  (`transport-ride-buf:v1`), batches ≤ 240 oldest first every `sendEverySec`, a backlog sent back to back; network / 5xx /
+  404 = retry (five 404s in a row = the ride is gone), 400 drops the batch; an empty batch once a minute only to learn
+  that the server ended the ride; «Завершити поїздку» keeps the press time and retries until the server answers. The ride
+  itself (id, secret, route — no coordinates) is in `localStorage['transport-ride:v1']`, so a reload or a restored tab
+  reopens the screen without a new start. GA4 `transport_ride` (`open` / `start` / `end` / `fail`: route id, reason, stop
+  count — never coordinates or stops); nothing goes to Meta. Testing mode: the screen says points are not awarded yet.
+  Admin: `/admin/route-schedule/rides?city=&ride=` (`AdminPage/rides/RidesSection.tsx`, pure `ridesText.ts`) — the switch
+  and the tester phones (written over the stored `value`, other keys kept; `access: 'phone'` is not offered there before
+  phase 4), the latest rides, and one ride with «частина маршруту A → B», its legs bound to timetable trips, its stops
+  and a lazy Leaflet map (`RideTrackMap.tsx`: plan lines grey, the phone's track blue). Not done yet: people
   event and reward at finalization, rides in person erase / archive / export (phase 4, before participation opens).
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не

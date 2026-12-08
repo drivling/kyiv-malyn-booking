@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { AdPlayButton, AdSoundButton, AdVideoLayer, AdWait } from './AdVideo';
 import { framePoint, openIris, reducedMotion, useAdChrome, useAdVideo, type AdVideoHandlers } from './useAdVideo';
 import { newViewId, trackAd } from './adEvents';
+import { coverRoot } from '@/utils/coverRoot';
 import { HINT_NAME, HINT_POSTER, HINT_SECONDS, HINT_VIDEO } from './hintMedia';
 import { markSeen } from './seen';
 import { AD_SEEN_KEYS, type StickerAdVideo } from './stickerAd';
@@ -52,16 +53,7 @@ const FADE_MS = 220;
 
 /** #root недоступний, поки тизер на екрані: тизер — у порталі поза ним */
 function useRootInert(active: boolean) {
-  useEffect(() => {
-    const root = document.getElementById('root');
-    if (!root || !active) return;
-    root.inert = true;
-    root.setAttribute('aria-hidden', 'true');
-    return () => {
-      root.inert = false;
-      root.removeAttribute('aria-hidden');
-    };
-  }, [active]);
+  useEffect(() => (active ? coverRoot() : undefined), [active]);
 }
 
 export default function StickerAdIntro({ stopId, video = 'hint', onDone }: { stopId: string; video?: StickerAdVideo; onDone: () => void }) {

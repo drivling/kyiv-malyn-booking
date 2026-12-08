@@ -8,6 +8,7 @@ import { apiClient } from '@/api/client';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
 import { SourceWatchPanel } from './SourceWatchPanel';
 import { GpsRunTimesPanel } from './GpsRunTimesPanel';
+import { RidesSection } from './rides/RidesSection';
 import { datasetSaveErrorMessage, type TransportDataset, type TransportRouteDto, type TransportTripDto } from '@/api/transportDataset';
 import { broadcastTransportDatasetInvalidate } from '../LocalTransportPage/dataset/useTransportDataset';
 import {
@@ -69,21 +70,25 @@ function scheduleToText(schedule: unknown): string {
 }
 
 const BASE = '/admin/route-schedule';
-type EditorSection = '' | 'sources' | 'gps';
+type EditorSection = '' | 'sources' | 'gps' | 'rides';
 const SECTIONS: ReadonlyArray<{ slug: EditorSection; label: string }> = [
   { slug: '', label: 'Розклад' },
   { slug: 'sources', label: 'Джерела розкладу' },
   { slug: 'gps', label: 'Час у дорозі за GPS' },
+  { slug: 'rides', label: 'Поїздки' },
 ];
 
 /**
  * «Графік транспорту» (`/admin/route-schedule/<розділ>?city=`): розклад маршрутів міста (сітка «зупинки × рейси»),
- * джерела розкладу (SourceWatchPanel) і час у дорозі за GPS (GpsRunTimesPanel). Угорі — плитки й позначка
+ * джерела розкладу (SourceWatchPanel), час у дорозі за GPS (GpsRunTimesPanel) і поїздки пасажирів із GPS телефона
+ * («Маячок», rides/RidesSection). Угорі — плитки й позначка
  * незбережених змін; маршрут, напрямок і шлях — чіпами. city — місто датасету (перемикач над вкладками); без нього — Малин.
  */
 export const ScheduleEditorTab: React.FC<{ city?: string; section?: string }> = ({ city = DEFAULT_TRANSPORT_CITY, section = '' }) => {
-  const editorSection: EditorSection = section === 'sources' || section === 'gps' ? section : '';
+  const editorSection: EditorSection = section === 'sources' || section === 'gps' || section === 'rides' ? section : '';
   const [baseDataset, setBaseDataset] = useState<TransportDataset | null>(null);
+  /** Назви зупинок міста — розділу «Поїздки» */
+  const stopNames = useMemo(() => new Map((baseDataset?.stops ?? []).map((s) => [s.id, s.name])), [baseDataset]);
   const [routes, setRoutes] = useState<TransportRouteDto[]>([]);
   const [trips, setTrips] = useState<TransportTripDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -523,6 +528,7 @@ export const ScheduleEditorTab: React.FC<{ city?: string; section?: string }> = 
 
       {editorSection === 'sources' && <SourceWatchPanel defaultOpen />}
       {editorSection === 'gps' && <GpsRunTimesPanel city={city} defaultOpen />}
+      {editorSection === 'rides' && <RidesSection city={city} stopNames={stopNames} />}
 
       {editorSection === '' && (
         <>

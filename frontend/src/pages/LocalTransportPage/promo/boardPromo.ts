@@ -37,6 +37,11 @@ export function shouldOfferPhone(now = Date.now()): boolean {
   return !(typeof s.dismissedAt === 'number' && now - s.dismissedAt < ASK_AGAIN_DAYS * 86400_000);
 }
 
+/** Цей браузер уже лишав номер (у слоті, бронюванні чи на сторінці подарунка) — підказка «Маячку», чи питати сервер про доступ */
+export function hasLeftPhone(): boolean {
+  return read().phone === 'left';
+}
+
 /**
  * Подія вікна «номер лишили»: слот, що вже на екрані, ховається одразу, а не з наступним відкриттям сайту (номер дали
  * на сторінці подарунка пасажирові № 1000 чи у формі бронювання поверх табло)

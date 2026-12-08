@@ -7,6 +7,7 @@ import { visitorId } from '@/analytics/visitorId';
 import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
 import { cityField } from '@/site/transportCity';
 import type { PassengerGiftState } from '@/types';
+import { coverRoot } from '@/utils/coverRoot';
 import { markPhoneLeft, uaMobile } from '../promo/boardPromo';
 import { markGiftClaimed, sawGiftVideo, whereField, type GiftWhere } from './passengerGift';
 import './PassengerGiftSheet.css';
@@ -78,17 +79,10 @@ export default function PassengerGiftSheet({
   useEffect(() => {
     const active = document.activeElement;
     const before = active instanceof HTMLElement && active !== document.body ? active : null;
-    const root = document.getElementById('root');
-    if (root) {
-      root.inert = true;
-      root.setAttribute('aria-hidden', 'true');
-    }
+    const uncover = coverRoot();
     title.current?.focus({ preventScroll: true });
     return () => {
-      if (root) {
-        root.inert = false;
-        root.removeAttribute('aria-hidden');
-      }
+      uncover();
       if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);

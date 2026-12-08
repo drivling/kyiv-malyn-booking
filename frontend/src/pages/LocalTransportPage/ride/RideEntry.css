@@ -1,0 +1,77 @@
+/* «Маячок» на табло (RideEntry.tsx): кнопка «Я їду цим» під карткою рейсу і рядок «Сідаєте в інший автобус?» */
+.lt-ride-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 8px 14px;
+  border: 2px solid var(--lt-accent, #00aff5);
+  border-radius: var(--lt-radius-sm, 12px);
+  background: var(--lt-accent-light, rgba(0, 175, 245, 0.12));
+  color: var(--lt-text, #054752);
+  font: inherit;
+  font-size: var(--lt-fs-md, 1rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+.lt-ride-btn:hover {
+  background: rgba(0, 175, 245, 0.2);
+}
+.lt-ride-btn:focus-visible,
+.lt-ride-other__route:focus-visible {
+  outline: 3px solid rgba(0, 175, 245, 0.5);
+  outline-offset: 2px;
+}
+.lt-ride-btn__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lt-accent, #00aff5);
+}
+
+.lt-ride-other {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--lt-border, #dde3e6);
+  border-radius: var(--lt-radius-sm, 12px);
+}
+.lt-ride-other__title {
+  margin: 0;
+  font-size: var(--lt-fs-base, 0.875rem);
+  font-weight: 600;
+  color: var(--lt-text, #054752);
+}
+.lt-ride-other__routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lt-ride-other__route {
+  min-width: 48px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border: 2px solid var(--lt-route-color, var(--lt-accent, #00aff5));
+  border-radius: 999px;
+  background: var(--lt-route-color, var(--lt-accent, #00aff5));
+  color: var(--lt-route-fg, #fff);
+  font: inherit;
+  font-size: var(--lt-fs-base, 0.875rem);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.lt-ride-note {
+  margin: 10px 0 0;
+  font-size: var(--lt-fs-sm, 0.75rem);
+  color: var(--lt-text-muted, #708c91);
+}
