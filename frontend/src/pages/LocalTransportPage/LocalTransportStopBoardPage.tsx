@@ -21,7 +21,9 @@ import { LocalTransportSchemeMini } from './LocalTransportSchemeMini';
 import { buildSchemeUrl } from './schemeMini';
 import { formatDateUrl, parseDateUrl } from './dateUrl';
 import { serviceDayForDate } from './journey/buildTimetable';
-import { getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
+import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
+import { liveAt, liveSourceText, liveStateText, liveWarningAt, liveWarningText, type LiveAt, type LiveWarningAt } from './live/transportLive';
+import { useTransportLive } from './live/useTransportLive';
 import { useTransportDataset } from './dataset/useTransportDataset';
 import { TransportStatusBar } from './TransportStatusBar';
 import { datasetToLocalViewModel } from './dataset/datasetAdapter';
@@ -361,10 +363,31 @@ const StopBoard: React.FC = () => {
     return d ? serviceDayForDate(d) : undefined;
   }, [searchDate]);
 
-  const departures = useMemo(() => {
+  const scheduledDepartures = useMemo(() => {
     if (!selectedStop || !stopsByRoute) return [];
     return buildStopDepartures(selectedStop, routes, stopsByRoute, stopsCatalog, variantsByRoute, serviceDay);
   }, [selectedStop, routes, stopsByRoute, stopsCatalog, variantsByRoute, serviceDay]);
+
+  /**
+   * Живе табло (live/transportLive.ts): позначки пасажирів зсувають час саме свого рейсу на цій зупинці й далі за
+   * маршрутом. Лише на сьогодні; порядок і фільтр «з обраного часу» — за показаним часом, тож рейс, що за графіком
+   * «вже вирушив», а насправді запізнюється, лишається на табло.
+   */
+  const liveToday = travelDayOffsetDays === 0 && !isPrerendering() && Boolean(selectedStop);
+  const live = useTransportLive(siteTransportCity(), liveToday);
+  const departures = useMemo(() => {
+    const serviceDate = getKyivDateString();
+    const nowMs = Date.now();
+    const rows = scheduledDepartures.map((r) => {
+      const scheduledMins = roundedDepartureMins(r.departureMins);
+      const opts = { tripId: r.tripId, serviceDate, stopId: selectedStop, scheduledMins, nowMs };
+      const at: LiveAt | null = live ? liveAt(live, opts) : null;
+      const warning: LiveWarningAt | null = live ? liveWarningAt(live, opts) : null;
+      return { ...r, live: at, warning, shownMins: at ? at.shownMins : scheduledMins };
+    });
+    return live ? [...rows].sort((a, b) => a.shownMins - b.shownMins) : rows;
+    // nowTick — щохвилини оновити «N хв тому»
+  }, [scheduledDepartures, live, selectedStop, nowTick]);
 
   /** Усі маршрути з відправленнями на зупинці за день — чіпи-фільтри під заголовком */
   const lineIdsAtStop = useMemo(
@@ -395,9 +418,9 @@ const StopBoard: React.FC = () => {
   const stopSeo = useMemo(() => {
     if (selectedStop && selectedStopTitle) {
       const routeIds = [
-        ...new Set(departures.map((d) => d.routeId)),
+        ...new Set(scheduledDepartures.map((d) => d.routeId)),
       ].sort((a, b) => Number(a) - Number(b) || String(a).localeCompare(String(b)));
-      const sample = departures
+      const sample = scheduledDepartures
         .slice()
         .sort((a, b) => a.departureMins - b.departureMins)
         .slice(0, 8)
@@ -449,13 +472,13 @@ const StopBoard: React.FC = () => {
                 acceptedAnswer: { '@type': 'Answer', text: item.a },
               })),
             },
-            ...(departures.length
+            ...(scheduledDepartures.length
               ? [
                   {
                     '@type': 'ItemList',
                     name: `Відправлення зі зупинки ${selectedStopTitle}`,
-                    numberOfItems: Math.min(departures.length, 40),
-                    itemListElement: departures
+                    numberOfItems: Math.min(scheduledDepartures.length, 40),
+                    itemListElement: scheduledDepartures
                       .slice()
                       .sort((a, b) => a.departureMins - b.departureMins)
                       .slice(0, 40)
@@ -487,7 +510,7 @@ const StopBoard: React.FC = () => {
         })),
       },
     };
-  }, [selectedStop, selectedStopTitle, departures, stopArticle, profile, copyCity, hubFaq]);
+  }, [selectedStop, selectedStopTitle, scheduledDepartures, stopArticle, profile, copyCity, hubFaq]);
 
   usePageSeo(stopSeo);
 
@@ -495,14 +518,14 @@ const StopBoard: React.FC = () => {
   const visibleDepartures = useMemo(() => {
     const byLine = lineFilter ? departures.filter((r) => r.routeId === lineFilter) : departures;
     if (!byLine.length || showFullDay) return byLine;
-    return byLine.filter((r) => roundedDepartureMins(r.departureMins) >= referenceMins);
+    return byLine.filter((r) => r.shownMins >= referenceMins);
   }, [departures, lineFilter, showFullDay, referenceMins]);
 
   /** Підсвітка: у режимі «з часу» — перший рядок; у «весь день» — перший ≥ часу. */
   const highlightIndex = useMemo(() => {
     if (!visibleDepartures.length) return -1;
     if (!showFullDay) return 0;
-    const idx = visibleDepartures.findIndex((r) => roundedDepartureMins(r.departureMins) >= referenceMins);
+    const idx = visibleDepartures.findIndex((r) => r.shownMins >= referenceMins);
     return idx >= 0 ? idx : -1;
   }, [visibleDepartures, showFullDay, referenceMins]);
 
@@ -780,6 +803,8 @@ const StopBoard: React.FC = () => {
                   const isNext = highlightIndex >= 0 && i === highlightIndex;
                   const depMins = roundedDepartureMins(row.departureMins);
                   const depClock = formatMinsClock(depMins);
+                  const shownClock = formatMinsClock(row.shownMins);
+                  const moved = row.live !== null && row.live.state !== 'passed' && row.shownMins !== depMins;
                   const qs = new URLSearchParams();
                   qs.set('stop', selectedStop);
                   qs.set('dir', row.direction);
@@ -790,9 +815,11 @@ const StopBoard: React.FC = () => {
                   // Відлік лише для сьогоднішньої дати (за Києвом), як на картках планувальника
                   let waitLabel = 'відправлення';
                   let waitMod = '';
-                  if (travelDayOffsetDays === 0) {
-                    let deltaMins = depMins - countdownBaselineMins;
-                    if (deltaMins < 0 && countdownBaselineMins >= 22 * 60 && depMins < 4 * 60) {
+                  if (row.live?.state === 'passed') {
+                    waitLabel = `проїхав о ${shownClock}`;
+                  } else if (travelDayOffsetDays === 0) {
+                    let deltaMins = row.shownMins - countdownBaselineMins;
+                    if (deltaMins < 0 && countdownBaselineMins >= 22 * 60 && row.shownMins < 4 * 60) {
                       deltaMins += 24 * 60;
                     }
                     if (deltaMins > 0) {
@@ -805,7 +832,17 @@ const StopBoard: React.FC = () => {
                       waitLabel = 'вже вирушив';
                     }
                   }
-                  const aria = `Маршрут ${routeNo(row.routeId)}, відправлення ${depClock}, ${row.destination}`;
+                  const liveLine = row.live ? `${row.live.state === 'passed' ? `проїхав о ${shownClock}` : liveStateText(row.live)} · ${liveSourceText(row.live)}` : '';
+                  const warningLine = row.warning ? `⚠ ${liveWarningText(row.warning, displayNameForStopKey(row.warning.stopId, stopsCatalog))}` : '';
+                  const aria = [
+                    `Маршрут ${routeNo(row.routeId)}`,
+                    moved ? `за розкладом ${depClock}, очікується ${shownClock}` : `відправлення ${depClock}`,
+                    row.destination,
+                    liveLine,
+                    warningLine,
+                  ]
+                    .filter(Boolean)
+                    .join(', ');
                   return (
                     <React.Fragment key={`${row.tripId}-${depMins}-${i}`}>
                     <li>
@@ -831,7 +868,10 @@ const StopBoard: React.FC = () => {
                           : {})}
                       >
                         <div className="lt-board-card__time" aria-hidden>
-                          <span className="lt-board-card__clock">{depClock}</span>
+                          <span className={`lt-board-card__clock ${moved ? `lt-board-card__clock--${row.live?.state}` : ''}`}>
+                            {row.live?.state === 'passed' ? depClock : shownClock}
+                            {moved ? <s className="lt-board-card__sched">{depClock}</s> : null}
+                          </span>
                           <span className={`lt-board-card__wait ${waitMod}`}>{waitLabel}</span>
                         </div>
                         <div className="lt-board-card__body">
@@ -845,6 +885,13 @@ const StopBoard: React.FC = () => {
                             <span aria-hidden>→ </span>
                             {row.destination}
                           </span>
+                          {row.live ? (
+                            <span className={`lt-board-card__live lt-board-card__live--${row.live.state}`}>
+                              <span className="lt-live-dot" aria-hidden />
+                              {row.live.state === 'passed' ? liveSourceText(row.live) : liveLine}
+                            </span>
+                          ) : null}
+                          {warningLine ? <span className="lt-board-card__warn">{warningLine}</span> : null}
                         </div>
                       </Link>
                       {rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins) ? (

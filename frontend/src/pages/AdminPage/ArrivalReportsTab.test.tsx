@@ -8,7 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
-import type { ArrivalReportStats } from '@/types';
+import type { ArrivalReportStats, TransportLiveSettingView } from '@/types';
 import { ArrivalReportsTab } from './ArrivalReportsTab';
 
 const STATS: ArrivalReportStats = {
@@ -119,5 +119,64 @@ describe('ArrivalReportsTab', () => {
     render(<ArrivalReportsTab />);
     expect(await screen.findByText('За цей період позначок ще немає.')).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Рейси на зупинках' })).toBeNull();
+  });
+
+  it('«Показ на табло»: галочка зберігається для міста вкладки; мітки «на табло зараз» та «інший автобус?»', async () => {
+    const now = Date.now();
+    // доба й час рейсу за Києвом для моменту «now − хвилин»
+    const kyivSlot = (minsAgo: number) => {
+      const p = Object.fromEntries(
+        new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+          .formatToParts(new Date(now - minsAgo * 60_000))
+          .map((x) => [x.type, x.value])
+      );
+      return { serviceDate: `${p.year}-${p.month}-${p.day}`, scheduledTime: `${p.hour}:${p.minute}` };
+    };
+    const recent = [
+      // розклад 11 хв тому + запізнення 6 → автобус був 5 хв тому
+      { ...STATS.recent[0], id: 51, liveStatus: 'trip' as const, ...kyivSlot(11), createdAt: new Date(now - 5 * 60_000).toISOString() },
+      { ...STATS.recent[0], id: 52, liveStatus: 'other_bus' as const, delayMin: 40, actualTime: '08:50' },
+      // дійшла щойно (офлайн-черга), але автобус був 5 год тому — свіжість від події, не від приходу
+      { ...STATS.recent[0], id: 53, liveStatus: 'trip' as const, ...kyivSlot(306), createdAt: new Date(now).toISOString() },
+    ];
+    mock({ ...STATS, summary: [{ ...STATS.summary[0], otherBus: 1 }], recent });
+    const setting = (key: TransportLiveSettingView['key'], value: number | boolean): TransportLiveSettingView => ({
+      key,
+      kind: typeof value === 'boolean' ? 'bool' : 'int',
+      label: key === 'arrivals.delay' ? 'Поправляти час рейсу' : key === 'arrivals.missed' ? 'Попереджати «автобуса не було»' : 'Скільки тримати позначку',
+      help: '',
+      value,
+      default: typeof value === 'boolean' ? false : 90,
+      defaultSource: 'code',
+      stored: null,
+      updatedAt: null,
+      lockedBy: null,
+    });
+    let items = [setting('arrivals.delay', false), setting('arrivals.missed', false), setting('arrivals.ttlMin', 90)];
+    const puts: { url: string; body: unknown }[] = [];
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/live/settings`, () => HttpResponse.json({ items })),
+      http.put(`${TEST_API_URL}/admin/transport/live/settings`, async ({ request }) => {
+        const body = (await request.json()) as { key: TransportLiveSettingView['key']; value: boolean };
+        puts.push({ url: new URL(request.url).search, body });
+        items = items.map((s) => (s.key === body.key ? { ...s, value: body.value, stored: body.value } : s));
+        return HttpResponse.json(items.find((s) => s.key === body.key));
+      }),
+    );
+    const user = userEvent.setup();
+    render(<ArrivalReportsTab city="Korosten" />);
+    const group = await screen.findByRole('group', { name: 'Показ на табло' });
+    const toggle = await within(group).findByLabelText('Поправляти час рейсу');
+    const list = await screen.findByRole('list', { name: 'Останні позначки' });
+    // показ вимкнено — на табло нічого; «інший автобус?» видно завжди
+    expect(list).not.toHaveTextContent('на табло зараз');
+    expect(within(list).getAllByText('інший автобус?')).toHaveLength(1);
+    expect(screen.getByText('інший автобус ×1')).toBeInTheDocument();
+
+    await user.click(toggle);
+    await waitFor(() => expect(puts).toEqual([{ url: '?city=Korosten', body: { key: 'arrivals.delay', value: true } }]));
+    // свіжа позначка рейсу — на табло; давніша за 90 хв — ні
+    await waitFor(() => expect(within(list).getAllByText('на табло зараз')).toHaveLength(1));
+    expect(within(list).getAllByRole('listitem')[0]).toHaveTextContent('на табло зараз');
   });
 });

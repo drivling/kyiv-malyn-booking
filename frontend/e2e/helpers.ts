@@ -70,6 +70,11 @@ export async function mockBackendApi(page: Page) {
       );
     }
 
+    // Живе табло: за замовчуванням поправок немає (спеки підміняють своїм page.route)
+    if (method === 'GET' && path === '/transport/live') {
+      return json(route, 200, { asOf: new Date().toISOString(), trips: [], warnings: [], extra: [] });
+    }
+
     if (method === 'GET' && path === '/transport/dataset') {
       return json(route, 200, {
         // Маршрут №2: Базар → Вокзал → Лікарня (обидва напрямки), сегменти 4 хв і 5 хв.

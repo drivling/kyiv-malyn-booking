@@ -130,6 +130,8 @@ export type ArrivalReportRow = {
   source: ArrivalSource;
   clientId: string | null;
   clientEventId: string | null;
+  /** Мить події (`occurredAt` клієнта, перевірений `resolveOccurredAt`, або «зараз» сервера) — живе табло рахує свіжість від неї */
+  occurredAt: Date;
 };
 
 export type ArrivalRowError = 'too_far' | 'too_old';
@@ -177,6 +179,7 @@ export function buildArrivalRow(input: ArrivalReportInput, now: Date): { row: Ar
       source: input.source,
       clientId: input.clientId,
       clientEventId: input.clientEventId,
+      occurredAt: at,
     },
   };
 }
@@ -198,6 +201,8 @@ export type ArrivalSummaryRow = {
   scheduledTime: string;
   arrived: number;
   missed: number;
+  /** Скільки «приїхав» сервер визнав, найпевніше, іншим автобусом (поза вікном рейсу — liveStatus other_bus) */
+  otherBus: number;
   /** Середнє / мінімальне / максимальне «факт − розклад», хв; null — приїздів не було */
   avgDelay: number | null;
   minDelay: number | null;
@@ -207,7 +212,14 @@ export type ArrivalSummaryRow = {
   lastAt: string;
 };
 
-export type ArrivalReportView = ArrivalReportRow & { id: number; createdAt: string };
+export type ArrivalReportView = Omit<ArrivalReportRow, 'occurredAt'> & {
+  id: number;
+  createdAt: string;
+  /** мить події, ISO; null — старі позначки (тоді подія ≈ createdAt) */
+  occurredAt: string | null;
+  /** живе табло: trip — про цей рейс, other_bus — найпевніше інший автобус; null — старі позначки */
+  liveStatus: string | null;
+};
 
 export type ArrivalReportStats = {
   days: ReportDays;
@@ -253,6 +265,8 @@ export async function arrivalReportStats(
     clientId: r.clientId,
     clientEventId: r.clientEventId ?? null,
     createdAt: r.createdAt.toISOString(),
+    occurredAt: r.occurredAt ? r.occurredAt.toISOString() : null,
+    liveStatus: r.liveStatus ?? null,
   }));
 
   type Acc = ArrivalSummaryRow & { delays: number[]; dates: Set<string> };
@@ -268,6 +282,7 @@ export async function arrivalReportStats(
         scheduledTime: r.scheduledTime,
         arrived: 0,
         missed: 0,
+        otherBus: 0,
         avgDelay: null,
         minDelay: null,
         maxDelay: null,
@@ -282,6 +297,7 @@ export async function arrivalReportStats(
     } else {
       acc.missed += 1;
     }
+    if (r.liveStatus === 'other_bus') acc.otherBus += 1;
     acc.dates.add(r.serviceDate);
     if (r.createdAt > acc.lastAt) acc.lastAt = r.createdAt;
     by.set(k, acc);

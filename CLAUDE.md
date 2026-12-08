@@ -935,8 +935,20 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
   dataset is replaced wholesale; route/stop/scheduled time are stored as text). Actual time is the server's
-  Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Statistics only for now:
-  admin tab `/admin/arrivals` (`ArrivalReportsTab`). Logic in `backend/src/arrival-reports.ts`,
+  Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Admin tab `/admin/arrivals`
+  (`ArrivalReportsTab`). **Live board** (`Docs/transport-rides-roadmap.md`, «Живий шар»): at write time the server
+  stores `liveStatus` — `trip` inside the «Маячок» binding window (late ≤ min(25 min, 60 % of the headway to the next
+  trip of that route and direction), early ≤ 8 min; `missed` is always `trip`) or `other_bus` (probably an
+  unscheduled bus: never shifts the board, labelled «інший автобус?» in the tab). `GET /transport/live?city=`
+  (`backend/src/transport-live.ts`, public, `max-age=15`) returns `trips` (delay of a trip from its furthest
+  `arrived` report), `warnings` (`missed` with no later `arrived`) and an empty `extra` (for «Маячок» rides later);
+  shown only when the per-city switches in the tab say so (`SiteSetting` `transport.live.<city>`:
+  `arrivals.delay`, `arrivals.missed`, `arrivals.ttlMin`; both switches off by default; `GET` / `PUT
+  /admin/transport/live/settings`). The stop board and the route page (`LocalTransportPage/live/`,
+  `useTransportLive`: every 30 s, today only, visible tab only, at once after one's own report) shift **only that
+  trip** at the reported stop and later («проїхав о …» at the reported stop, new time over the struck-out schedule,
+  «за словами пасажира N хв тому»); the board sorts and filters by the shown time; the full timetable, SEO and
+  prerender stay on the schedule. Logic in `backend/src/arrival-reports.ts`,
   `useLongPress.ts`, `arrivalReport.ts`. Facebook post for users: `Docs/arrivals-facebook-post.md`.
 - «Люди» (`/admin/people`, `AdminPage/people/`, `backend/src/people/admin.ts`, `Docs/people.md`): the unified people base
   (site events + LiveShop venues). Three sections on the shared admin kit with one filter kept in the page address:

@@ -157,6 +157,7 @@ function buildArrivalRow(input, now) {
             source: input.source,
             clientId: input.clientId,
             clientEventId: input.clientEventId,
+            occurredAt: at,
         },
     };
 }
@@ -195,6 +196,8 @@ async function arrivalReportStats(prisma, opts = {}) {
         clientId: r.clientId,
         clientEventId: r.clientEventId ?? null,
         createdAt: r.createdAt.toISOString(),
+        occurredAt: r.occurredAt ? r.occurredAt.toISOString() : null,
+        liveStatus: r.liveStatus ?? null,
     }));
     const by = new Map();
     for (const r of views) {
@@ -207,6 +210,7 @@ async function arrivalReportStats(prisma, opts = {}) {
                 scheduledTime: r.scheduledTime,
                 arrived: 0,
                 missed: 0,
+                otherBus: 0,
                 avgDelay: null,
                 minDelay: null,
                 maxDelay: null,
@@ -223,6 +227,8 @@ async function arrivalReportStats(prisma, opts = {}) {
         else {
             acc.missed += 1;
         }
+        if (r.liveStatus === 'other_bus')
+            acc.otherBus += 1;
         acc.dates.add(r.serviceDate);
         if (r.createdAt > acc.lastAt)
             acc.lastAt = r.createdAt;

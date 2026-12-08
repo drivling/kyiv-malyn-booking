@@ -591,6 +591,42 @@ test.describe('transport', () => {
       expect((await posted).postDataJSON()).toMatchObject({ kind: 'arrived', tripId: expect.any(String), stopId: 'st_a', scheduledTime: '08:30', source: 'route' });
       await expect(dialog).toContainText('Записали: автобус приїхав о 08:33 — запізнення 3 хв.');
     });
+
+    test('live board: a passenger report shifts only that trip on the next stop', async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-16T05:38:00Z')); // 08:38 за Києвом
+      // рейс 08:30 з «Базару» був там о 08:36 — запізнюється на 6 хв
+      await page.route(
+        (url) => /\/transport\/live$/.test(url.pathname),
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              asOf: '2026-09-16T05:38:00.000Z',
+              trips: [
+                {
+                  serviceDate: '2026-09-16',
+                  tripId: 't1',
+                  routeId: '2',
+                  delaySec: 360,
+                  lastStopId: 'st_a',
+                  lastStopScheduled: '08:30',
+                  lastStopAt: '2026-09-16T05:36:00.000Z',
+                  lastSeenAt: '2026-09-16T05:36:00.000Z',
+                  source: 'report',
+                },
+              ],
+              warnings: [],
+              extra: [],
+            }),
+          })
+      );
+      await page.goto('/transport/stop/st_b?d=16.09.26');
+      const card = page.getByRole('link', { name: /Маршрут 2, за розкладом 08:34, очікується 08:40/ });
+      await expect(card).toBeVisible();
+      await expect(card).toContainText('запізнюється на 6 хв · за словами пасажира 2 хв тому');
+      await expect(card.locator('s')).toHaveText('08:34');
+    });
   });
 });
 

@@ -136,6 +136,8 @@ test('resolveOccurredAt / buildArrivalRow: час події з черги, а �
   const late = buildArrivalRow(input({ occurredAt: kyiv('17:50'), minutesAgo: 2, clientEventId: 'ev-0001-aaaa' }), now);
   assert.ok('row' in late);
   assert.deepEqual([late.row.serviceDate, late.row.actualTime, late.row.delayMin, late.row.clientEventId], ['2026-10-09', '17:48', 2, 'ev-0001-aaaa']);
+  // мить події зберігається в рядку — живе табло рахує свіжість від неї, а не від createdAt
+  assert.equal(late.row.occurredAt.getTime(), kyiv('17:50').getTime());
   assert.deepEqual(buildArrivalRow(input({ occurredAt: kyiv('17:50', '2026-10-01') }), now), { error: 'too_old' });
   assert.deepEqual(buildArrivalRow(input(), now), { error: 'too_far' });
   // через північ із occurredAt: доба рейсу — за розкладом
@@ -165,7 +167,7 @@ test('parseReportDays', () => {
   assert.equal(parseReportDays(undefined), 30);
 });
 
-type Stored = ArrivalReportRow & { id: number; createdAt: Date };
+type Stored = ArrivalReportRow & { id: number; createdAt: Date; liveStatus?: string | null };
 
 /**
  * Сервер тесту слухає саме 127.0.0.1. `request(app)` у supertest слухає `::` (порт 0), а стукає на
@@ -186,14 +188,31 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
 });
 
-async function makeApp(initial: Stored[] = [], opts: { createThrows?: { code: string }; now?: Date } = {}) {
+async function makeApp(initial: Stored[] = [], opts: { createThrows?: { code: string }; now?: Date; live?: Record<string, unknown> } = {}) {
   const rows: Stored[] = [...initial];
   /** Годинник сервера: тест пересуває `clock.now` між запитами */
   const clock = { now: opts.now ?? NOON };
   let createThrows = opts.createThrows;
+  const settings = new Map<string, { key: string; value: unknown; updatedAt: Date }>();
+  if (opts.live) settings.set('transport.live.Malyn', { key: 'transport.live.Malyn', value: opts.live, updatedAt: clock.now });
+  const trips = [
+    { id: 't5_back_0', serviceId: 'everyday', departureTime: '11:10:00' },
+    { id: 't5_back_1', serviceId: 'everyday', departureTime: '12:00:00' },
+    { id: 't5_back_2', serviceId: 'everyday', departureTime: '12:50:00' },
+  ];
   const prisma = {
     transportTrip: {
       findUnique: async ({ where }: { where: { cityCode_id: { id: string } } }) => (where.cityCode_id.id === 't5_back_1' ? { routeId: '5' } : null),
+      // №5 «назад» щодня кожні 50 хв: інтервал для вікна живого табло (transport-live.ts)
+      findMany: async () => trips,
+    },
+    siteSetting: {
+      findUnique: async ({ where }: { where: { key: string } }) => settings.get(where.key) ?? null,
+      upsert: async ({ where, create, update }: { where: { key: string }; create: { key: string; value: unknown }; update: { value: unknown } }) => {
+        const row = { key: where.key, value: settings.has(where.key) ? update.value : create.value, updatedAt: clock.now };
+        settings.set(where.key, row);
+        return row;
+      },
     },
     transportStop: {
       findUnique: async ({ where }: { where: { cityCode_id: { id: string } } }) =>
@@ -212,13 +231,15 @@ async function makeApp(initial: Stored[] = [], opts: { createThrows?: { code: st
       },
       findFirst: async ({ where }: { where: { clientId: string; clientEventId: string } }) => {
         const r = rows.find((x) => x.clientId === where.clientId && x.clientEventId === where.clientEventId);
-        return r ? { actualTime: r.actualTime, delayMin: r.delayMin } : null;
+        return r ? { actualTime: r.actualTime, delayMin: r.delayMin, liveStatus: r.liveStatus ?? null } : null;
       },
-      findMany: async (args: { where?: { createdAt?: { gte: Date }; serviceDate?: { gte: string } } }) => {
+      findMany: async (args: { where?: { createdAt?: { gte: Date }; serviceDate?: { gte?: string; in?: string[] }; liveStatus?: string } }) => {
         const gte = args.where?.createdAt?.gte;
         const day = args.where?.serviceDate?.gte;
+        const days = args.where?.serviceDate?.in;
+        const live = args.where?.liveStatus;
         return rows
-          .filter((r) => (!gte || r.createdAt >= gte) && (!day || r.serviceDate >= day))
+          .filter((r) => (!gte || r.createdAt >= gte) && (!day || r.serviceDate >= day) && (!days || days.includes(r.serviceDate)) && (!live || r.liveStatus === live))
           .sort((a, b) => b.id - a.id);
       },
       deleteMany: async ({ where }: { where: { id: number } }) => {
@@ -381,4 +402,97 @@ test('DELETE /admin/transport/arrival-reports/:id', async () => {
   await request(app).delete('/admin/transport/arrival-reports/9').set('Authorization', auth).expect(404);
   await request(app).delete('/admin/transport/arrival-reports/1').set('Authorization', auth).expect(200);
   assert.equal(rows.length, 0);
+});
+
+// ── Живе табло (src/transport-live.ts): позначка зсуває цей рейс, лише коли власник увімкнув показ ──
+
+test('POST: показ вимкнено — live: off, статус усе одно пишеться (той самий рейс у вікні)', async () => {
+  const { app, rows } = await makeApp([], { now: kyivNov('12:06') });
+  const res = await request(app).post('/transport/arrival-reports').send({ ...base, scheduledTime: '12:00' }).expect(201);
+  assert.equal(res.body.live, 'off');
+  assert.equal(rows[0].liveStatus, 'trip');
+  assert.equal(rows[0].delayMin, 6);
+});
+
+test('POST: показ увімкнено — у вікні «shown», далеко від графіка «other_bus» (60 % інтервалу 50 хв = 30, межа 25)', async () => {
+  const { app, rows, clock } = await makeApp([], { now: kyivNov('12:06'), live: { 'arrivals.delay': true } });
+  const near = await request(app).post('/transport/arrival-reports').send({ ...base, scheduledTime: '12:00' }).expect(201);
+  assert.equal(near.body.live, 'shown');
+  clock.now = kyivNov('12:27');
+  const far = await request(app).post('/transport/arrival-reports').set('X-Forwarded-For', '203.0.113.9').send({ ...base, scheduledTime: '12:00' }).expect(201);
+  assert.equal(far.body.delayMin, 27);
+  assert.equal(far.body.live, 'other_bus');
+  assert.deepEqual(rows.map((r) => r.liveStatus), ['trip', 'other_bus']);
+});
+
+test('GET /transport/live: вимкнено — порожньо; увімкнено — поправка рейсу й попередження, «інший автобус» не зсуває', async () => {
+  const at = kyivNov('12:06');
+  const row = (id: number, over: Partial<Stored>): Stored => ({
+    id,
+    kind: 'arrived',
+    routeId: '5',
+    tripId: 't5_back_1',
+    direction: 'back',
+    stopId: 'st_0015',
+    serviceDate: '2026-11-20',
+    scheduledTime: '12:00',
+    actualTime: '12:06',
+    delayMin: 6,
+    waitedMin: null,
+    source: 'board',
+    clientId: null,
+    clientEventId: null,
+    createdAt: at,
+    liveStatus: 'trip',
+    ...over,
+  });
+  const reports = [
+    row(1, {}),
+    row(2, { tripId: 't5_back_2', scheduledTime: '12:50', actualTime: '13:30', delayMin: 40, liveStatus: 'other_bus' }),
+    row(3, { kind: 'missed', tripId: 't5_back_0', scheduledTime: '11:40', actualTime: null, delayMin: null, waitedMin: 20, createdAt: kyivNov('12:00') }),
+  ];
+  const off = await makeApp(reports, { now: kyivNov('12:10') });
+  const empty = await request(off.app).get('/transport/live').expect(200);
+  assert.deepEqual([empty.body.trips, empty.body.warnings, empty.body.extra], [[], [], []]);
+
+  const on = await makeApp(reports, { now: kyivNov('12:10'), live: { 'arrivals.delay': true, 'arrivals.missed': true } });
+  const res = await request(on.app).get('/transport/live').expect(200);
+  assert.match(String(res.headers['cache-control']), /max-age=15/);
+  assert.deepEqual(
+    res.body.trips.map((t: { tripId: string; delaySec: number; lastStopId: string; lastStopScheduled: string; source: string }) => [t.tripId, t.delaySec, t.lastStopId, t.lastStopScheduled, t.source]),
+    [['t5_back_1', 360, 'st_0015', '12:00', 'report']]
+  );
+  assert.equal(res.body.trips[0].lastStopAt, kyivNov('12:06').toISOString());
+  assert.deepEqual(
+    res.body.warnings.map((w: { tripId: string; stopId: string; waitedMin: number }) => [w.tripId, w.stopId, w.waitedMin]),
+    [['t5_back_0', 'st_0015', 20]]
+  );
+
+  // видалена в адмінці позначка зникає з табло
+  await request(on.app).delete('/admin/transport/arrival-reports/1').set('Authorization', adminAuthToken(TEST_ADMIN_PASSWORD)).expect(200);
+  const after = await request(on.app).get('/transport/live').expect(200);
+  assert.deepEqual(after.body.trips, []);
+});
+
+test('admin: налаштування живого табло — рядки для SettingRow, запис, межі, null — типове', async () => {
+  const { app } = await makeApp([], { now: NOON });
+  const auth = adminAuthToken(TEST_ADMIN_PASSWORD);
+  await request(app).get('/admin/transport/live/settings').expect(401);
+  const list = await request(app).get('/admin/transport/live/settings').set('Authorization', auth).expect(200);
+  assert.deepEqual(
+    list.body.items.map((s: { key: string; value: unknown; stored: unknown }) => [s.key, s.value, s.stored]),
+    [
+      ['arrivals.delay', false, null],
+      ['arrivals.missed', false, null],
+      ['arrivals.ttlMin', 90, null],
+    ]
+  );
+  const on = await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'arrivals.delay', value: true }).expect(200);
+  assert.deepEqual([on.body.value, on.body.stored], [true, true]);
+  await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'arrivals.ttlMin', value: 5 }).expect(400);
+  await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'nope', value: true }).expect(400);
+  await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'arrivals.delay', value: 'yes' }).expect(400);
+  const reset = await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'arrivals.delay', value: null }).expect(200);
+  assert.deepEqual([reset.body.value, reset.body.stored], [false, null]);
+  await request(app).get('/admin/transport/live/settings?city=Nowhere').set('Authorization', auth).expect(404);
 });

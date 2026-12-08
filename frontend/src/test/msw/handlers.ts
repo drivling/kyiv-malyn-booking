@@ -34,6 +34,10 @@ export const handlers = [
   }),
 
   http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(emptyDataset)),
+  // Живе табло (поправки рейсів за позначками пасажирів): за замовчуванням нічого — табло як за розкладом
+  http.get(`${TEST_API_URL}/transport/live`, () => HttpResponse.json({ asOf: new Date().toISOString(), trips: [], warnings: [], extra: [] })),
+  // Галочки «Показ на табло» у вкладці «Факт прибуття»: за замовчуванням порожньо
+  http.get(`${TEST_API_URL}/admin/transport/live/settings`, () => HttpResponse.json({ items: [] })),
   // телефони «Зубастика»: сервер відповідає типовими — сторінки показують ті самі, що в коді
   http.get(`${TEST_API_URL}/site/zubastyk-phones`, () => HttpResponse.json({ phones: ZUBASTYK_PHONES })),
   // Блок «Джерела розкладу» в редакторі графіка: за замовчуванням джерел немає
