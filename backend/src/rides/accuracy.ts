@@ -153,7 +153,12 @@ function boundLegs(rides: AccuracyRide[]): BoundLeg[] {
   return out;
 }
 
-export function accuracyReport(rides: AccuracyRide[], reports: AccuracyReportRow[]): AccuracyReport {
+/**
+ * @param opts.reportTtlMin скільки хвилин табло тримає позначку (`arrivals.ttlMin` міста): зупинки, які автобус
+ *   проїхав пізніше, табло вже показувало за розкладом, тож у порівняння `reports` вони не йдуть. Немає — без межі.
+ */
+export function accuracyReport(rides: AccuracyRide[], reports: AccuracyReportRow[], opts: { reportTtlMin?: number } = {}): AccuracyReport {
+  const ttlMs = opts.reportTtlMin !== undefined ? opts.reportTtlMin * 60_000 : Infinity;
   const legs = boundLegs(rides);
 
   const rideSamples: Sample[] = legs.flatMap((b) => accuracySamples(b.plan, b.trip, b.leg)).map((s: AccuracySample) => ({ horizonSec: s.horizonSec, errorSec: s.errorSec, scheduleErrorSec: s.scheduleErrorSec }));
@@ -165,7 +170,8 @@ export function accuracyReport(rides: AccuracyRide[], reports: AccuracyReportRow
   }
 
   const reportSamples: Sample[] = [];
-  const pairs: AgreementPair[] = [];
+  // мить позначки — щоб показати найсвіжіші пари
+  const pairs: Array<AgreementPair & { at: number }> = [];
   for (const r of reports) {
     for (const b of byTrip.get(`${r.serviceDate}|${r.tripId}`) ?? []) {
       const schedFrom = tripTimeAtStop(b.plan, b.trip, r.stopId);
@@ -177,23 +183,23 @@ export function accuracyReport(rides: AccuracyRide[], reports: AccuracyReportRow
         const sched = tripTimeAtStop(b.plan, b.trip, p.stopId);
         if (sched === null) continue;
         if (p.stopId === r.stopId) {
-          pairs.push({ serviceDate: r.serviceDate, tripId: r.tripId, stopId: r.stopId, rideId: b.rideId, diffSec: Math.round((r.at - fact) / 1000) });
+          pairs.push({ serviceDate: r.serviceDate, tripId: r.tripId, stopId: r.stopId, rideId: b.rideId, diffSec: Math.round((r.at - fact) / 1000), at: r.at });
           continue;
         }
-        // прогноз табло з позначки — лише для зупинок далі за нею, які автобус проїхав уже після позначки
-        if (sched <= schedFrom || p.arrivedAt === null || p.arrivedAt <= r.at) continue;
+        // прогноз табло з позначки — лише для зупинок далі за нею, які автобус проїхав уже після позначки, поки табло її ще тримало
+        if (sched <= schedFrom || p.arrivedAt === null || p.arrivedAt <= r.at || p.arrivedAt - r.at > ttlMs) continue;
         const predicted = sched + r.delayMin * 60_000;
         reportSamples.push({ horizonSec: Math.round((sched - schedFrom) / 1000), errorSec: Math.round((p.arrivedAt - predicted) / 1000), scheduleErrorSec: Math.round((p.arrivedAt - sched) / 1000) });
       }
     }
   }
-  pairs.sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || a.tripId.localeCompare(b.tripId) || a.stopId.localeCompare(b.stopId) || a.rideId - b.rideId);
+  pairs.sort((a, b) => b.at - a.at || a.rideId - b.rideId);
 
   return {
     rides: rides.length,
     legs: legs.length,
     ride: table(rideSamples),
     reports: table(reportSamples),
-    agreement: { ...errorStats(pairs.map((p) => p.diffSec)), pairs: pairs.slice(0, AGREEMENT_PAIRS_MAX) },
+    agreement: { ...errorStats(pairs.map((p) => p.diffSec)), pairs: pairs.slice(0, AGREEMENT_PAIRS_MAX).map(({ at: _at, ...pair }) => pair) },
   };
 }

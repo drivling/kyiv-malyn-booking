@@ -509,7 +509,8 @@ async function listRidesOnLine(prisma, cityCode, now, recentSec) {
             cityCode,
             OR: [{ status: 'active' }, { status: { in: ['finalizing', 'ended'] }, endedAt: { gte: new Date(now.getTime() - recentSec * 1000) } }],
         },
-        orderBy: { id: 'asc' },
+        // понад межу лишаються найновіші: давні рядки, що застрягли в `active`, табло вже не дають
+        orderBy: { id: 'desc' },
         take: 500,
         select: { id: true, routeId: true, plan: true, summary: true },
     });

@@ -91,6 +91,8 @@ describe('точність і знахідки', () => {
   it('стійкий зсув і найближчий рейс розкладу', () => {
     expect(shiftText({ medianMin: 14, minMin: 12, maxMin: 14 })).toBe('їде пізніше на 12–14 хв (медіана 14)');
     expect(shiftText({ medianMin: -4.5, minMin: -5, maxMin: -4 })).toBe('їде раніше на 4–5 хв (медіана −4,5)');
+    // у різні дати то раніше, то пізніше
+    expect(shiftText({ medianMin: 6, minMin: -2, maxMin: 10 })).toBe('їде пізніше: від −2 до +10 хв (медіана 6)');
     expect(nearestText({ nearest: { tripId: '9-09', departure: '15:00', diffMin: -57 } })).toBe('найближчий у розкладі — 15:00 (9-09), знахідка на 57 хв раніше');
     expect(nearestText({ nearest: null })).toBe('у цей тип дня рейсів цієї лінії в розкладі немає');
   });

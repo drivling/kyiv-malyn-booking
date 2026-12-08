@@ -58,6 +58,44 @@ describe('Зараз на лінії — у тіні', () => {
     expect(screen.getByText(/рейс 9-07: на зупинці «Базар» о 12:10 не було · 10 хв тому · чекали 15 хв/)).toBeInTheDocument();
   });
 
+  it('«Оновити», а відповідь прийшла вже після зміни міста — її не показуємо', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let malynCalls = 0;
+    const empty = (cityCode: string) => ({
+      cityCode,
+      asOf: ASOF,
+      rides: { trips: [], held: [], extra: [] },
+      reports: { trips: [], warnings: [] },
+      shown: { reportsDelay: false, reportsMissed: false, ridesDelays: false, ridesUnscheduled: false, unscheduledConfidence: 'two_stops' },
+    });
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/live`, async ({ request }) => {
+        if (new URL(request.url).searchParams.get('city') === 'Korosten') {
+          const view = empty('Korosten');
+          view.rides.trips = [{ serviceDate: '2026-12-08', tripId: 'k-01', routeId: '1', delaySec: 120, lastStopId: 'st_a', lastStopScheduled: '08:14', lastSeenAt: ASOF, freshness: 'live', source: 'rider', rideIds: [9], riders: 1 }] as never[];
+          return HttpResponse.json(view);
+        }
+        malynCalls += 1;
+        if (malynCalls > 1) await gate;
+        return HttpResponse.json(empty('Malyn'));
+      })
+    );
+    const user = userEvent.setup();
+    const { rerender } = renderWithProviders(<RidesLivePanel city="Malyn" stopName={stopName} />);
+    await screen.findByText(/Зараз на лінії нікого/);
+    await user.click(screen.getByRole('button', { name: 'Оновити' }));
+    rerender(<RidesLivePanel city="Korosten" stopName={stopName} />);
+    expect(await screen.findByText('k-01')).toBeInTheDocument();
+    release();
+    await waitFor(() => expect(malynCalls).toBe(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('k-01')).toBeInTheDocument();
+    expect(screen.queryByText(/Зараз на лінії нікого/)).toBeNull();
+  });
+
   it('нікого на лінії — так і пише', async () => {
     renderWithProviders(<RidesLivePanel city="Malyn" stopName={stopName} />);
     expect(await screen.findByText(/Зараз на лінії нікого/)).toBeInTheDocument();

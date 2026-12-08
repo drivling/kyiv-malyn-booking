@@ -934,7 +934,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   Phase 3 «у тіні» (nothing reaches people; pure `rides/live.ts`, `accuracy.ts`, `findings.ts`, `runs.ts`, readers
   `listRidesOnLine` / `listRideHistory` in `store.ts`): `GET /admin/transport/live?city=` — what the board would show from
   rides on the line now (active or ended ≤ `recentSec` ago; only the last leg; one card per trip with `riders`; two riders of
-  one trip more than 500 m apart by `|delay difference| × trip speed` → the worse binding is held as `conflict`, `ambiguous`
+  one trip more than 500 m apart → the worse binding is held as `conflict` (gap = the moment both passed their last common
+  stop × trip speed, else the delay difference when both were measured ≤ 2 min apart, else unknown — `busGapM`), `ambiguous`
   is held too; an unscheduled leg is an `extra` that would be shown by `unscheduledConfidence`: `two_stops` = two passed
   stops with a dwell ≥ 15 s or two riders in one bus) next to the arrival-report layer computed with both switches on, plus
   which switches are really on; `GET /admin/transport/rides/accuracy?days=` (1–90) — ride prediction vs the same ride's fact

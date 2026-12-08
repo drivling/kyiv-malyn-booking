@@ -141,12 +141,17 @@ export const THRESHOLD_LABEL: Record<AdminTransportLive['shown']['unscheduledCon
 
 /** «їде пізніше на 12–14 хв (медіана 14)», «їде раніше на 3–5 хв (медіана −4)» */
 export function shiftText(f: Pick<ShiftFinding, 'medianMin' | 'minMin' | 'maxMin'>): string {
-  const lo = Math.round(Math.min(Math.abs(f.minMin), Math.abs(f.maxMin)));
-  const hi = Math.round(Math.max(Math.abs(f.minMin), Math.abs(f.maxMin)));
-  const range = lo === hi ? `${hi}` : `${lo}–${hi}`;
   const median = Math.round(f.medianMin * 10) / 10;
   const medianText = `${median < 0 ? '−' : ''}${String(Math.abs(median)).replace('.', ',')}`;
-  return `${f.medianMin > 0 ? 'їде пізніше' : 'їде раніше'} на ${range} хв (медіана ${medianText})`;
+  const side = f.medianMin > 0 ? 'їде пізніше' : 'їде раніше';
+  const lowMin = Math.round(f.minMin);
+  const highMin = Math.round(f.maxMin);
+  // у різні дати то раніше, то пізніше — діапазон зі знаками, а не «на 2–10 хв»
+  if (lowMin < 0 && highMin > 0) return `${side}: від −${Math.abs(lowMin)} до +${highMin} хв (медіана ${medianText})`;
+  const lo = Math.min(Math.abs(lowMin), Math.abs(highMin));
+  const hi = Math.max(Math.abs(lowMin), Math.abs(highMin));
+  const range = lo === hi ? `${hi}` : `${lo}–${hi}`;
+  return `${side} на ${range} хв (медіана ${medianText})`;
 }
 
 /** Найближчий рейс розкладу до знахідки: «найближчий у розкладі — 15:00 (9-09), знахідка на 57 хв раніше» */

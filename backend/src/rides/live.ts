@@ -6,7 +6,8 @@
  * - Рахується лише останній відрізок поїздки: попередні рейси вже позаду (автобус поїхав далі через кінцеву).
  * - Відрізок, привʼязаний до рейсу `confident`, — поправка часу цього рейсу; `ambiguous` — у списку «не показали б».
  * - Два пасажири на одному рейсі, чиї автобуси за лінією далі ніж `CONFLICT_GAP_M` один від одного, — одна з
- *   привʼязок хибна: гірша (більша ціна привʼязки) теж іде в «не показали б» з причиною `conflict`.
+ *   привʼязок хибна: гірша (більша ціна привʼязки) теж іде в «не показали б» з причиною `conflict`. Відстань — за
+ *   миттю проїзду спільної зупинки, а без неї — за зсувами, виміряними майже водночас (`busGapM`); інакше не знаємо.
  * - Пасажири одного рейсу, що погоджуються, — одна картка: найсвіжіша поправка, `riders` — скільки їх.
  * - Відрізок поза графіком — рейс поза графіком від останньої пройденої зупинки. Показали б його лише після порога
  *   `unscheduledConfidence`: `two_stops` — дві пройдені зупинки із зупинкою біля них або два пасажири в одному
@@ -114,12 +115,40 @@ interface TripCandidate {
   tripId: string;
   delaySec: number;
   rawDelaySec: number;
+  /** мить, у яку виміряно `rawDelaySec` (`leg.lastMoving.t`) */
+  rawAt: number;
   speed: number;
   cost: number;
+  /** прямо побачені проїзди зупинок відрізка, у порядку руху: стоп → [прибуття, відправлення] */
+  seen: Map<string, [number | null, number | null]>;
   lastStopId: string | null;
   lastStopScheduled: string | null;
   lastSeenAt: number;
   freshness: Freshness;
+}
+
+/** Зсуви від розкладу, виміряні далі одне від одного за це, між собою не порівнюємо: запізнення автобуса за цей час могло вирости, с */
+export const SAME_MOMENT_SEC = 120;
+
+/**
+ * Відстань між автобусами двох пасажирів «одного рейсу», м; null — сказати не можна.
+ * - Обидва проїхали ту саму зупинку — порівнюємо мить проїзду останньої спільної: той самий автобус проїхав її в ту саму мить.
+ * - Спільної зупинки немає, а зсуви виміряно майже водночас (`SAME_MOMENT_SEC`) — різниця зсувів × швидкість.
+ * - Інакше (людина вийшла давно, запізнення відтоді могло вирости) — не знаємо, конфлікту не оголошуємо.
+ */
+function busGapM(a: TripCandidate, b: TripCandidate): number | null {
+  const speed = (a.speed + b.speed) / 2;
+  let dtSec: number | null = null;
+  for (const [stopId, [arrA, depA]] of a.seen) {
+    const other = b.seen.get(stopId);
+    if (!other) continue;
+    const [arrB, depB] = other;
+    if (depA !== null && depB !== null) dtSec = (depA - depB) / 1000;
+    else if (arrA !== null && arrB !== null) dtSec = (arrA - arrB) / 1000;
+  }
+  if (dtSec !== null) return Math.abs(dtSec) * speed;
+  if (Math.abs(a.rawAt - b.rawAt) > SAME_MOMENT_SEC * 1000) return null;
+  return Math.abs(a.rawDelaySec - b.rawDelaySec) * speed;
 }
 
 interface ExtraCandidate {
@@ -174,8 +203,10 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
       tripId: live.tripId,
       delaySec: live.delaySec,
       rawDelaySec: delayAt(src.plan, trip, leg.lastMoving.s, leg.lastMoving.t),
+      rawAt: leg.lastMoving.t,
       speed: tripSpeedMps(src.plan, trip),
       cost: leg.binding.cost ?? 0,
+      seen: new Map(leg.passes.filter((p) => p.chain === leg.chain && !p.interpolated).map((p): [string, [number | null, number | null]] => [p.stopId, [p.arrivedAt, p.departedAt]])),
       lastStopId: live.lastStopId,
       lastStopScheduled: live.lastStopId ? hhmmAt(tripTimeAtStop(src.plan, trip, live.lastStopId)) : null,
       lastSeenAt: live.lastSeenAt,
@@ -199,9 +230,8 @@ export function liveFromRides(sources: RideLiveSource[], now: number, opts: Live
     const best = group[0];
     const agree: TripCandidate[] = [best];
     for (const c of group.slice(1)) {
-      // однаковий зсув від розкладу — той самий автобус; різниця зсувів × швидкість — відстань між автобусами
-      const gapM = Math.abs(c.rawDelaySec - best.rawDelaySec) * ((c.speed + best.speed) / 2);
-      if (gapM > CONFLICT_GAP_M) held.push({ ...heldOf(c, 'conflict'), other: { rideId: best.rideId }, gapM: Math.round(gapM) });
+      const gapM = busGapM(c, best);
+      if (gapM !== null && gapM > CONFLICT_GAP_M) held.push({ ...heldOf(c, 'conflict'), other: { rideId: best.rideId }, gapM: Math.round(gapM) });
       else agree.push(c);
     }
     const fresh = agree.reduce((a, b) => (b.lastSeenAt > a.lastSeenAt ? b : a));

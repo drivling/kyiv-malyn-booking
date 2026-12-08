@@ -82,6 +82,19 @@ describe('позначки «Автобус тут» проти GPS', () => {
     expect(result.reports.total.model.maeSec!).toBeLessThan(result.reports.total.schedule.maeSec!);
   });
 
+  it('зупинки, які автобус проїхав, коли табло вже не тримало позначку (`ttlMin`), не рахуються', () => {
+    const later = passes.filter((p) => p.arrivedAt! > report.at && tripTimeAtStop(plan, trip, p.stopId)! > sched);
+    const ttlMin = Math.ceil((later[0].arrivedAt! - report.at) / MIN);
+    const within = later.filter((p) => p.arrivedAt! - report.at <= ttlMin * MIN);
+    expect(within.length).toBeLessThan(later.length);
+    expect(accuracyReport([ride], [report], { reportTtlMin: ttlMin }).reports.total.model.n).toBe(within.length);
+  });
+
+  it('пари «позначка − GPS» — від найсвіжішої позначки', () => {
+    const second = { ...report, id: 2, stopId: passes[3].stopId, at: passes[3].arrivedAt! + 10_000 };
+    expect(accuracyReport([ride], [report, second]).agreement.pairs.map((p) => p.stopId)).toEqual([passes[3].stopId, at.stopId]);
+  });
+
   it('позначка іншого рейсу чи дня з поїздкою не порівнюється', () => {
     expect(accuracyReport([ride], [{ ...report, tripId: '9-04' }, { ...report, serviceDate: '2026-12-07' }])).toMatchObject({ agreement: { n: 0, pairs: [] }, reports: { total: { model: { n: 0 } } } });
   });

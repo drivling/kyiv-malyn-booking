@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.EXTRA_DWELL_STOPS = exports.TYPICAL_SPEED_MPS = exports.CONFLICT_GAP_M = void 0;
+exports.SAME_MOMENT_SEC = exports.EXTRA_DWELL_STOPS = exports.TYPICAL_SPEED_MPS = exports.CONFLICT_GAP_M = void 0;
 exports.tripSpeedMps = tripSpeedMps;
 exports.liveFromRides = liveFromRides;
 const kyiv_time_1 = require("../kyiv-time");
@@ -24,6 +24,33 @@ function tripSpeedMps(plan, trip) {
 }
 const iso = (ms) => new Date(ms).toISOString();
 const hhmmAt = (ms) => (ms === null ? null : (0, kyiv_time_1.minsToHhmm)((0, kyiv_time_1.kyivClock)(new Date(ms)).mins));
+/** Зсуви від розкладу, виміряні далі одне від одного за це, між собою не порівнюємо: запізнення автобуса за цей час могло вирости, с */
+exports.SAME_MOMENT_SEC = 120;
+/**
+ * Відстань між автобусами двох пасажирів «одного рейсу», м; null — сказати не можна.
+ * - Обидва проїхали ту саму зупинку — порівнюємо мить проїзду останньої спільної: той самий автобус проїхав її в ту саму мить.
+ * - Спільної зупинки немає, а зсуви виміряно майже водночас (`SAME_MOMENT_SEC`) — різниця зсувів × швидкість.
+ * - Інакше (людина вийшла давно, запізнення відтоді могло вирости) — не знаємо, конфлікту не оголошуємо.
+ */
+function busGapM(a, b) {
+    const speed = (a.speed + b.speed) / 2;
+    let dtSec = null;
+    for (const [stopId, [arrA, depA]] of a.seen) {
+        const other = b.seen.get(stopId);
+        if (!other)
+            continue;
+        const [arrB, depB] = other;
+        if (depA !== null && depB !== null)
+            dtSec = (depA - depB) / 1000;
+        else if (arrA !== null && arrB !== null)
+            dtSec = (arrA - arrB) / 1000;
+    }
+    if (dtSec !== null)
+        return Math.abs(dtSec) * speed;
+    if (Math.abs(a.rawAt - b.rawAt) > exports.SAME_MOMENT_SEC * 1000)
+        return null;
+    return Math.abs(a.rawDelaySec - b.rawDelaySec) * speed;
+}
 const lastLeg = (summary) => summary.legs[summary.legs.length - 1];
 /** Чи два пасажири поза графіком в одному автобусі: та сама лінія, і за `TYPICAL_SPEED_MPS` вони поруч */
 function sameBus(a, b) {
@@ -62,8 +89,10 @@ function liveFromRides(sources, now, opts = {}) {
             tripId: live.tripId,
             delaySec: live.delaySec,
             rawDelaySec: (0, estimate_1.delayAt)(src.plan, trip, leg.lastMoving.s, leg.lastMoving.t),
+            rawAt: leg.lastMoving.t,
             speed: tripSpeedMps(src.plan, trip),
             cost: leg.binding.cost ?? 0,
+            seen: new Map(leg.passes.filter((p) => p.chain === leg.chain && !p.interpolated).map((p) => [p.stopId, [p.arrivedAt, p.departedAt]])),
             lastStopId: live.lastStopId,
             lastStopScheduled: live.lastStopId ? hhmmAt((0, plan_1.tripTimeAtStop)(src.plan, trip, live.lastStopId)) : null,
             lastSeenAt: live.lastSeenAt,
@@ -86,9 +115,8 @@ function liveFromRides(sources, now, opts = {}) {
         const best = group[0];
         const agree = [best];
         for (const c of group.slice(1)) {
-            // однаковий зсув від розкладу — той самий автобус; різниця зсувів × швидкість — відстань між автобусами
-            const gapM = Math.abs(c.rawDelaySec - best.rawDelaySec) * ((c.speed + best.speed) / 2);
-            if (gapM > exports.CONFLICT_GAP_M)
+            const gapM = busGapM(c, best);
+            if (gapM !== null && gapM > exports.CONFLICT_GAP_M)
                 held.push({ ...heldOf(c, 'conflict'), other: { rideId: best.rideId }, gapM: Math.round(gapM) });
             else
                 agree.push(c);

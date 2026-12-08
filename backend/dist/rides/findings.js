@@ -243,8 +243,8 @@ function notSeenFindings(model, rides, reports) {
         const key = `${r.tripId}|${dayType}`;
         const g = groups.get(key) ?? { routeId: r.routeId, tripId: r.tripId, dayType, dates: new Set(), people: new Set() };
         g.dates.add(r.serviceDate);
-        // одна людина за одну дату — одне свідчення; без id браузера — кожна позначка окремо
-        g.people.add(`${r.serviceDate}|${r.clientId ?? `#${r.id}`}`);
+        // поріг — різні люди: одна людина, що позначила рейс у кілька дат, — одна; без id браузера — кожна позначка окремо
+        g.people.add(r.clientId ?? `#${r.id}`);
         groups.set(key, g);
     }
     const out = [];

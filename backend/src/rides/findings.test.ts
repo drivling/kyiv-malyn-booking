@@ -136,9 +136,10 @@ describe('рейс, якого не бачили', () => {
     const reports = [
       report({ kind: 'missed', tripId: '9-10', serviceDate: '2026-12-06', clientId: 'a' }),
       report({ kind: 'missed', tripId: '9-10', serviceDate: '2026-12-06', clientId: 'b' }),
-      // одна людина двічі — одне свідчення
+      // одна людина двічі того самого дня й ще в іншу неділю — однаково одна людина
       report({ kind: 'missed', tripId: '9-11', serviceDate: '2026-12-06', clientId: 'a' }),
       report({ kind: 'missed', tripId: '9-11', serviceDate: '2026-12-06', clientId: 'a' }),
+      report({ kind: 'missed', tripId: '9-11', serviceDate: '2026-12-13', clientId: 'a' }),
       // 9-04 того дня бачила поїздка, 9-05 — позначка «Автобус тут»
       report({ kind: 'missed', tripId: '9-04', serviceDate: '2026-12-07', clientId: 'a' }),
       report({ kind: 'missed', tripId: '9-04', serviceDate: '2026-12-07', clientId: 'b' }),

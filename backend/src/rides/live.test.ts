@@ -23,10 +23,12 @@ function withLeg(summary: RideSummary, patch: (leg: RideSummaryLeg) => RideSumma
   return copy;
 }
 const source = (rideId: number, summary: RideSummary): RideLiveSource => ({ rideId, routeId: '9', plan, summary });
-/** Той самий автобус, побачений на `sec` секунд раніше (запізнення менше на стільки ж) */
+/** Автобус, що проїхав ті самі місця на `sec` секунд раніше (запізнення менше на стільки ж) */
+const shift = (ms: number | null, sec: number) => (ms === null ? null : ms - sec * 1000);
 const earlier = (sec: number, cost: number) => (leg: RideSummaryLeg): RideSummaryLeg => ({
   ...leg,
   lastMoving: { s: leg.lastMoving!.s, t: leg.lastMoving!.t - sec * 1000 },
+  passes: leg.passes.map((p) => ({ ...p, arrivedAt: shift(p.arrivedAt, sec), departedAt: shift(p.departedAt, sec) })),
   binding: { ...leg.binding, cost },
 });
 
@@ -62,6 +64,27 @@ describe('рейс із розкладу', () => {
     expect(view.held).toHaveLength(1);
     expect(view.held[0]).toMatchObject({ rideId: 2, reason: 'conflict', other: { rideId: 1 } });
     expect(view.held[0].gapM).toBeGreaterThan(CONFLICT_GAP_M);
+  });
+
+  it('той самий автобус: перший пасажир вийшов 10 хв тому, запізнення відтоді виросло — не конфлікт', () => {
+    // спільні зупинки проїхали в ту саму мить; зсув першого виміряно давно, тож він на кілька хвилин менший
+    const left = withLeg(base, (leg) => ({
+      ...leg,
+      passes: leg.passes.slice(0, 2),
+      lastMoving: { s: leg.lastMoving!.s, t: leg.lastMoving!.t - 10 * MIN },
+      binding: { ...leg.binding, cost: (leg.binding.cost ?? 0) + 2 },
+    }));
+    const view = liveFromRides([source(1, base), source(2, left)], NOW);
+    expect(view.held).toEqual([]);
+    expect(view.trips[0]).toMatchObject({ riders: 2, rideIds: [1, 2] });
+  });
+
+  it('спільної зупинки немає, а зсуви виміряно далеко один від одного — сказати не можна, конфлікту немає', () => {
+    const late = withLeg(base, (leg) => ({ ...earlier(10 * 60, (leg.binding.cost ?? 0) + 2)(leg), passes: [] }));
+    expect(liveFromRides([source(1, base), source(2, late)], NOW).held).toEqual([]);
+    // в ту саму мить другий автобус на 1,5 км позаду — це вже інший автобус
+    const behind = withLeg(base, (leg) => ({ ...leg, passes: [], lastMoving: { s: leg.lastMoving!.s - 1500, t: leg.lastMoving!.t }, binding: { ...leg.binding, cost: (leg.binding.cost ?? 0) + 2 } }));
+    expect(liveFromRides([source(1, base), source(2, behind)], NOW).held).toEqual([expect.objectContaining({ rideId: 2, reason: 'conflict' })]);
   });
 
   it('непевна привʼязка (`ambiguous`) табло не міняє — лише список «не показали б» із другим кандидатом', () => {

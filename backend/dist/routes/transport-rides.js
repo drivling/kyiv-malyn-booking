@@ -279,7 +279,7 @@ function createTransportRidesRouter(deps) {
         }
         try {
             const since = new Date(now().getTime() - days * 86400000);
-            const [history, rows] = await Promise.all([
+            const [history, rows, live] = await Promise.all([
                 (0, store_2.listRideHistory)(prisma, cityCode, since, { plan: true }),
                 prisma.transportArrivalReport.findMany({
                     where: { cityCode, kind: 'arrived', liveStatus: 'trip', serviceDate: { gte: (0, kyiv_time_1.kyivClock)(since).date } },
@@ -287,11 +287,14 @@ function createTransportRidesRouter(deps) {
                     take: REPORTS_MAX,
                     select: { id: true, kind: true, serviceDate: true, tripId: true, stopId: true, scheduledTime: true, actualTime: true, delayMin: true, occurredAt: true, createdAt: true },
                 }),
+                liveSettings.get(cityCode),
             ]);
             const reports = rows
                 .filter((row) => row.delayMin !== null)
                 .map((row) => ({ id: row.id, serviceDate: row.serviceDate, tripId: row.tripId, stopId: row.stopId, delayMin: row.delayMin, at: (0, transport_live_1.reportAt)(row) }));
-            const report = (0, accuracy_1.accuracyReport)(history.rides.map((ride) => ({ rideId: ride.rideId, plan: ride.plan, summary: ride.summary })), reports);
+            const report = (0, accuracy_1.accuracyReport)(history.rides.map((ride) => ({ rideId: ride.rideId, plan: ride.plan, summary: ride.summary })), reports, 
+            // табло тримає позначку `ttlMin` хвилин — далі воно знову показувало розклад
+            { reportTtlMin: live.arrivals.ttlMin });
             res.set('Cache-Control', 'private, no-store');
             res.json({ cityCode, days, truncated: history.truncated, ...report });
         }

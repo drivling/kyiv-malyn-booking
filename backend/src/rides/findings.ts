@@ -177,7 +177,7 @@ export interface NotSeenFinding {
   direction: Direction | null;
   departure: string | null;
   dates: string[];
-  /** позначок «автобуса не було» (від різних людей) у ці дати */
+  /** різних людей, що позначили «автобуса не було» в ці дати */
   reports: number;
 }
 
@@ -357,8 +357,8 @@ function notSeenFindings(model: FindingsModel, rides: FindingsRide[], reports: F
     const key = `${r.tripId}|${dayType}`;
     const g = groups.get(key) ?? { routeId: r.routeId, tripId: r.tripId, dayType, dates: new Set<string>(), people: new Set<string>() };
     g.dates.add(r.serviceDate);
-    // одна людина за одну дату — одне свідчення; без id браузера — кожна позначка окремо
-    g.people.add(`${r.serviceDate}|${r.clientId ?? `#${r.id}`}`);
+    // поріг — різні люди: одна людина, що позначила рейс у кілька дат, — одна; без id браузера — кожна позначка окремо
+    g.people.add(r.clientId ?? `#${r.id}`);
     groups.set(key, g);
   }
   const out: NotSeenFinding[] = [];

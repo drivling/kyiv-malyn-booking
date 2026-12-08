@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/api/client';
 import type { AdminTransportLive } from '@/types';
 import { routeNo } from '@/utils/routeNames';
@@ -33,12 +33,17 @@ export const RidesLivePanel: React.FC<{ city: string; stopName: (stopId: string)
     [city],
   );
 
+  /** чи ще живий поточний цикл опиту: кнопка «Оновити» питає його ж, тож відповідь для попереднього міста не ляже */
+  const aliveRef = useRef<() => boolean>(() => false);
+
   useEffect(() => {
     let alive = true;
+    const isAlive = () => alive;
+    aliveRef.current = isAlive;
     setView(null);
-    void load(() => alive);
+    void load(isAlive);
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void load(() => alive);
+      if (document.visibilityState === 'visible') void load(isAlive);
     }, POLL_MS);
     return () => {
       alive = false;
@@ -53,7 +58,7 @@ export const RidesLivePanel: React.FC<{ city: string; stopName: (stopId: string)
     <section className="admin-rides-block" aria-label="Зараз на лінії">
       <div className="admin-rides-detail-head">
         <h3>Зараз на лінії — у тіні</h3>
-        <button type="button" className="admin-rides-btn" onClick={() => void load(() => true)}>
+        <button type="button" className="admin-rides-btn" onClick={() => void load(aliveRef.current)}>
           Оновити
         </button>
       </div>
