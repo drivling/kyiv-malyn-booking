@@ -911,7 +911,10 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   in `transport-ride-tester:v1`, `?ride=0` clears it; with that flag a refusal is explained under the cards). `RideScreen.tsx`
   is a lazy full-screen portal: consent → «Чекаємо автобус» → «Їдемо» (next stop, a window of the line, «N зупинок з M»,
   GPS and network state) → summary; Esc never ends a running ride; the screen stays on (`utils/screenAwake.ts`, shared
-  with the sticker wall). `rideTracker.ts` has no React and no globals (geolocation, API, clock, storage injected; the
+  with the sticker wall). It is drawn in «Доведе»'s visual language (`RideScreen.css` borrows its tokens, paper card,
+  enamel plate and deal animation — the reference for the planned site-wide UI refactor): a bus-window route sign, one
+  card per ride with the plate «Наступна зупинка», the line in the route colour with a pulsing beacon «автобус тут»
+  (colour = GPS state) and a talon stub whose punch cells are the counted stops (stamp «зараховано» at `minStops`). `rideTracker.ts` has no React and no globals (geolocation, API, clock, storage injected; the
   screen calls `tick()` every second): a fix at most every 3 s, a tab-only buffer in `sessionStorage`
   (`transport-ride-buf:v1`), batches ≤ 240 oldest first every `sendEverySec`, a backlog sent back to back; network / 5xx /
   404 = retry (five 404s in a row = the ride is gone), 400 drops the batch; an empty batch once a minute only to learn
