@@ -31,6 +31,7 @@ import { loadTransportDataset, type TransportDataset } from '../local-transport'
 import { safeEqual } from '../middleware/require-admin';
 import { sendSiteEvent, siteMetaEvent, type MetaSender } from '../people/meta-capi';
 import { recordPeopleEvents } from '../people/store';
+import { ERASED_RIDE_CLIENT } from '../person-erase';
 import { PRIMARY_SITE, siteForCityCode, transportCityCodes } from '../site-domains';
 import type { RidesConfig } from './config';
 import type { RideLiveSource } from './live';
@@ -231,6 +232,8 @@ export function createRides(deps: RidesDeps) {
    * повтор не дублює. Збій лише в лог: історія не варта того, щоб поїздка застрягла в `finalizing`.
    */
   async function recordRideEvent(row: RideRow, reward: TransportRideReward | null, now: Date): Promise<void> {
+    // людина видалила дані (person-erase.ts): ні її, ні браузера в поїздки вже немає — і в історії її теж не буде
+    if (row.clientId === ERASED_RIDE_CLIENT) return;
     const stopId = readRideSummary(row.summary)?.boarding?.stopId ?? row.boardStopId;
     try {
       await recordPeopleEvents(prisma, [

@@ -15,6 +15,7 @@ import type { RideSummary, RideView } from './session';
 import { createRidesSettings, type RidesSettings } from './settings';
 import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides, type RidesDeps } from './store';
 import type { MetaEvent } from '../people/meta-capi';
+import { ERASED_RIDE_CLIENT } from '../person-erase';
 import { RideSim, kyiv, malynDataset, planOf, scheduledAt } from './testkit';
 import type { RideFix } from './track';
 
@@ -1195,6 +1196,23 @@ describe('бали (фаза 4)', () => {
     expect((await start(c)).ride.reward).toMatchObject({ status: 'credited', balance: 2 });
     const cfg = (await request(c.app).get(`/transport/rides/config?clientId=${TESTER.clientId}`).expect(200)).body;
     expect(cfg).toMatchObject({ allowed: true, points: { balance: 2, todayCredited: 1 }, reward: { dailyLimit: 2, payoutPoints: 10, payoutUah: 100, tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }] } });
+  });
+
+  it('людина видалила дані, поки поїздку завершували: ні балів, ні події в історії, ні Meta', async () => {
+    const w = world();
+    const io = sinks();
+    const c = await w.container(io.deps);
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    // так поїздку лишає person-erase.ts detachPersonRides
+    Object.assign(w.rows()[0], { personId: null, clientId: ERASED_RIDE_CLIENT });
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views[views.length - 1]).toMatchObject({ status: 'ended', reward: null });
+    expect(w.store.tables.transportRideReward).toEqual([]);
+    expect(w.store.tables.peopleEvent ?? []).toEqual([]);
+    await io.settle();
+    expect(io.meta).toEqual([]);
   });
 
   it('власник з адмін-токеном без номера: поїздка без балів, але в історії браузера є', async () => {

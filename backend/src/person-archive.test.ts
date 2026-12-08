@@ -49,7 +49,7 @@ function makeStub(rows: Record<string, unknown[]>) {
 test('«Маячок»: поїздки, бали й виплати — у знімку; трек геть, поїздки без людини, виплата, що чекала, скасована', async () => {
   const { prisma, calls } = makeStub({
     person: [{ id: 42, phoneNormalized: '380671234567', fullName: 'Іван', telegramUsername: null, telegramChatId: null, phoneBlockedAt: null, phoneBlockReason: null }],
-    transportRide: [{ cityCode: 'Malyn', id: 5, routeNo: '11/1', stopsCounted: 6, summary: { lastStopId: 'st_0024' } }],
+    transportRide: [{ cityCode: 'Malyn', id: 5, status: 'ended', routeNo: '11/1', stopsCounted: 6, summary: { lastStopId: 'st_0024' } }],
     transportRideReward: [{ cityCode: 'Malyn', id: 1, rideId: 5, personId: 42, status: 'credited', points: 2 }],
     transportRidePayout: [{ cityCode: 'Malyn', id: 3, personId: 42, status: 'due', points: 10, uah: 100 }],
   });

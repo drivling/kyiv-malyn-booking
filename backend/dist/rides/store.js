@@ -38,6 +38,7 @@ const local_transport_1 = require("../local-transport");
 const require_admin_1 = require("../middleware/require-admin");
 const meta_capi_1 = require("../people/meta-capi");
 const store_1 = require("../people/store");
+const person_erase_1 = require("../person-erase");
 const site_domains_1 = require("../site-domains");
 const plan_1 = require("./plan");
 const session_1 = require("./session");
@@ -155,6 +156,9 @@ function createRides(deps) {
      * повтор не дублює. Збій лише в лог: історія не варта того, щоб поїздка застрягла в `finalizing`.
      */
     async function recordRideEvent(row, reward, now) {
+        // людина видалила дані (person-erase.ts): ні її, ні браузера в поїздки вже немає — і в історії її теж не буде
+        if (row.clientId === person_erase_1.ERASED_RIDE_CLIENT)
+            return;
         const stopId = (0, session_1.readRideSummary)(row.summary)?.boarding?.stopId ?? row.boardStopId;
         try {
             await (0, store_1.recordPeopleEvents)(prisma, [
