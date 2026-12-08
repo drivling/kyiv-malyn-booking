@@ -18,13 +18,50 @@
  *    фото-підтвердження поїздок — видалити; PendingReferralCode / TelegramUserSendError / SmsSendLog — видалити;
  *  - «Джура»: власні повідомлення → `text = ''`, без `rawJson`/історії правок, `deletedAt = now`;
  *    DzhuraPerson — ім'я, username, телефон → null (сам рядок лишається: ключ `tgUserId` для нових повідомлень);
- *  - обідній бот: LunchParticipant → «Видалений користувач», username → null; замовлення лишаються (гроші).
+ *  - обідній бот: LunchParticipant → «Видалений користувач», username → null; замовлення лишаються (гроші);
+ *  - «Маячок» (поїздки з GPS): трек телефона (точки пасажира) видалити, поїздки — без людини й браузера (лишається
+ *    лише маршрут і час проїзду зупинок для розкладу); бали лишаються в обліку, виплата, що чекала, — скасована.
  *
  * Пастка: Prisma `onDelete: Cascade` на Person не спрацює — Person живий, тож діти чистяться явно.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { transportCityCodes } from './site-domains';
 
 export const ERASED_PERSON_NAME = 'Видалений користувач';
+/** Браузер поїздки людини, що видалила дані: звʼязку з анонімним id браузера більше немає */
+export const ERASED_RIDE_CLIENT = 'erased';
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * «Маячок»: поїздки людини без неї — трек телефона геть, поїздка без людини й браузера, виплата, що чекала, —
+ * скасована (`note`). Поїздка, що ще триває, тут і закінчується (сирі точки геть, без треку й балів). Бали лишаються в обліку. Кожне місто окремо: транспортні таблиці читаються лише з містом.
+ */
+export async function detachPersonRides(tx: Tx, personId: number, note: string, now: Date = new Date()): Promise<{ rides: number; positions: number; payoutsCancelled: number }> {
+  const out = { rides: 0, positions: 0, payoutsCancelled: 0 };
+  for (const cityCode of transportCityCodes()) {
+    const rides = await tx.transportRide.findMany({ where: { cityCode, personId }, select: { id: true, status: true } });
+    if (rides.length > 0) {
+      const ids = rides.map((r) => r.id);
+      // поїздка, що ще триває, закінчується тут: інакше після видалення завершення знову записало б трек телефона й подію
+      // `ride` (а браузер, не знайшовши її за своїм id, почав би нову). Сирі точки — геть, балів така поїздка не дає
+      const open = rides.filter((r) => r.status !== 'ended').map((r) => r.id);
+      if (open.length) {
+        await tx.transportRideFix.deleteMany({ where: { cityCode, rideId: { in: open } } });
+        // `finalizing` уже знає, коли й чим скінчилась; `active` — закінчилась зараз, бо людина пішла
+        await tx.transportRide.updateMany({
+          where: { cityCode, id: { in: open }, status: 'active' },
+          data: { status: 'ended', phase: 'ended', endReason: 'user', endedAt: now, track: Prisma.DbNull, rawPurgedAt: now },
+        });
+        await tx.transportRide.updateMany({ where: { cityCode, id: { in: open }, status: 'finalizing' }, data: { status: 'ended', track: Prisma.DbNull, rawPurgedAt: now } });
+      }
+      out.positions += (await tx.transportVehiclePosition.deleteMany({ where: { cityCode, source: 'rider', rideId: { in: ids } } })).count;
+      out.rides += (await tx.transportRide.updateMany({ where: { cityCode, id: { in: ids } }, data: { personId: null, clientId: ERASED_RIDE_CLIENT } })).count;
+    }
+    out.payoutsCancelled += (await tx.transportRidePayout.updateMany({ where: { cityCode, personId, status: 'due' }, data: { status: 'cancelled', note } })).count;
+  }
+  return out;
+}
 /** 12 цифр, не справжній номер (380 00 …) — `isTechnicalPhone` у sms-fallback теж його не шле */
 export function technicalPhoneForErased(personId: number): string {
   const digits = String(Math.max(0, Math.floor(personId)));
@@ -42,6 +79,9 @@ export type PersonEraseCounts = {
   rideProofsDeleted: number;
   capturedMessagesErased: number;
   lunchParticipantAnonymized: boolean;
+  ridesAnonymized: number;
+  ridePositionsDeleted: number;
+  ridePayoutsCancelled: number;
 };
 
 export type PersonEraseResult = {
@@ -62,6 +102,9 @@ const emptyCounts = (): PersonEraseCounts => ({
   rideProofsDeleted: 0,
   capturedMessagesErased: 0,
   lunchParticipantAnonymized: false,
+  ridesAnonymized: 0,
+  ridePositionsDeleted: 0,
+  ridePayoutsCancelled: 0,
 });
 
 function startOfDay(now: Date): Date {
@@ -168,6 +211,12 @@ export async function erasePerson(
         await tx.peopleIdentity.deleteMany({ where: { source: 'phone', externalId: person!.phoneNormalized } });
         await tx.peopleVisitor.updateMany({ where: { personId }, data: { personId: null } });
 
+        // ---------- «Маячок»: трек телефона геть, поїздки без людини ----------
+        const rides = await detachPersonRides(tx, personId, 'Людина видалила акаунт', now);
+        counts.ridesAnonymized = rides.rides;
+        counts.ridePositionsDeleted = rides.positions;
+        counts.ridePayoutsCancelled = rides.payoutsCancelled;
+
         // ---------- Person: вичистити, НЕ видаляти ----------
         await tx.person.update({
           where: { id: personId },
@@ -238,6 +287,7 @@ export function describeEraseResult(r: PersonEraseResult): string {
   if (r.counts.listingsDeactivated) parts.push(`знято оголошень попуток: ${r.counts.listingsDeactivated}`);
   if (r.counts.pastBookingsAnonymized) parts.push(`знеособлено минулих бронювань: ${r.counts.pastBookingsAnonymized}`);
   if (r.counts.capturedMessagesErased) parts.push(`стерто текст ваших повідомлень із груп: ${r.counts.capturedMessagesErased}`);
+  if (r.counts.ridesAnonymized) parts.push(`поїздки з Маячком (${r.counts.ridesAnonymized}) більше не повʼязані з вами, трек телефона видалено`);
   if (r.counts.referralRewardsKept) parts.push(`нарахування «Приведи друга» (${r.counts.referralRewardsKept}) лишаються в обліку`);
   return parts.length ? parts.join('; ') : 'записів про вас не лишилося';
 }

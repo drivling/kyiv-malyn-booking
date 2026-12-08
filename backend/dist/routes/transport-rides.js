@@ -8,15 +8,19 @@ exports.createTransportRidesRouter = createTransportRidesRouter;
  *
  * Публічні (хто може їхати, вирішує сервер за анонімним id браузера; номер і секрет поїздки — лише в тілі, бо
  * шляхи пишуться в лог):
- * - GET  /transport/rides/config?clientId= — `{ enabled, allowed, reason, consentVersion, sendEverySec, minStops }`.
- *   Він же аварійний вимикач: кнопка «Я їду цим» зʼявляється, лише коли `enabled`. `reason`, коли не `allowed`:
- *   `off` — вимкнено (або не в цьому місті), `phone` — браузер не лишав номера, `testers` — номер не у списку.
- * - POST /transport/rides `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true }` → 201
- *   `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка (ліміту стартів не витрачає).
- *   403 — немає доступу, 404 — маршрут, 429 — забагато нових стартів.
+ * - GET  /transport/rides/config?clientId= — `{ enabled, allowed, reason, consentVersion, sendEverySec, minStops,
+ *   reward, points }`. Він же аварійний вимикач: кнопка «Я їду цим» зʼявляється, лише коли `enabled`. `reason`, коли
+ *   не `allowed`: `off` — вимкнено (або не в цьому місті), `phone` — браузер не лишав номера, `testers` — номер не у
+ *   списку, `blocked` — людину відключено. `reward` — правила балів (рівні, денний ліміт, поріг виплати); `points` —
+ *   баланс людини й зарахованих сьогодні поїздок (лише коли номер відомий).
+ * - POST /transport/rides `{ clientId, clientRideId, routeId, tripId?, stopId?, consent: true, age14: true,
+ *   consentVersion }` → 201 `{ ride, secret }`; повтор з тим самим `clientRideId` — 200 і та сама поїздка (ліміту
+ *   стартів не витрачає). 400 — без згоди чи «Мені вже є 14 років», 409 `reason: 'consent'` — вкладка показала старий
+ *   текст згоди (перевіряється першим: `consent: true` без поточної версії), 403 — немає доступу, 404 — маршрут, 429 — забагато нових стартів.
  * - POST /transport/rides/points `{ rideId, secret, sentAt, fixes: [{ t, lat, lng, acc? }] }` → `{ ride }`.
  *   Завершена поїздка відповідає підсумком (`ride.status: 'ended'`) і нічого не пише. 404 — не та поїздка чи секрет.
  * - POST /transport/rides/end `{ rideId, secret, pressedAt?, sentAt?, fixes? }` → `{ ride }` — «Завершити поїздку».
+ *   Завершена поїздка людини з номером несе `ride.reward` — бали за неї й баланс (rides/rewards.ts).
  *
  * Адмін:
  * - GET /admin/transport/rides?status=&limit= — останні поїздки міста; GET /admin/transport/rides/:id — одна, з
@@ -29,6 +33,12 @@ exports.createTransportRidesRouter = createTransportRidesRouter;
  *   тим, що воно показує (чи показало б) із позначок «Факт прибуття» (`transport-live.ts`), і які перемикачі ввімкнено.
  * - GET /admin/transport/rides/accuracy?city=&days= (1–90, типово 30) — звіт точності (`rides/accuracy.ts`).
  * - GET /admin/transport/rides/findings?city=&days= (7–180, типово 56) — знахідки графіка (`rides/findings.ts`).
+ *
+ * Адмін, фаза 4 (бали):
+ * - GET  /admin/transport/rides/rewards?city= — люди з балансом, виплати (спершу ті, що чекають), останні нарахування.
+ * - POST /admin/transport/rides/payouts/:id `{ action: 'paid' | 'cancel', note? }` — поповнили / скасувати виплату.
+ * - POST /admin/transport/rides/:id/reward `{ action: 'void' | 'restore', reason? }` — анулювати бали поїздки чи повернути.
+ *   Відключити людину — номер у `blocked` налаштування `transport.rides`.
  */
 const express_1 = require("express");
 const require_admin_1 = require("../middleware/require-admin");
@@ -39,6 +49,7 @@ const transport_city_1 = require("../transport-city");
 const session_1 = require("../rides/session");
 const settings_1 = require("../rides/settings");
 const store_2 = require("../rides/store");
+const rewards_1 = require("../rides/rewards");
 const accuracy_1 = require("../rides/accuracy");
 const findings_1 = require("../rides/findings");
 const live_1 = require("../rides/live");
@@ -55,12 +66,15 @@ function parseReportDays(raw, def, min, max) {
 }
 /** позначок «Факт прибуття» за період у звіті не більше за це */
 const REPORTS_MAX = 20000;
+/** Коментар власника до виплати чи анулювання: до 300 знаків, порожнє — null */
+const adminNote = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 300) : null);
 function createTransportRidesRouter(deps) {
     const r = (0, express_1.Router)();
     const { prisma } = deps;
     const now = deps.now ?? (() => new Date());
     const settings = deps.settings ?? (0, settings_1.createRidesSettings)(prisma);
-    const rides = deps.rides ?? (0, store_2.createRides)({ prisma, settings });
+    const rides = deps.rides ??
+        (0, store_2.createRides)({ prisma, settings, ...(deps.notifyAdmin ? { notifyAdmin: deps.notifyAdmin } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) });
     const liveSettings = deps.liveSettings ?? (0, transport_live_settings_1.createLiveSettings)(prisma);
     const loadDataset = deps.loadDataset ?? ((cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode));
     const startsPerAddress = (0, site_phone_1.createAttemptLimiter)(60, 3600000, () => now().getTime());
@@ -75,15 +89,23 @@ function createTransportRidesRouter(deps) {
             return { allowed: true, personId: person?.personId ?? null };
         if (!person)
             return { allowed: false, reason: 'phone' };
+        if (cfg.blocked.includes(person.phone))
+            return { allowed: false, reason: 'blocked' };
         if (cfg.access === 'testers' && !cfg.testers.includes(person.phone))
             return { allowed: false, reason: 'testers' };
         return { allowed: true, personId: person.personId };
+    }
+    /** Поїздка для браузера; завершена — разом із тим, що вона дала в балах */
+    async function viewWithReward(ride, cfg) {
+        const reward = ride.status === 'active' ? null : await rides.rewards.viewOf(ride.cityCode, ride.id, cfg);
+        return (0, session_1.rideView)(ride, cfg, reward);
     }
     r.get('/transport/rides/config', async (req, res) => {
         try {
             const city = await (0, transport_city_1.resolveTransportCity)(prisma, req, req.query.city);
             const cfg = await settings.get();
             const access = city ? await accessOf(req, city.cityCode, (0, site_phone_1.siteClientId)(req.query.clientId)) : { allowed: false, reason: 'off' };
+            const points = city && access.allowed && access.personId != null ? await rides.rewards.pointsOf(city.cityCode, access.personId, now()) : null;
             res.set('Cache-Control', 'private, no-store');
             res.json({
                 enabled: !!city && cfg.enabled && cfg.cities.includes(city.cityCode),
@@ -92,6 +114,8 @@ function createTransportRidesRouter(deps) {
                 consentVersion: session_1.RIDE_CONSENT_VERSION,
                 sendEverySec: cfg.session.sendEverySec,
                 minStops: cfg.reward.tiers[0]?.minStops ?? 0,
+                reward: { tiers: cfg.reward.tiers, dailyLimit: cfg.reward.dailyLimit, payoutPoints: cfg.reward.payoutPoints, payoutUah: cfg.reward.payoutUah },
+                points,
             });
         }
         catch (e) {
@@ -101,6 +125,12 @@ function createTransportRidesRouter(deps) {
         }
     });
     r.post('/transport/rides', async (req, res) => {
+        // вкладка показала старий текст згоди (людина погодилась, але не з тим, що діє зараз) — хай оновить сторінку.
+        // Раніше за розбір тіла: вкладка до фази 4б не шле ні `age14`, ні версії, і їй потрібна саме ця підказка, а не 400
+        if (req.body?.consent === true && !(0, session_1.consentIsCurrent)(req.body)) {
+            res.status(409).json({ error: 'Consent text changed', reason: 'consent', consentVersion: session_1.RIDE_CONSENT_VERSION });
+            return;
+        }
         const input = (0, session_1.parseRideStart)(req.body);
         if (!input) {
             res.status(400).json({ error: 'Invalid request' });
@@ -121,7 +151,7 @@ function createTransportRidesRouter(deps) {
             // сторінка після перезавантаження повертає свою поїздку тим самим запитом: це не новий старт і ліміту не витрачає
             const known = await rides.findStarted(city.cityCode, input.clientId, input.clientRideId);
             if (known) {
-                res.json({ ride: (0, session_1.rideView)(known, cfg), secret: known.secret });
+                res.json({ ride: await viewWithReward(known, cfg), secret: known.secret });
                 return;
             }
             if (!startsPerAddress.take((0, sticker_scans_1.clientKey)(req.headers, req.ip)) || !startsPerBrowser.take(input.clientId)) {
@@ -154,7 +184,7 @@ function createTransportRidesRouter(deps) {
                 res.status(404).json({ error: 'Unknown ride' });
                 return;
             }
-            res.json({ ride: (0, session_1.rideView)(ride, await settings.get()) });
+            res.json({ ride: await viewWithReward(ride, await settings.get()) });
         }
         catch (e) {
             // без тексту помилки бази в логах не обійтись, але тіла запиту (координат) там немає
@@ -177,7 +207,7 @@ function createTransportRidesRouter(deps) {
                 res.status(404).json({ error: 'Unknown ride' });
                 return;
             }
-            res.json({ ride: (0, session_1.rideView)(ride, await settings.get()) });
+            res.json({ ride: await viewWithReward(ride, await settings.get()) });
         }
         catch (e) {
             console.error('[POST /transport/rides/end]', e instanceof Error ? e.message : e);
@@ -361,6 +391,72 @@ function createTransportRidesRouter(deps) {
         catch (e) {
             console.error('[GET /admin/transport/rides/findings]', e instanceof Error ? e.message : e);
             res.status(500).json({ error: 'Failed to build schedule findings' });
+        }
+    });
+    r.get('/admin/transport/rides/rewards', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.query.city);
+        if (!cityCode) {
+            res.status(404).json({ error: 'Unknown city' });
+            return;
+        }
+        try {
+            res.set('Cache-Control', 'private, no-store');
+            res.json(await (0, rewards_1.rewardsOverview)(prisma, cityCode, await settings.get(), now()));
+        }
+        catch (e) {
+            console.error('[GET /admin/transport/rides/rewards]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to load rewards' });
+        }
+    });
+    r.post('/admin/transport/rides/payouts/:id', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.body?.city ?? req.query.city);
+        const id = Number(req.params.id);
+        const action = req.body?.action;
+        if (!cityCode || !Number.isInteger(id) || id < 1) {
+            res.status(404).json({ error: 'Unknown payout' });
+            return;
+        }
+        if (action !== 'paid' && action !== 'cancel') {
+            res.status(400).json({ error: 'action: paid | cancel' });
+            return;
+        }
+        try {
+            const payout = await rides.rewards.setPayout(cityCode, id, action, adminNote(req.body?.note), now());
+            if (!payout) {
+                // немає такої або вже не чекає (позначили з іншої вкладки)
+                res.status(409).json({ error: 'Виплата вже не чекає' });
+                return;
+            }
+            res.json({ payout });
+        }
+        catch (e) {
+            console.error('[POST /admin/transport/rides/payouts/:id]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to update the payout' });
+        }
+    });
+    r.post('/admin/transport/rides/:id/reward', require_admin_1.requireAdmin, async (req, res) => {
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.body?.city ?? req.query.city);
+        const id = Number(req.params.id);
+        const action = req.body?.action;
+        if (!cityCode || !Number.isInteger(id) || id < 1) {
+            res.status(404).json({ error: 'Unknown ride' });
+            return;
+        }
+        if (action !== 'void' && action !== 'restore') {
+            res.status(400).json({ error: 'action: void | restore' });
+            return;
+        }
+        try {
+            const reward = await rides.rewards.setVoid(cityCode, id, action, adminNote(req.body?.reason), now(), (await settings.get()).reward.dailyLimit);
+            if (!reward) {
+                res.status(409).json({ error: action === 'void' ? 'Бали цієї поїздки не нараховано' : 'Бали цієї поїздки не анульовано' });
+                return;
+            }
+            res.json({ reward });
+        }
+        catch (e) {
+            console.error('[POST /admin/transport/rides/:id/reward]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to update the reward' });
         }
     });
     r.get('/admin/transport/rides/:id', require_admin_1.requireAdmin, async (req, res) => {

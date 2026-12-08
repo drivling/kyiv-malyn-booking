@@ -158,6 +158,7 @@ const KIND_LABEL: Record<string, string> = {
   gift_later: 'Подарунок № 1000: відклав',
   gift_phone: 'Подарунок № 1000: дав номер',
   booking: 'Забронював маршрутку',
+  ride: 'Поїздка з Маячком',
   menu_open: 'Відкрив меню закладу',
   dish_open: 'Відкрив страву в меню',
   guest_order: 'Замовлення в закладі',
@@ -401,6 +402,19 @@ function detailPart(key: string, v: unknown): string | null {
       return `о ${s}`;
     case 'seats':
       return `місць ${s}`;
+    // «Маячок» (backend rides/store.ts recordRideEvent)
+    case 'route':
+      return `№ ${s}`;
+    case 'stops':
+      return `зупинок ${s}`;
+    case 'points': {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? `балів ${n}` : null;
+    }
+    case 'reward':
+      return RIDE_REWARD[s] ?? s;
+    case 'end':
+      return RIDE_END[s] ?? s;
     case 'total_cents': {
       const n = Number(v);
       return Number.isFinite(n) ? `сума ${(n / 100).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн` : null;
@@ -410,8 +424,29 @@ function detailPart(key: string, v: unknown): string | null {
   }
 }
 
+/** Що поїздка «Маячка» дала в балах і чим скінчилась */
+const RIDE_REWARD: Record<string, string> = {
+  credited: 'зараховано',
+  short: 'замало зупинок для балу',
+  daily: 'без балів: денний ліміт',
+  budget: 'без балів: бюджет місяця',
+  trip: 'без балів: межа на рейс',
+  blocked: 'без балів: відключено',
+  void: 'бали анульовано',
+};
+const RIDE_END: Record<string, string> = {
+  alighted: 'вийшов',
+  off_route: 'звернув з маршруту',
+  stalled: 'автобус стояв',
+  silent: 'зник GPS',
+  no_boarding: 'так і не сів',
+  user: 'завершив сам',
+  expired: 'задовга поїздка',
+  replaced: 'почав іншу',
+};
+
 /** Порядок відомих дрібниць у рядку: спершу що й де сталося, наприкінці пристрій і доступ (JSONB порядку ключів не тримає) */
-const DETAIL_ORDER = ['passenger', 'offer', 'where', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
+const DETAIL_ORDER = ['route', 'stops', 'points', 'reward', 'end', 'passenger', 'offer', 'where', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
 const detailRank = (k: string) => {
   const i = DETAIL_ORDER.indexOf(k);
   return i < 0 ? DETAIL_ORDER.length : i;

@@ -145,7 +145,7 @@ function createApp(deps) {
         ...(deps.now ? { now: deps.now } : {}),
     }));
     // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
-    app.use((0, transport_rides_1.createTransportRidesRouter)({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}) }));
+    app.use((0, transport_rides_1.createTransportRidesRouter)({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     // Глобальний обробник помилок — завжди повертаємо JSON
     app.use((err, _req, res, _next) => {
         console.error('❌ Unhandled error:', err);

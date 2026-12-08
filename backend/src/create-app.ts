@@ -209,7 +209,9 @@ app.use(
 );
 
 // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
-app.use(createTransportRidesRouter({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}) }));
+app.use(
+  createTransportRidesRouter({ prisma, ...(deps.rides ?? {}), ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }),
+);
 
 // Глобальний обробник помилок — завжди повертаємо JSON
 app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

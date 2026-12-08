@@ -156,6 +156,10 @@ describe('peopleText', () => {
     expect(detailText({ from: 'board', delayMin: 3, scheduledTime: '08:10', direction: 'there', routeId: '5', report: 'arrived' })).toBe('автобус приїхав · маршрут 5 · туди · за розкладом 08:10 · запізнення 3 хв · з табло зупинки');
     expect(detailText({ report: 'missed', delayMin: null })).toBe('автобуса не було');
     expect(detailText({ delayMin: 0 })).toBe('вчасно');
+    // «Маячок»: поїздка — маршрут, зупинки, бали, чим скінчилась
+    expect(detailText({ end: 'alighted', reward: 'credited', points: 2, stops: 6, route: '11/1' }, 'ride')).toBe('№ 11/1 · зупинок 6 · балів 2 · зараховано · вийшов');
+    expect(detailText({ route: '9', stops: 1, points: 0, reward: 'short', end: 'user' }, 'ride')).toBe('№ 9 · зупинок 1 · замало зупинок для балу · завершив сам');
+    expect(kindLabel('ride')).toBe('Поїздка з Маячком');
     expect(detailText({ delayMin: -2 })).toBe('раніше на 2 хв');
     expect(detailText({ table: 5, total_cents: 42500 })).toBe('стіл 5 · сума 425 грн');
     // номер із сайту: слот акцій на табло й бронювання маршрутки

@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { dismissCookieNotice, mockBackendApi } from './helpers';
 
 /**
- * «Маячок» (Docs/transport-rides-roadmap.md, фаза 2б): поїздка з табло зупинки з підміненою геолокацією.
+ * «Маячок» (Docs/transport-rides-roadmap.md, фази 2б і 4б): поїздка з табло зупинки з підміненою геолокацією.
  * Сервер поїздок — підставний: перший пакет точок робить поїздку «їдемо», третій — завершує («вийшов»).
  */
 const API_HOST = /localhost:3000|127\.0\.0\.1:3000/;
@@ -44,7 +44,7 @@ async function mockRideServer(page: Page, allowed = true): Promise<RideServer> {
       const json = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       if (path === '/transport/rides/config') {
         seen.config += 1;
-        return json(200, { enabled: true, allowed, reason: allowed ? null : 'testers', consentVersion: 'rides-2026-12', sendEverySec: 5, minStops: 3 });
+        return json(200, { enabled: true, allowed, reason: allowed ? null : 'testers', consentVersion: 'rides-2026-12-points', sendEverySec: 5, minStops: 3 });
       }
       if (path === '/transport/rides') {
         seen.starts.push(req.postDataJSON());
@@ -80,6 +80,10 @@ async function phoneLeft(page: Page) {
 }
 
 test.describe('transport ride («Маячок»)', () => {
+  // Табло бере дату за годинником браузера, а «сьогодні» — за Києвом: у браузері в UTC між 22:00 і 24:00 це різні дні,
+  // і вхід у поїздку (лише сьогодні) зникав. Пасажири — в київському часі.
+  test.use({ timezoneId: 'Europe/Kyiv' });
+
   test.beforeEach(async ({ page, context }) => {
     await dismissCookieNotice(page);
     await mockBackendApi(page);
@@ -105,9 +109,11 @@ test.describe('transport ride («Маячок»)', () => {
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Поїздка з Маячком' })).toBeVisible();
     expect(server.starts).toHaveLength(0);
+    await expect(dialog.getByRole('button', { name: 'Почати' })).toBeDisabled();
+    await dialog.getByRole('checkbox', { name: 'Мені вже є 14 років' }).check();
     await dialog.getByRole('button', { name: 'Почати' }).click();
     await expect(dialog.getByRole('heading', { name: 'Чекаємо автобус' })).toBeVisible();
-    expect(server.starts[0]).toMatchObject({ routeId: '2', stopId: 'st_a', consent: true });
+    expect(server.starts[0]).toMatchObject({ routeId: '2', stopId: 'st_a', consent: true, age14: true, consentVersion: 'rides-2026-12-points' });
 
     // автобус їде лінією: точка кожні ~3 с
     const track: Array<[number, number]> = [[50.771, 29.241], [50.774, 29.244], [50.777, 29.247], [50.78, 29.25]];
@@ -150,6 +156,7 @@ test.describe('transport ride («Маячок»)', () => {
     await page.goto('/transport/stop/st_a');
     await page.getByRole('button', { name: 'Я їду маршрутом 2' }).click({ timeout: 15_000 });
     const dialog = page.getByRole('dialog');
+    await dialog.getByRole('checkbox', { name: 'Мені вже є 14 років' }).check();
     await dialog.getByRole('button', { name: 'Почати' }).click();
     await expect(dialog.getByRole('heading', { name: 'Чекаємо автобус' })).toBeVisible();
     // «Назад» посеред поїздки не забирає табло (а з ним і GPS): людина лишається на екрані поїздки

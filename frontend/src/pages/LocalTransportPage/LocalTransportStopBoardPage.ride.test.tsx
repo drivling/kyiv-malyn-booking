@@ -12,7 +12,7 @@ import { TEST_API_URL } from '@/test/msw/handlers';
 import { invalidateTransportDatasetCache } from './dataset/useTransportDataset';
 import { LocalTransportStopBoardPage } from './LocalTransportStopBoardPage';
 import { forgetRideConfig, RIDE_TESTER_KEY } from './ride/rideAccess';
-import { RIDE_SESSION_KEY } from './ride/rideSession';
+import { RIDE_CONSENT_VERSION, RIDE_SESSION_KEY } from './ride/rideSession';
 
 vi.mock('./RouteMap', () => ({ RouteMap: () => <div data-testid="route-map" /> }));
 // «зараз» — сьогодні 08:25 за Києвом: рейс о 08:30 у вікні кнопки, о 09:00 — ні
@@ -107,6 +107,45 @@ afterEach(() => {
 });
 
 describe('Табло зупинки: вхід у поїздку «Маячок»', () => {
+  it('«⋯» на картці відкриває аркуш дій: «Я їду цим» — лише на рейсі у вікні й лише браузеру, якому можна', async () => {
+    localStorage.setItem('board-promo:v1', JSON.stringify({ phone: 'left' }));
+    const gtag = vi.fn();
+    window.gtag = gtag as unknown as typeof window.gtag;
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await screen.findAllByRole('button', { name: 'Я їду цим автобусом, маршрут 2' });
+
+    await user.click(screen.getByRole('button', { name: 'Дії з рейсом №2 о 09:00: автобус тут, автобуса не було' }));
+    let sheet = await screen.findByRole('dialog', { name: /№2 · 09:00 за розкладом/ });
+    expect(within(sheet).queryByRole('button', { name: /Я їду цим/ })).toBeNull();
+    await user.click(within(sheet).getByRole('button', { name: 'Закрити' }));
+
+    await user.click(screen.getByRole('button', { name: 'Дії з рейсом №2 о 08:30: я їду цим, автобус тут, автобуса не було' }));
+    sheet = await screen.findByRole('dialog', { name: /№2 · 08:30 за розкладом/ });
+    expect(within(sheet).getByRole('button', { name: /Автобус тут — зараз/ })).toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: 'Я їду цим — увімкнути Маячок' }));
+    const consent = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(screen.queryByRole('dialog', { name: /за розкладом/ })).toBeNull();
+    await user.click(within(consent).getByRole('checkbox', { name: 'Мені вже є 14 років' }));
+    await user.click(within(consent).getByRole('button', { name: 'Почати' }));
+    await screen.findByRole('heading', { name: 'Чекаємо автобус' });
+    expect(starts[0]).toMatchObject({ routeId: '2', tripId: 't1', stopId: 'st_a', age14: true });
+    expect(gtag).toHaveBeenCalledWith('event', 'transport_arrival_open', { route_id: '2', source: 'board', via: 'button' });
+    expect(gtag).toHaveBeenCalledWith('event', 'transport_ride', { action: 'open', route_id: '2', source: 'sheet' });
+  });
+
+  it('звичайний відвідувач: «⋯» відкриває «Автобус тут» / «Автобуса не було» без «Я їду цим»', async () => {
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(screen.getByRole('button', { name: 'Дії з рейсом №2 о 08:30: автобус тут, автобуса не було' }));
+    const sheet = await screen.findByRole('dialog', { name: /№2 · 08:30 за розкладом/ });
+    expect(within(sheet).queryByRole('button', { name: /Я їду цим/ })).toBeNull();
+    expect(within(sheet).getByRole('button', { name: /Автобус тут — зараз/ })).toBeInTheDocument();
+    expect(configCalls).toHaveLength(0);
+  });
+
   it('звичайний відвідувач: ні кнопки, ні запиту про доступ', async () => {
     renderBoard();
     await boardReady();
@@ -132,6 +171,24 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(configCalls[0].searchParams.has('city')).toBe(false);
   });
 
+  it('екран поїздки закрили — табло питає сервер знову: наступна згода бачить свіжий ліміт доби', async () => {
+    localStorage.setItem('board-promo:v1', JSON.stringify({ phone: 'left' }));
+    serveConfig({ enabled: true, allowed: true, reason: null, reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, payoutPoints: 10, payoutUah: 100 }, points: { balance: 1, todayCredited: 1 } });
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    let consent = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(consent).not.toHaveTextContent('Сьогодні вже зараховано');
+    // тим часом поїздку зараховано: сервер тепер каже 2 з 2
+    serveConfig({ enabled: true, allowed: true, reason: null, reward: { tiers: [{ minStops: 3, points: 1 }], dailyLimit: 2, payoutPoints: 10, payoutUah: 100 }, points: { balance: 2, todayCredited: 2 } });
+    await user.click(within(consent).getByRole('button', { name: 'Не зараз' }));
+    await waitFor(() => expect(configCalls).toHaveLength(2));
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    consent = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(consent).toHaveTextContent('Сьогодні вже зараховано 2 поїздки');
+  });
+
   it('«Я їду цим» → згода → «Почати»: старт несе рейс картки й зупинку табло', async () => {
     const gtag = vi.fn();
     window.gtag = gtag as unknown as typeof window.gtag;
@@ -143,10 +200,13 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     const dialog = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
     expect(dialog).toHaveTextContent('→ Лікарня');
     expect(starts).toHaveLength(0);
+    // без «Мені вже є 14 років» почати не можна
+    expect(within(dialog).getByRole('button', { name: 'Почати' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Мені вже є 14 років' }));
     await user.click(within(dialog).getByRole('button', { name: 'Почати' }));
     await screen.findByRole('heading', { name: 'Чекаємо автобус' });
     expect(starts).toHaveLength(1);
-    expect(starts[0]).toMatchObject({ routeId: '2', tripId: 't1', stopId: 'st_a', consent: true });
+    expect(starts[0]).toMatchObject({ routeId: '2', tripId: 't1', stopId: 'st_a', consent: true, age14: true, consentVersion: RIDE_CONSENT_VERSION });
     expect(starts[0].clientRideId).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     expect(JSON.parse(localStorage.getItem(RIDE_SESSION_KEY) ?? '{}')).toMatchObject({ rideId: 7, routeId: '2' });
     expect(gtag).toHaveBeenCalledWith('event', 'transport_ride', { action: 'open', route_id: '2', source: 'card' });
@@ -159,7 +219,9 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     renderBoard();
     await boardReady();
     await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Почати' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Мені вже є 14 років' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Почати' }));
     await screen.findByRole('heading', { name: 'Чекаємо автобус' });
     expect(starts[0]).toMatchObject({ routeId: '2', stopId: 'st_a' });
     expect(starts[0]).not.toHaveProperty('tripId');

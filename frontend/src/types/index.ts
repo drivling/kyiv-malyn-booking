@@ -334,6 +334,10 @@ export interface PersonArchiveCounts {
   smsSendLogs: number;
   telegramUserSendErrors: number;
   pendingReferralCodes: number;
+  /** «Маячок» (у старих архівах немає): поїздок без людини, точок треку видалено, виплат скасовано */
+  rides?: number;
+  ridePositions?: number;
+  ridePayoutsCancelled?: number;
 }
 
 /** Рядок вкладки «Архів» (без payload — він великий). */
@@ -2039,11 +2043,37 @@ export interface PeopleCard extends Omit<PeopleRow, 'fullName' | 'phone' | 'even
 export interface RideConfig {
   enabled: boolean;
   allowed: boolean;
-  /** чому ні: `off` — вимкнено, `phone` — браузер не лишав номера, `testers` — номер не у списку */
-  reason: 'off' | 'phone' | 'testers' | null;
+  /** чому ні: `off` — вимкнено, `phone` — браузер не лишав номера, `testers` — номер не у списку, `blocked` — відключено */
+  reason: 'off' | 'phone' | 'testers' | 'blocked' | null;
   consentVersion?: string;
   sendEverySec?: number;
   minStops?: number;
+  /** правила балів (фаза 4) */
+  reward?: RideRewardRules;
+  /** баланс людини й зарахованих сьогодні поїздок; null — номер невідомий */
+  points?: { balance: number; todayCredited: number } | null;
+}
+
+export interface RideRewardRules {
+  tiers: Array<{ minStops: number; points: number }>;
+  dailyLimit: number;
+  payoutPoints: number;
+  payoutUah: number;
+}
+
+/** credited — нараховано; short — замало зупинок; daily — денний ліміт; budget — бюджет місяця; trip — межа на рейс; blocked; void */
+export type RideRewardStatus = 'credited' | 'short' | 'daily' | 'budget' | 'trip' | 'blocked' | 'void';
+
+/** Що завершена поїздка дала в балах (backend rides/rewards.ts RewardView) */
+export interface RideReward {
+  status: RideRewardStatus;
+  points: number;
+  /** баланс людини на мить запиту (не «одразу після поїздки») */
+  balance: number;
+  payoutPoints: number;
+  payoutUah: number;
+  /** виплата, яку створила саме ця поїздка (дотягла до порогу); лише за нею екран обіцяє поповнення */
+  payout?: { points: number; uah: number; status: 'due' | 'paid' } | null;
 }
 
 export type RidePhase = 'waiting' | 'riding' | 'ended';
@@ -2066,6 +2096,8 @@ export interface RideView {
   nextStopId: string | null;
   trip: { tripId: string; serviceDate: string; status: string } | null;
   sendEverySec: number;
+  /** бали завершеної поїздки людини з номером (фаза 4); поки триває — null */
+  reward?: RideReward | null;
 }
 
 /** Точка GPS у пакеті: `t` — годинник телефона, мс */
@@ -2111,6 +2143,8 @@ export interface AdminRideRow {
   rawPurgedAt: string | null;
   fixCount: number;
   stopsCounted: number;
+  /** що поїздка дала в балах; null — без нагороди (власник без номера, ще не завершено) */
+  reward?: { status: RideRewardStatus; points: number; voidReason: string | null } | null;
   fromStopId: string | null;
   toStopId: string | null;
   legs: AdminRideLeg[];
@@ -2136,17 +2170,64 @@ export interface AdminRideDetail {
 }
 
 /** Налаштування `transport.rides`: `value` — що записав власник, `config` — що діє */
+/** Правила балів у налаштуванні `transport.rides` (backend rides/config.ts `RideRewardConfig`) */
+export interface RideRewardSetting {
+  tiers: Array<{ minStops: number; points: number }>;
+  dailyLimit: number;
+  /** балів на місяць у місті на всіх; null — без межі */
+  monthlyBudget: number | null;
+  payoutPoints: number;
+  payoutUah: number;
+  /** оплачуваних поїздок на один рейс; null — без межі */
+  perTripLimit: number | null;
+}
+
 export interface RideSettingsView {
   value: Record<string, unknown>;
   config: {
     enabled: boolean;
     access: 'testers' | 'phone';
     testers: string[];
+    /** відключені номери: поїздки не стартують, бали не нараховуються (фаза 4) */
+    blocked: string[];
     cities: string[];
     session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
+    reward: RideRewardSetting;
   };
   defaults: RideSettingsView['config'];
   updatedAt: string | null;
+}
+
+export type RidePayoutStatus = 'due' | 'paid' | 'cancelled';
+
+/** Адмінка «Маячка»: бали й виплати міста (backend rides/rewards.ts `rewardsOverview`) */
+export interface AdminRideRewards {
+  cityCode: string;
+  /** київський місяць `YYYY-MM` */
+  month: string;
+  rules: RideRewardSetting;
+  budget: { used: number; limit: number | null };
+  people: Array<{
+    personId: number;
+    phone: string | null;
+    name: string | null;
+    blocked: boolean;
+    /** поїздок із рядком нарахування */
+    rides: number;
+    /** із них зараховано */
+    credited: number;
+    /** балів зараховано */
+    earned: number;
+    /** балів у виплатах `paid` */
+    paid: number;
+    /** балів у виплатах, що чекають */
+    due: number;
+    balance: number;
+    lastAt: string;
+  }>;
+  payouts: Array<{ id: number; personId: number; phone: string | null; seq: number; points: number; uah: number; status: RidePayoutStatus; note: string | null; createdAt: string; paidAt: string | null }>;
+  recent: Array<{ rideId: number; personId: number; phone: string | null; day: string; status: RideRewardStatus; points: number; stops: number; voidReason: string | null; createdAt: string }>;
+  truncated: boolean;
 }
 
 /* ── «Маячок», фаза 3 «у тіні» (backend/src/rides/live.ts, accuracy.ts, findings.ts) ── */

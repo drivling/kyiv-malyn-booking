@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PERSON_DATA_EXPORT_SCHEMA_VERSION = void 0;
 exports.personDataExportFileName = personDataExportFileName;
 exports.collectPersonData = collectPersonData;
+const site_domains_1 = require("./site-domains");
 exports.PERSON_DATA_EXPORT_SCHEMA_VERSION = 1;
 /** Ім'я файла `malin-kiev-ua-my-data-YYYY-MM-DD.json` */
 function personDataExportFileName(now) {
@@ -71,6 +72,33 @@ async function collectPersonData(prisma, opts) {
             select: { useCase: true, status: true, createdAt: true },
         })
         : [];
+    // «Маячок»: поїздки, бали й виплати — по кожному місту з транспортом (транспортні таблиці читаються лише з містом)
+    const cities = personId ? (0, site_domains_1.transportCityCodes)() : [];
+    const rideRows = (await Promise.all(cities.map((cityCode) => prisma.transportRide.findMany({
+        where: { cityCode, personId: personId },
+        orderBy: { id: 'desc' },
+        select: { cityCode: true, id: true, routeNo: true, startedAt: true, endedAt: true, endReason: true, stopsCounted: true, boardStopId: true, summary: true },
+    })))).flat();
+    const rideRewards = (await Promise.all(cities.map((cityCode) => prisma.transportRideReward.findMany({ where: { cityCode, personId: personId }, select: { cityCode: true, rideId: true, points: true, status: true } })))).flat();
+    const ridePayouts = (await Promise.all(cities.map((cityCode) => prisma.transportRidePayout.findMany({
+        where: { cityCode, personId: personId },
+        orderBy: { id: 'desc' },
+        select: { cityCode: true, points: true, uah: true, status: true, createdAt: true, paidAt: true },
+    })))).flat();
+    const rideTracks = (await Promise.all(cities.map((cityCode) => {
+        const ids = rideRows.filter((r) => r.cityCode === cityCode).map((r) => r.id);
+        return ids.length
+            ? prisma.transportVehiclePosition.findMany({
+                where: { cityCode, source: 'rider', rideId: { in: ids } },
+                orderBy: { at: 'asc' },
+                select: { cityCode: true, rideId: true, at: true, lat: true, lng: true },
+            })
+            : Promise.resolve([]);
+    }))).flat();
+    const summaryStops = (raw) => {
+        const s = raw && typeof raw === 'object' ? raw : null;
+        return { from: s?.boarding?.stopId ?? null, to: s?.lastStopId ?? null };
+    };
     const hasAnything = person || bookings.length || listings.length || rideEvents.length || capturedMessages.length || lunchParticipant;
     if (!hasAnything)
         return null;
@@ -160,5 +188,24 @@ async function collectPersonData(prisma, opts) {
             }
             : null,
         smsSent: smsSent.map((s) => ({ useCase: s.useCase, status: s.status, createdAt: iso(s.createdAt) })),
+        rides: rideRows.map((r) => {
+            const reward = rideRewards.find((x) => x.cityCode === r.cityCode && x.rideId === r.id) ?? null;
+            const stops = summaryStops(r.summary);
+            return {
+                id: r.id,
+                city: r.cityCode,
+                route: r.routeNo,
+                startedAt: iso(r.startedAt),
+                endedAt: iso(r.endedAt),
+                endReason: r.endReason,
+                stops: r.stopsCounted,
+                fromStopId: stops.from ?? r.boardStopId,
+                toStopId: stops.to,
+                points: reward ? reward.points : null,
+                reward: reward ? reward.status : null,
+                track: rideTracks.filter((p) => p.cityCode === r.cityCode && p.rideId === r.id).map((p) => ({ at: iso(p.at), lat: p.lat, lng: p.lng })),
+            };
+        }),
+        ridePayouts: ridePayouts.map((p) => ({ city: p.cityCode, points: p.points, uah: p.uah, status: p.status, createdAt: iso(p.createdAt), paidAt: iso(p.paidAt) })),
     };
 }

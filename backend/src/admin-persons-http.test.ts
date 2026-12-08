@@ -59,6 +59,10 @@ async function makeApp(overrides: Partial<typeof BASE_PERSON> = {}, seed: Record
     pendingReferralCode: [],
     peopleVisitor: [],
     peopleIdentity: [],
+    transportRide: [],
+    transportRideReward: [],
+    transportRidePayout: [],
+    transportVehiclePosition: [],
     ...seed,
   };
 
@@ -109,6 +113,11 @@ async function makeApp(overrides: Partial<typeof BASE_PERSON> = {}, seed: Record
     pendingReferralCode: model('pendingReferralCode'),
     peopleVisitor: model('peopleVisitor'),
     peopleIdentity: model('peopleIdentity'),
+    // «Маячок»: поїздки людини — у знімок і без людини (person-erase.ts detachPersonRides)
+    transportRide: model('transportRide'),
+    transportRideReward: model('transportRideReward'),
+    transportRidePayout: model('transportRidePayout'),
+    transportVehiclePosition: model('transportVehiclePosition'),
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
   } as unknown as PrismaClient;
 

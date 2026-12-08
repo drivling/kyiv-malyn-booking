@@ -77,6 +77,11 @@ export const SITES: Record<SiteKey, SiteDomainConfig> = {
 
 export const PRIMARY_SITE = SITES.malyn;
 
+/** Коди міст із транспортом (`transport: true`): по них обходять міста сторож «Маячка» й дані людини (вивантаження, видалення) */
+export function transportCityCodes(): string[] {
+  return Object.values(SITES).filter((s) => s.transport).map((s) => s.cityCode);
+}
+
 /** Активні сайти, крім головного (перевіряються першими) */
 function secondarySites(): SiteDomainConfig[] {
   return Object.values(SITES).filter((s) => s.active && !s.isPrimary);

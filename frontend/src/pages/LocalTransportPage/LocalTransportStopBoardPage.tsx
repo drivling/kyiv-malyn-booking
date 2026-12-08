@@ -47,6 +47,7 @@ import { isReportableStopId, type ArrivalTarget } from './arrivalReport';
 import { useLongPress } from './useLongPress';
 import { RideCardButton, RideOtherBus, RideScreenHost } from './ride/RideEntry';
 import { inRideWindow, useRideEntry } from './ride/useRideEntry';
+import type { RideTarget } from './ride/rideSession';
 import type { RideView } from '@/types';
 import { isPrerendering } from '@/utils/prerender';
 import { routeNo } from '@/utils/routeNames';
@@ -245,9 +246,17 @@ const StopBoard: React.FC = () => {
   const [stopInput, setStopInput] = useState<string | null>(null);
   /** Показати повний день замість «з обраного часу» */
   const [showFullDay, setShowFullDay] = useState(false);
-  /** Довге натискання на картку відправлення → «Факт прибуття» (ArrivalReportSheet) */
+  /**
+   * Кнопка «⋯» на картці відправлення або довге натискання → аркуш дій (ArrivalReportSheet): «Я їду цим» (коли можна),
+   * «Автобус тут», «Автобуса не було»
+   */
   const [arrivalTarget, setArrivalTarget] = useState<ArrivalTarget | null>(null);
-  const closeArrival = useCallback(() => setArrivalTarget(null), []);
+  /** рейс аркуша, яким цей браузер може поїхати з Маячком просто зараз; null — без «Я їду цим» */
+  const [arrivalRide, setArrivalRide] = useState<RideTarget | null>(null);
+  const closeArrival = useCallback(() => {
+    setArrivalTarget(null);
+    setArrivalRide(null);
+  }, []);
   const longPress = useLongPress();
   /** Оновлення «через N хв» раз на хвилину (київський час) */
   const [nowTick, setNowTick] = useState(0);
@@ -795,7 +804,7 @@ const StopBoard: React.FC = () => {
             <section className="lt-stop-board" aria-label="Відправлення">
               <p className="lt-stop-board-meta">{boardMeta}</p>
               {travelDayOffsetDays === 0 && !isPrerendering() && isReportableStopId(selectedStop) ? (
-                <p className="lt-arrival-tip">Автобус приїхав не за розкладом або не приїхав? Утримайте картку — позначимо факт.</p>
+                <p className="lt-arrival-tip">Автобус приїхав не за розкладом або не приїхав? Натисніть «⋯» на картці — позначимо факт.</p>
               ) : null}
               <ul className="lt-board-cards">
                 {visibleDepartures.map((row, i) => {
@@ -834,6 +843,23 @@ const StopBoard: React.FC = () => {
                   }
                   const liveLine = row.live ? `${row.live.state === 'passed' ? `проїхав о ${shownClock}` : liveStateText(row.live)} · ${liveSourceText(row.live)}` : '';
                   const warningLine = row.warning ? `⚠ ${liveWarningText(row.warning, displayNameForStopKey(row.warning.stopId, stopsCatalog))}` : '';
+                  const canRide = rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins);
+                  const rideTarget: RideTarget = { routeId: row.routeId, tripId: row.tripId, stopId: selectedStop, destination: row.destination };
+                  const canAct = travelDayOffsetDays === 0 && !isPrerendering() && isReportableStopId(selectedStop);
+                  const openActions = (via: 'button' | 'hold') => {
+                    gaTrackEvent('transport_arrival_open', { route_id: row.routeId, source: 'board', via });
+                    setArrivalRide(canRide ? rideTarget : null);
+                    setArrivalTarget({
+                      routeId: row.routeId,
+                      tripId: row.tripId,
+                      direction: row.direction,
+                      stopId: selectedStop,
+                      scheduledTime: depClock,
+                      stopName: selectedStopTitle,
+                      destination: row.destination,
+                      source: 'board',
+                    });
+                  };
                   const aria = [
                     `Маршрут ${routeNo(row.routeId)}`,
                     moved ? `за розкладом ${depClock}, очікується ${shownClock}` : `відправлення ${depClock}`,
@@ -851,21 +877,7 @@ const StopBoard: React.FC = () => {
                         to={toRoute}
                         aria-label={aria}
                         onClick={() => gaTrackEvent('transport_board_card_click', { route_id: row.routeId, dir: row.direction })}
-                        {...(isReportableStopId(selectedStop)
-                          ? longPress(() => {
-                              gaTrackEvent('transport_arrival_open', { route_id: row.routeId, source: 'board' });
-                              setArrivalTarget({
-                                routeId: row.routeId,
-                                tripId: row.tripId,
-                                direction: row.direction,
-                                stopId: selectedStop,
-                                scheduledTime: depClock,
-                                stopName: selectedStopTitle,
-                                destination: row.destination,
-                                source: 'board',
-                              });
-                            })
-                          : {})}
+                        {...(isReportableStopId(selectedStop) ? longPress(() => openActions('hold')) : {})}
                       >
                         <div className="lt-board-card__time" aria-hidden>
                           <span className={`lt-board-card__clock ${moved ? `lt-board-card__clock--${row.live?.state}` : ''}`}>
@@ -894,12 +906,18 @@ const StopBoard: React.FC = () => {
                           {warningLine ? <span className="lt-board-card__warn">{warningLine}</span> : null}
                         </div>
                       </Link>
-                      {rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins) ? (
-                        <RideCardButton
-                          routeId={row.routeId}
-                          onClick={() => rideEntry.start({ routeId: row.routeId, tripId: row.tripId, stopId: selectedStop, destination: row.destination }, 'card')}
-                        />
+                      {canAct ? (
+                        <button
+                          type="button"
+                          className="lt-board-card__more"
+                          aria-haspopup="dialog"
+                          aria-label={`Дії з рейсом №${routeNo(row.routeId)} о ${depClock}: ${canRide ? 'я їду цим, ' : ''}автобус тут, автобуса не було`}
+                          onClick={() => openActions('button')}
+                        >
+                          <span aria-hidden>⋯</span>
+                        </button>
                       ) : null}
+                      {canRide ? <RideCardButton routeId={row.routeId} onClick={() => rideEntry.start(rideTarget, 'card')} /> : null}
                     </li>
                     {/* Слот акцій: під найближчими відправленнями, не над ними (promo/BoardPromoSlot.tsx) */}
                     {i === promoAfterIndex ? <BoardPromoSlot stopId={selectedStop} city={profile.cityCode} /> : null}
@@ -911,7 +929,20 @@ const StopBoard: React.FC = () => {
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
               ) : null}
               {rideEntry.note ? <p className="lt-ride-note">{rideEntry.note}</p> : null}
-              <ArrivalReportSheet target={arrivalTarget} isToday={travelDayOffsetDays === 0} onClose={closeArrival} />
+              <ArrivalReportSheet
+                target={arrivalTarget}
+                isToday={travelDayOffsetDays === 0}
+                onClose={closeArrival}
+                onRide={
+                  arrivalRide
+                    ? () => {
+                        const ride = arrivalRide;
+                        closeArrival();
+                        rideEntry.start(ride, 'sheet');
+                      }
+                    : null
+                }
+              />
             </section>
           )}
 

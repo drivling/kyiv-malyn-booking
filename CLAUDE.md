@@ -864,7 +864,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б and 3 built: the pure core, the ride server, the ride screen, the admin section and the admin-only («у тіні») live layer, accuracy and timetable-findings reports — for the owner and tester phones only, switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б, 3, 4а and 4б built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin — for the owner and tester phones only, switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -929,8 +929,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   Admin: `/admin/route-schedule/rides?city=&ride=` (`AdminPage/rides/RidesSection.tsx`, pure `ridesText.ts`) — the switch
   and the tester phones (written over the stored `value`, other keys kept; `access: 'phone'` is not offered there before
   phase 4), the latest rides, and one ride with «частина маршруту A → B», its legs bound to timetable trips, its stops
-  and a lazy Leaflet map (`RideTrackMap.tsx`: plan lines grey, the phone's track blue). Not done yet: people
-  event and reward at finalization, rides in person erase / archive / export (phase 4, before participation opens).
+  and a lazy Leaflet map (`RideTrackMap.tsx`: plan lines grey, the phone's track blue).
   Phase 3 «у тіні» (nothing reaches people; pure `rides/live.ts`, `accuracy.ts`, `findings.ts`, `runs.ts`, readers
   `listRidesOnLine` / `listRideHistory` in `store.ts`): `GET /admin/transport/live?city=` — what the board would show from
   rides on the line now (active or ended ≤ `recentSec` ago; only the last leg; one card per trip with `riders`; two riders of
@@ -949,8 +948,34 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `buildRunTimes(…, observations)`: consecutive directly seen stops of main chains, departure to departure, `riderPasses`,
   `rides` in the answer) — Malyn has no trackers. Admin blocks in the «Поїздки» section: `RidesLivePanel.tsx` (polls every
   30 s while visible), `RidesAccuracyPanel.tsx`, `RidesFindingsPanel.tsx` (load on open), texts in `shadowText.ts`.
+  Phase 4а — points on the server (owner, 2026-12-08: from 14 on their own, 10 points = 100 ₴ top-up, name «Маячок»,
+  Meta without place; `rides/rewards.ts`, tables `TransportRideReward` / `TransportRidePayout`): `finishFinalizing` awards
+  once per ride (unique `(cityCode, rideId)`) after the rider positions and before `ended` — tiers (≥ 3 stops 1 point, ≥ 6
+  — 2), then `short` → `blocked` (phone in the setting's `blocked`) → `trip` (`perTripLimit` 3 credited rides per
+  `<date>|<tripId>`) → `budget` (`monthlyBudget` 300 points per city and Kyiv month) → a day slot: **the daily limit is held
+  by the DB** (slot 1…`dailyLimit` under unique `(cityCode, personId, day, slot)`, P2002 → next slot, none left = `daily`;
+  `trip` / `budget` are soft counts; a payout reads the last `seq` before the balance, so two rides crossing the threshold at once make one payout; a voided ride frees its day slot, a restore takes a free one or none). Balance = credited − payouts `due` / `paid`; reaching `payoutPoints` creates a `due`
+  payout (`seq`, unique) and an admin-chat alert. Then a people event `ride` (`ride:<city>:<id>`, boarding stop, no
+  coordinates) and, for a ride that reached the first tier and is not `blocked` / `void`, Meta `RideCompleted` from the
+  server (`action_source: other`, phone hash + browser-id hash, no route / stops / time). Admin API:
+  `GET /admin/transport/rides/rewards?city=`, `POST /admin/transport/rides/payouts/:id { paid | cancel }`,
+  `POST /admin/transport/rides/:id/reward { void | restore }`; `GET /transport/rides/config` adds `reward` and `points`, a
+  finished ride's view adds `reward`. Person export lists rides with track, points and payouts; erase and archive share
+  `detachPersonRides` (`person-erase.ts`: rider positions deleted, rides `personId: null` / `clientId: 'erased'`, due
+  payouts cancelled, rewards kept; a ride still running is ended there — raw fixes gone, no track, no `ride` event), per
+  transport city (`transportCityCodes()` in `site-domains.ts`). Phase 4б: the consent
+  screen shows the points rules (`config.reward`, fallback `DEFAULT_RIDE_RULES` in `ride/rideText.ts` = backend
+  `DEFAULT_REWARD`, a test diffs them) and «Мені вже є 14 років» — «Почати» stays disabled without it; the start carries
+  `age14: true` and `consentVersion` (`RIDE_CONSENT_VERSION` = `rides-2026-12-points`, copy in `ride/rideSession.ts`,
+  tested), the server answers 400 without `age14` and 409 `reason: 'consent'` to another version. The summary shows the
+  ride's points (`rewardLines`). Every card of today's stop board has a «⋯» button (a sibling of the card link) that
+  opens `ArrivalReportSheet`, which starts with «Я їду цим — увімкнути Маячок» when the browser may ride that trip now
+  (`onRide`); long press stays. Admin: «Хто може їхати» (`access`), blocked phones, points rules and «Бали й виплати»
+  (`#rewards`, `AdminPage/rides/RidesRewardsPanel.tsx`: payouts «Поповнено» / «Скасувати», people «Відключити», rides
+  «Анулювати»). The participation rules and the privacy text for rides are the owner's, written with lawyers (2026-12-08);
+  phase 4б does not change `/about`, and the consent screen links nowhere until those texts exist.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
-  or a card of the stop board opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
+  or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the
   dataset is replaced wholesale; route/stop/scheduled time are stored as text). Actual time is the server's
   Kyiv clock, windows are ±90 min (arrived) / −5…+180 min (missed), today only. Admin tab `/admin/arrivals`
@@ -994,11 +1019,12 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   It is our own loader, not Meta's pasted snippet (no `<noscript>` image either). Sends `PageView` (one per path) and
   every site action that lands in a person's history in «Люди», named like the people-base kind in PascalCase:
   `StickerScan`, `StickerReturn`, `AdShown` / `AdStarted` / `AdCompleted` / `AdPage` / `AdPunched` (`ads/adEvents.ts`
-  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`. **The two events
+  `trackAd`, which also sends GA4 `transport_ad_view` for the stop-board videos), `ArrivalReport`. **The events
   where the person gives a phone are sent by the server, never by the browser pixel** (owner, 2026-12-03: «пусть
   передаёт — как мы бронировавшим акцию покажем»): `Schedule` (bus booking, `POST /bookings`; GA4 still gets
   `booking_submit` from the browser) and `Lead` (phone left in the promo slot, `POST /people/phone`) go through the
-  Conversions API after the response (`siteMetaEvent` / `sendSiteEvent` in `backend/src/people/meta-capi.ts`) with
+  Conversions API after the response (`siteMetaEvent` / `sendSiteEvent` in `backend/src/people/meta-capi.ts`; also
+  `GiftPhone`, and «Маячок» `RideCompleted` at ride finalization — no browser cookies, no place) with
   `user_data.ph` = SHA-256 of the phone, `external_id` = hash of the browser id, `client_user_agent`, the pixel's own
   `_fbp` / `_fbc` cookies (the browser passes them in the request body, `metaBrowserIds`) and `event_source_url` = the
   site origin only. Meta does not document merging user data of a deduplicated browser + server pair and keeps the

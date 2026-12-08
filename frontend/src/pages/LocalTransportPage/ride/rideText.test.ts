@@ -1,5 +1,23 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { endNote, endTitle, failureText, gpsText, lineWindow, progressText, stopsCount, summaryText } from './rideText';
+import { DEFAULT_REWARD } from '../../../../../backend/src/rides/config';
+import { RIDE_CONSENT_VERSION } from './rideSession';
+import {
+  DEFAULT_RIDE_RULES,
+  dailyUsedText,
+  endNote,
+  endTitle,
+  failureText,
+  gpsText,
+  lineWindow,
+  pointsCount,
+  progressText,
+  rewardLines,
+  rulesText,
+  stopsCount,
+  summaryText,
+} from './rideText';
 import { inRideWindow } from './useRideEntry';
 
 const stops = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id, name: id.toUpperCase() }));
@@ -72,5 +90,63 @@ describe('inRideWindow — на яких картках кнопка «Я їду
     expect(inRideWindow(5, 23 * 60 + 58)).toBe(true);
     expect(inRideWindow(23 * 60 + 50, 2)).toBe(true);
     expect(inRideWindow(60, 23 * 60)).toBe(false);
+  });
+});
+
+describe('бали (фаза 4б)', () => {
+  const reward = (patch: Record<string, unknown>) => ({ status: 'credited' as const, points: 1, balance: 3, payoutPoints: 10, payoutUah: 100, ...patch });
+  const view = { stopsCounted: 4, minStops: 3 };
+
+  it('версія згоди й типові правила — ті самі, що на сервері', () => {
+    const session = fs.readFileSync(path.resolve(__dirname, '../../../../../backend/src/rides/session.ts'), 'utf8');
+    expect(session).toContain(`export const RIDE_CONSENT_VERSION = '${RIDE_CONSENT_VERSION}';`);
+    const { tiers, dailyLimit, payoutPoints, payoutUah } = DEFAULT_REWARD;
+    expect(DEFAULT_RIDE_RULES).toEqual({ tiers, dailyLimit, payoutPoints, payoutUah });
+  });
+
+  it('бали узгоджуються зі словом', () => {
+    expect([1, 2, 4, 5, 10, 11, 21, 22].map(pointsCount)).toEqual(['1 бал', '2 бали', '4 бали', '5 балів', '10 балів', '11 балів', '21 бал', '22 бали']);
+  });
+
+  it('правила одним абзацом: рівні, денний ліміт, поповнення', () => {
+    expect(rulesText(DEFAULT_RIDE_RULES)).toBe('Від 3 зупинок — 1 бал, від 6 — 2. Зараховуємо до 2 поїздок на добу. 10 балів — поповнення мобільного на 100 ₴ на ваш номер.');
+    expect(rulesText({ tiers: [{ minStops: 1, points: 2 }], dailyLimit: 1, payoutPoints: 21, payoutUah: 50 })).toBe(
+      'Від 1 зупинки — 2 бали. Зараховуємо до 1 поїздки на добу. 21 бал — поповнення мобільного на 50 ₴ на ваш номер.',
+    );
+  });
+
+  it('підсумок: +бали й баланс; поїздка, що створила виплату, — поповнення', () => {
+    expect(rewardLines(reward({}), view)).toEqual({ head: '+1 бал', note: 'Дякуємо! Тепер у вас 3 бали з 10. За 10 балів поповнимо мобільний на 100 ₴.' });
+    // 9 + 2 = 11: 10 пішли на поповнення, 1 лишився
+    const due = { points: 10, uah: 100, status: 'due' as const };
+    expect(rewardLines(reward({ points: 2, balance: 1, payout: due }), view)?.note).toBe('Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів. Ще 1 бал лишилось на наступне.');
+    expect(rewardLines(reward({ balance: 0, payout: due }), view)?.note).toMatch(/^Набрали 10 балів — поповнимо мобільний на 100 ₴ на ваш номер, зазвичай протягом 14 робочих днів\.$/);
+    expect(rewardLines(reward({ balance: 0, payout: { ...due, status: 'paid' } }), view)?.note).toBe('Набрали 10 балів — мобільний уже поповнено на 100 ₴ на ваш номер.');
+  });
+
+  it('баланс сам по собі поповнення не обіцяє: від’ємний після анулювання, порогу досягнуто без виплати', () => {
+    // анулювали бали, що вже пішли у виплату: −1 + 1 = 0 — це не «набрали 10»
+    expect(rewardLines(reward({ balance: 0, payout: null }), view)).toEqual({ head: '+1 бал', note: 'Дякуємо! Тепер у вас 0 балів з 10. За 10 балів поповнимо мобільний на 100 ₴.' });
+    expect(rewardLines(reward({ balance: -2, payout: null }), view)?.note).toMatch(/^Дякуємо! Тепер у вас 0 балів з 10\./);
+    expect(rewardLines(reward({ status: 'daily', balance: -3 }), view)?.note).toMatch(/Балів у вас: 0 з 10\.$/);
+    expect(rewardLines(reward({ balance: 11, payout: null }), view)?.note).toBe('Дякуємо! Тепер у вас 11 балів.');
+  });
+
+  it('підсумок без балів каже чому; поїздка без номера — що бали йдуть на номер', () => {
+    expect(rewardLines(reward({ status: 'short', points: 0 }), { stopsCounted: 2, minStops: 3 })?.note).toBe('Дякуємо! Бали — від 3 зупинок, ця поїздка була коротшою.');
+    expect(rewardLines(reward({ status: 'short', points: 0 }), { stopsCounted: 0, minStops: 3 })).toBeNull();
+    expect(rewardLines(reward({ status: 'daily' }), view)?.note).toMatch(/^Дякуємо! Сьогодні вже зараховано найбільше поїздок/);
+    expect(rewardLines(reward({ status: 'trip' }), view)?.note).toMatch(/Цей рейс уже провезли інші пасажири/);
+    expect(rewardLines(reward({ status: 'budget' }), view)?.note).toMatch(/нові з 1-го числа/);
+    expect(rewardLines(reward({ status: 'blocked' }), view)?.note).toBe('Бали за поїздки для цього номера призупинено.');
+    for (const r of ['short', 'daily', 'trip', 'budget', 'blocked', 'void']) expect(rewardLines(reward({ status: r }), view)?.head ?? null).toBeNull();
+    expect(rewardLines(null, view)?.note).toMatch(/цей браузер із ним не повʼязаний/);
+    expect(rewardLines(null, { stopsCounted: 0, minStops: 3 })).toBeNull();
+  });
+
+  it('денний ліміт вичерпано — сказати до «Почати»', () => {
+    expect(dailyUsedText(1, 2)).toBeNull();
+    expect(dailyUsedText(2, 2)).toMatch(/^Сьогодні вже зараховано 2 поїздки — за нові балів до кінця доби не буде/);
+    expect(failureText('consent')).toBe('Умови поїздок оновились. Оновіть сторінку й почніть ще раз.');
   });
 });

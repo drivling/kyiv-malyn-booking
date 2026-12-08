@@ -1,5 +1,6 @@
 /**
- * «Поїздки» в адмінці: вимикач і тестові номери, список поїздок, одна поїздка з «частина маршруту A → B».
+ * «Поїздки» в адмінці: вимикач, доступ, тестові й відключені номери, правила балів, «Бали й виплати», список поїздок,
+ * одна поїздка з «частина маршруту A → B».
  * Карту (Leaflet) замокано, API — MSW.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,7 +25,25 @@ const NAMES = new Map([
   ['st_c', 'Лікарня'],
 ]);
 
-const config = { enabled: false, access: 'testers', testers: ['380931234567'], cities: ['Malyn'], session: { sendEverySec: 15, maxRideSec: 10800, maxFixes: 3000, lateBatchSec: 600 } };
+const reward = { tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }], dailyLimit: 2, monthlyBudget: 300, payoutPoints: 10, payoutUah: 100, perTripLimit: 3 };
+const config = { enabled: false, access: 'testers', testers: ['380931234567'], blocked: [] as string[], cities: ['Malyn'], session: { sendEverySec: 15, maxRideSec: 10800, maxFixes: 3000, lateBatchSec: 600 }, reward };
+
+const rewards = {
+  cityCode: 'Malyn',
+  month: '2026-12',
+  rules: reward,
+  budget: { used: 14, limit: 300 },
+  people: [{ personId: 5, phone: '380671112233', name: 'Оля', blocked: false, rides: 13, credited: 12, earned: 14, paid: 10, due: 0, balance: 4, lastAt: '2026-12-07T06:27:00.000Z' }],
+  payouts: [
+    { id: 3, personId: 5, phone: '380671112233', seq: 2, points: 10, uah: 100, status: 'due', note: null, createdAt: '2026-12-07T06:27:00.000Z', paidAt: null },
+    { id: 1, personId: 5, phone: '380671112233', seq: 1, points: 10, uah: 100, status: 'paid', note: null, createdAt: '2026-12-01T06:27:00.000Z', paidAt: '2026-12-02T09:00:00.000Z' },
+  ],
+  recent: [
+    { rideId: 12, personId: 5, phone: '380671112233', day: '2026-12-07', status: 'credited', points: 1, stops: 4, voidReason: null, createdAt: '2026-12-07T06:27:00.000Z' },
+    { rideId: 11, personId: 5, phone: '380671112233', day: '2026-12-07', status: 'daily', points: 1, stops: 3, voidReason: null, createdAt: '2026-12-07T05:27:00.000Z' },
+  ],
+  truncated: false,
+};
 const settingsView = (patch: Record<string, unknown> = {}, value: Record<string, unknown> = { match: { offLineM: 70 } }) => ({ value, config: { ...config, ...patch }, defaults: config, updatedAt: null });
 
 const row = (patch: Record<string, unknown> = {}) => ({
@@ -37,16 +56,32 @@ const row = (patch: Record<string, unknown> = {}) => ({
 
 let puts: Array<{ value: Record<string, unknown> }> = [];
 let listCalls: URL[] = [];
+let posts: Array<{ path: string; body: Record<string, unknown> }> = [];
 
 beforeEach(() => {
   puts = [];
   listCalls = [];
+  posts = [];
   server.use(
+    http.get(`${TEST_API_URL}/admin/transport/rides/rewards`, () => HttpResponse.json(rewards)),
+    http.post(`${TEST_API_URL}/admin/transport/rides/payouts/:id`, async ({ request, params }) => {
+      posts.push({ path: `payouts/${String(params.id)}`, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json({ payout: {} });
+    }),
+    http.post(`${TEST_API_URL}/admin/transport/rides/:id/reward`, async ({ request, params }) => {
+      posts.push({ path: `${String(params.id)}/reward`, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json({ reward: {} });
+    }),
     http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(settingsView())),
     http.put(`${TEST_API_URL}/admin/transport/rides/settings`, async ({ request }) => {
       const body = (await request.json()) as { value: Record<string, unknown> };
       puts.push(body);
-      return HttpResponse.json(settingsView({ enabled: body.value.enabled ?? false, testers: body.value.testers ?? config.testers }, body.value));
+      return HttpResponse.json(
+        settingsView(
+          { enabled: body.value.enabled ?? false, testers: body.value.testers ?? config.testers, blocked: body.value.blocked ?? [], access: body.value.access ?? 'testers', reward: { ...reward, ...(body.value.reward as object) } },
+          body.value,
+        ),
+      );
     }),
     http.get(`${TEST_API_URL}/admin/transport/rides`, ({ request }) => {
       listCalls.push(new URL(request.url));
@@ -68,7 +103,7 @@ const renderSection = (path = '/admin/route-schedule/rides') => renderWithProvid
 describe('RidesSection', () => {
   it('список: час за Києвом, стан, частина маршруту з назвами зупинок, рейс', async () => {
     renderSection();
-    const table = await screen.findByRole('table');
+    const table = await screen.findByRole('table', { name: 'Поїздки' });
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(3);
     expect(rows[1]).toHaveTextContent('07.12 08:15');
@@ -85,7 +120,7 @@ describe('RidesSection', () => {
   it('фільтр «Тривають» питає сервер зі status=active', async () => {
     const user = userEvent.setup();
     renderSection();
-    await screen.findByRole('table');
+    await screen.findByRole('table', { name: 'Поїздки' });
     await user.click(screen.getByRole('button', { name: 'Тривають' }));
     await waitFor(() => expect(listCalls[listCalls.length - 1]?.searchParams.get('status')).toBe('active'));
   });
@@ -134,6 +169,98 @@ describe('RidesSection', () => {
     await user.click(screen.getByRole('button', { name: 'Зберегти список' }));
     expect(await screen.findByRole('status')).toHaveTextContent('Список збережено: 2');
     expect(puts).toEqual([{ value: { match: { offLineM: 70 }, testers: ['380931234567', '380671112233'] } }]);
+  });
+
+  it('доступ «усі, хто лишив номер» — лише після підтвердження; відключені номери й правила балів пишуться поверх збереженого', async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderSection();
+    const access = await screen.findByRole('combobox', { name: /Хто може їхати/ });
+    await user.selectOptions(access, 'phone');
+    expect(puts).toHaveLength(0);
+    await user.selectOptions(access, 'phone');
+    await waitFor(() => expect(puts).toEqual([{ value: { match: { offLineM: 70 }, access: 'phone' } }]));
+    expect(confirm).toHaveBeenCalledTimes(2);
+
+    await user.type(screen.getByLabelText(/Відключені номери/), '067 111 22 33');
+    await user.click(screen.getByRole('button', { name: 'Зберегти відключені' }));
+    await waitFor(() => expect(puts[1]?.value).toMatchObject({ access: 'phone', blocked: ['380671112233'] }));
+
+    const daily = screen.getByRole('textbox', { name: 'Поїздок на добу' });
+    await user.clear(daily);
+    await user.type(daily, 'два');
+    await user.click(screen.getByRole('button', { name: 'Зберегти правила' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Перевірте числа');
+    await user.clear(daily);
+    await user.type(daily, '3');
+    await user.clear(screen.getByRole('textbox', { name: 'Балів на місяць (місто)' }));
+    await user.click(screen.getByRole('button', { name: 'Зберегти правила' }));
+    await waitFor(() =>
+      expect(puts[2]?.value.reward).toEqual({ tiers: [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }], dailyLimit: 3, perTripLimit: 3, monthlyBudget: null, payoutPoints: 10, payoutUah: 100 }),
+    );
+    confirm.mockRestore();
+  });
+
+  it('«Бали й виплати»: виплата, що чекає, — «Поповнено»; бали поїздки — «Анулювати» з причиною; номер — «Відключити»', async () => {
+    const user = userEvent.setup();
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValue('дві поїздки одночасно');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderSection();
+    const panel = await screen.findByRole('region', { name: 'Бали й виплати' });
+    expect(await within(panel).findByText(/нараховано 14 з 300 балів/)).toBeInTheDocument();
+    const payouts = within(panel).getByRole('table', { name: 'Виплати' });
+    const [, due, paid] = within(payouts).getAllByRole('row');
+    expect(due).toHaveTextContent('067 111 22 33');
+    expect(due).toHaveTextContent('чекає поповнення');
+    expect(paid).toHaveTextContent('поповнено');
+    expect(within(paid).queryByRole('button', { name: 'Поповнено' })).toBeNull();
+    await user.click(within(due).getByRole('button', { name: 'Поповнено' }));
+    await waitFor(() => expect(posts).toEqual([{ path: 'payouts/3', body: { action: 'paid', city: 'Malyn' } }]));
+
+    const recent = within(panel).getByRole('table', { name: 'Останні нарахування' });
+    const [, credited, daily] = within(recent).getAllByRole('row');
+    expect(daily).toHaveTextContent('понад денний ліміт');
+    expect(within(daily).queryByRole('button', { name: 'Анулювати' })).toBeNull();
+    await user.click(within(credited).getByRole('button', { name: 'Анулювати' }));
+    await waitFor(() => expect(posts[1]).toEqual({ path: '12/reward', body: { action: 'void', city: 'Malyn', reason: 'дві поїздки одночасно' } }));
+
+    const people = within(panel).getByRole('table', { name: 'Люди з балами' });
+    expect(people).toHaveTextContent('Оля');
+    await user.click(within(people).getByRole('button', { name: 'Відключити' }));
+    await waitFor(() => expect(puts[0]?.value).toMatchObject({ blocked: ['380671112233'] }));
+    prompt.mockRestore();
+    confirm.mockRestore();
+  });
+
+  it('правила: рівні з третього форма не губить; денний ліміт — у межах сервера (до 50)', async () => {
+    const tiers3 = [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }, { minStops: 10, points: 4 }];
+    server.use(http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(settingsView({ reward: { ...reward, tiers: tiers3 } }, { reward: { tiers: tiers3 } }))));
+    const user = userEvent.setup();
+    renderSection();
+    expect(await screen.findByText(/Вищі рівні, яких тут немає, зберігаються як є: від 10 зупинок — 4/)).toBeInTheDocument();
+    const daily = screen.getByRole('textbox', { name: 'Поїздок на добу' });
+    await user.clear(daily);
+    await user.type(daily, '30');
+    await user.click(screen.getByRole('button', { name: 'Зберегти правила' }));
+    await waitFor(() => expect(puts[0]?.value.reward).toMatchObject({ tiers: tiers3, dailyLimit: 30 }));
+  });
+
+  it('збереження з іншого блоку не стирає набране; два збереження поспіль не затирають одне одного', async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderSection();
+    const testers = await screen.findByLabelText(/Тестові номери/);
+    await user.type(testers, '\n050 999 88 77');
+    const panel = await screen.findByRole('region', { name: 'Бали й виплати' });
+    const people = await within(panel).findByRole('table', { name: 'Люди з балами' });
+    await user.click(within(people).getByRole('button', { name: 'Відключити' }));
+    await waitFor(() => expect(puts[0]?.value).toMatchObject({ blocked: ['380671112233'] }));
+    // набране, але не збережене, лишилось у полі
+    expect(testers).toHaveValue('093 123 45 67\n050 999 88 77');
+    await user.click(screen.getByRole('button', { name: 'Зберегти список' }));
+    // другий запис будується з відповіді на перший: відключений номер не загубився
+    await waitFor(() => expect(puts[1]?.value).toMatchObject({ blocked: ['380671112233'], testers: ['380931234567', '380509998877'] }));
+    confirm.mockRestore();
   });
 
   it('поїздок немає — підказка, з чого почати', async () => {

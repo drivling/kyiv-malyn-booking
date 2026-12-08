@@ -5,7 +5,8 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { ERASED_PERSON_NAME, describeEraseResult, erasePerson, technicalPhoneForErased } from './person-erase';
+import { ERASED_PERSON_NAME, ERASED_RIDE_CLIENT, describeEraseResult, erasePerson, technicalPhoneForErased } from './person-erase';
+import { transportCityCodes } from './site-domains';
 import { isTechnicalPlaceholderPhone } from './telegram-contact';
 
 const NOW = new Date('2026-10-20T10:00:00.000Z');
@@ -104,6 +105,9 @@ test('повне знеособлення Person і всього навколо'
     rideProofsDeleted: 1,
     capturedMessagesErased: 3,
     lunchParticipantAnonymized: true,
+    ridesAnonymized: 0,
+    ridePositionsDeleted: 0,
+    ridePayoutsCancelled: 0,
   });
 
   // Бронювання: майбутні за id — видалити; усі (personId або telegramUserId) — знеособити
@@ -190,4 +194,48 @@ test('без Person: лише бронювання за telegramUserId і Джу
   assert.equal(find(calls, 'viberListing', 'findMany').length, 0);
   assert.equal(find(calls, 'person', 'update').length, 0);
   assert.equal(describeEraseResult({ ...r, counts: { ...r.counts, futureBookingsDeleted: 0, pastBookingsAnonymized: 0, capturedMessagesErased: 0 } }), 'записів про вас не лишилося');
+});
+
+test('«Маячок»: трек телефона геть, поїздки без людини й браузера, виплата, що чекала, — скасована; кожне місто окремо', async () => {
+  const { prisma, calls } = makeStub({
+    person: PERSON,
+    rows: { transportRide: [{ id: 5, status: 'ended' }, { id: 6, status: 'ended' }], transportVehiclePosition: [{ id: 1 }, { id: 2 }, { id: 3 }], transportRidePayout: [{ id: 9 }] },
+  });
+  const r = await erasePerson(prisma, { telegramUserId: '123456789', now: NOW });
+  assert.ok(r);
+  const cities = transportCityCodes();
+  assert.ok(cities.includes('Malyn'));
+  // заглушка віддає ті самі рядки в кожному місті
+  assert.equal(r.counts.ridesAnonymized, 2 * cities.length);
+  assert.equal(r.counts.ridePositionsDeleted, 3 * cities.length);
+  assert.equal(r.counts.ridePayoutsCancelled, cities.length);
+  for (const c of [...find(calls, 'transportRide', 'findMany'), ...find(calls, 'transportRide', 'updateMany'), ...find(calls, 'transportVehiclePosition', 'deleteMany'), ...find(calls, 'transportRidePayout', 'updateMany')]) {
+    assert.equal(typeof where(c).cityCode, 'string', `${c.model}.${c.op} без міста`);
+  }
+  assert.deepEqual(where(find(calls, 'transportVehiclePosition', 'deleteMany')[0]), { cityCode: cities[0], source: 'rider', rideId: { in: [5, 6] } });
+  assert.deepEqual(data(find(calls, 'transportRide', 'updateMany')[0]), { personId: null, clientId: ERASED_RIDE_CLIENT });
+  const payout = find(calls, 'transportRidePayout', 'updateMany')[0];
+  assert.deepEqual(where(payout), { cityCode: cities[0], personId: 42, status: 'due' });
+  assert.equal(data(payout).status, 'cancelled');
+  // бали лишаються в обліку
+  assert.equal(calls.filter((c) => c.model === 'transportRideReward').length, 0);
+  assert.match(describeEraseResult(r), /поїздки з Маячком/);
+});
+
+test('«Маячок»: поїздка, що ще триває, закінчується разом із видаленням — сирі точки геть, без треку', async () => {
+  const { prisma, calls } = makeStub({
+    person: PERSON,
+    rows: { transportRide: [{ id: 5, status: 'ended' }, { id: 7, status: 'active' }], transportRideFix: [{ id: 1 }] },
+  });
+  await erasePerson(prisma, { telegramUserId: '123456789', now: NOW });
+  const cities = transportCityCodes();
+  const fixes = find(calls, 'transportRideFix', 'deleteMany')[0];
+  assert.deepEqual(where(fixes), { cityCode: cities[0], rideId: { in: [7] } });
+  const [active, finalizing, detach] = find(calls, 'transportRide', 'updateMany');
+  assert.deepEqual(where(active), { cityCode: cities[0], id: { in: [7] }, status: 'active' });
+  assert.deepEqual(data(active), { status: 'ended', phase: 'ended', endReason: 'user', endedAt: NOW, track: Prisma.DbNull, rawPurgedAt: NOW });
+  assert.deepEqual(where(finalizing), { cityCode: cities[0], id: { in: [7] }, status: 'finalizing' });
+  // і лише потім — без людини й браузера (усі поїздки)
+  assert.deepEqual(where(detach), { cityCode: cities[0], id: { in: [5, 7] } });
+  assert.deepEqual(data(detach), { personId: null, clientId: ERASED_RIDE_CLIENT });
 });
