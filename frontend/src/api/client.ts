@@ -1580,10 +1580,12 @@ class ApiClient {
     return { blob: await response.blob(), fileName: `people-${format}.csv` };
   }
 
-  /** Адмін: звіти про факт прибуття — зведення по рейсах на зупинках і останні звіти за `days` */
-  /** Живе табло міста: поправка часу рейсів і попередження з позначок пасажирів (кеш сервера 15 с) */
+  /**
+   * Живе табло міста: поправка часу рейсів і попередження з позначок пасажирів. Сервер дозволяє кеш 15 с проксі, а
+   * браузер іде повз свій кеш: одразу після власної позначки людина має побачити її на табло.
+   */
   async getTransportLive(city?: string): Promise<import('@/types').TransportLive> {
-    return this.request(`/transport/live${cityQuery(city)}`);
+    return this.request(`/transport/live${cityQuery(city)}`, { cache: 'no-store' });
   }
 
   /** Адмін: що показувати на живому табло міста (рядки для SettingRow) */
@@ -1596,6 +1598,7 @@ class ApiClient {
     return this.request(`/admin/transport/live/settings${cityQuery(city)}`, { method: 'PUT', body: JSON.stringify({ key, value }) });
   }
 
+  /** Адмін: звіти про факт прибуття — зведення по рейсах на зупинках і останні звіти за `days` */
   async getArrivalReports(days: ArrivalReportDays = 30, city?: string): Promise<ArrivalReportStats> {
     return this.request(`/admin/transport/arrival-reports?days=${days}${cityQuery(city, '&')}`);
   }

@@ -71,15 +71,51 @@ function DelayRange({ min, max, avg: rawAvg }: { min: number | null; max: number
 
 const settingValue = (items: TransportLiveSettingView[] | null, key: TransportLiveSettingView['key']) => items?.find((s) => s.key === key)?.value;
 
+const KYIV_PARTS = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Kyiv',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** Номер доби YYYY-MM-DD (для різниці дат) */
+const dayNo = (date: string): number => Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
+
+/** Київська доба й хвилини від півночі для моменту часу */
+function kyivAt(ms: number): { date: string; mins: number } {
+  const p = Object.fromEntries(KYIV_PARTS.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, mins: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+const hhmmMins = (s: string): number => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(s);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+};
+
 /**
- * Чи позначка зараз на живому табло (backend/src/transport-live.ts): про цей рейс, показ її виду ввімкнено, сьогоднішня
- * і не старша за «скільки хвилин тримати». Наближено: пізніша позначка того самого рейсу могла її замінити.
+ * Чи позначка зараз на живому табло (backend/src/transport-live.ts): про цей рейс, показ її виду ввімкнено, доба рейсу —
+ * сьогодні (до 04:00 — ще й учора) і від події минуло не більше «скільки хвилин тримати». Подія — як на сервері:
+ * «Автобус тут» — розклад + запізнення на добі рейсу, «не було» — коли людина натиснула (`occurredAt`, у старих —
+ * `createdAt`). Наближено: пізніша позначка того самого рейсу могла її замінити.
  */
 function onLiveBoard(r: ArrivalReportView, items: TransportLiveSettingView[] | null, nowMs: number): boolean {
   if (r.liveStatus !== 'trip') return false;
   if (settingValue(items, r.kind === 'arrived' ? 'arrivals.delay' : 'arrivals.missed') !== true) return false;
   const ttl = Number(settingValue(items, 'arrivals.ttlMin') ?? 90);
-  return nowMs - new Date(r.createdAt).getTime() <= ttl * 60_000;
+  const now = kyivAt(nowMs);
+  const dayGap = dayNo(now.date) - dayNo(r.serviceDate);
+  if (!(dayGap === 0 || (dayGap === 1 && now.mins < 4 * 60))) return false;
+  let agoMin: number;
+  const sched = hhmmMins(r.scheduledTime);
+  if (r.kind === 'arrived' && r.delayMin !== null && Number.isFinite(sched)) {
+    agoMin = dayGap * 1440 + now.mins - (sched + r.delayMin);
+  } else {
+    agoMin = (nowMs - new Date(r.occurredAt ?? r.createdAt).getTime()) / 60_000;
+  }
+  return agoMin <= ttl && agoMin >= -5;
 }
 
 /**

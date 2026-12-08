@@ -1214,6 +1214,8 @@ model TransportArrivalReport {
   /// Живе табло (src/transport-live.ts): trip — позначка про цей рейс (у вікні привʼязки «Маячка») і може зсувати його
   /// час на табло; other_bus — різниця з графіком завелика, найпевніше інший автобус; NULL — старі позначки
   liveStatus    String?
+  /// Мить події (час натискання з офлайн-черги клієнта або серверний «зараз»); NULL — старі рядки
+  occurredAt    DateTime?
   /// Час отримання сервером; час події — serviceDate + actualTime (від occurredAt клієнта або серверного «зараз»)
   createdAt     DateTime @default(now())
 

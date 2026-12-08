@@ -5,5 +5,9 @@
 -- AlterTable
 ALTER TABLE "TransportArrivalReport" ADD COLUMN "liveStatus" TEXT;
 
+-- Мить події з телефона (позначка з офлайн-черги приходить пізніше): свіжість на табло рахується від неї.
+-- NULL — старі позначки.
+ALTER TABLE "TransportArrivalReport" ADD COLUMN "occurredAt" TIMESTAMP(3);
+
 -- CreateIndex
 CREATE INDEX "TransportArrivalReport_cityCode_serviceDate_idx" ON "TransportArrivalReport"("cityCode", "serviceDate");

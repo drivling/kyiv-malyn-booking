@@ -136,6 +136,8 @@ test('resolveOccurredAt / buildArrivalRow: час події з черги, а �
   const late = buildArrivalRow(input({ occurredAt: kyiv('17:50'), minutesAgo: 2, clientEventId: 'ev-0001-aaaa' }), now);
   assert.ok('row' in late);
   assert.deepEqual([late.row.serviceDate, late.row.actualTime, late.row.delayMin, late.row.clientEventId], ['2026-10-09', '17:48', 2, 'ev-0001-aaaa']);
+  // мить події зберігається в рядку — живе табло рахує свіжість від неї, а не від createdAt
+  assert.equal(late.row.occurredAt.getTime(), kyiv('17:50').getTime());
   assert.deepEqual(buildArrivalRow(input({ occurredAt: kyiv('17:50', '2026-10-01') }), now), { error: 'too_old' });
   assert.deepEqual(buildArrivalRow(input(), now), { error: 'too_far' });
   // через північ із occurredAt: доба рейсу — за розкладом

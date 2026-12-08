@@ -1436,6 +1436,8 @@ export interface ArrivalReportView {
   /** Id запису в outbox браузера; null — надіслано одразу або старий клієнт */
   clientEventId?: string | null;
   createdAt: string;
+  /** Мить події (натискання; з офлайн-черги — раніше за createdAt), ISO; null — старі позначки */
+  occurredAt?: string | null;
   /** Живе табло: trip — про цей рейс, other_bus — найпевніше інший автобус; null — старі позначки */
   liveStatus?: 'trip' | 'other_bus' | null;
 }

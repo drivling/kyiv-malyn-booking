@@ -28,4 +28,16 @@ describe('apiClient.request: заголовки (Docs/transport-pwa-2026-10.md, 
     await apiClient.trackStickerScan({ stopId: 'st_0001', side: 'a' });
     expect(contentType).toBe('application/json');
   });
+
+  it('живе табло — повз кеш браузера: одразу після своєї позначки людина бачить її на табло', async () => {
+    let cache: RequestCache | null = null;
+    server.use(
+      http.get(`${TEST_API_URL}/transport/live`, ({ request }) => {
+        cache = request.cache;
+        return HttpResponse.json({ asOf: '2026-12-08T10:00:00.000Z', trips: [], warnings: [], extra: [] });
+      })
+    );
+    await apiClient.getTransportLive();
+    expect(cache).toBe('no-store');
+  });
 });

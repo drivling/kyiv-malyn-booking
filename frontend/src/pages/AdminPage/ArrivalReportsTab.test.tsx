@@ -123,10 +123,21 @@ describe('ArrivalReportsTab', () => {
 
   it('«Показ на табло»: галочка зберігається для міста вкладки; мітки «на табло зараз» та «інший автобус?»', async () => {
     const now = Date.now();
+    // доба й час рейсу за Києвом для моменту «now − хвилин»
+    const kyivSlot = (minsAgo: number) => {
+      const p = Object.fromEntries(
+        new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+          .formatToParts(new Date(now - minsAgo * 60_000))
+          .map((x) => [x.type, x.value])
+      );
+      return { serviceDate: `${p.year}-${p.month}-${p.day}`, scheduledTime: `${p.hour}:${p.minute}` };
+    };
     const recent = [
-      { ...STATS.recent[0], id: 51, liveStatus: 'trip' as const, createdAt: new Date(now - 5 * 60_000).toISOString() },
+      // розклад 11 хв тому + запізнення 6 → автобус був 5 хв тому
+      { ...STATS.recent[0], id: 51, liveStatus: 'trip' as const, ...kyivSlot(11), createdAt: new Date(now - 5 * 60_000).toISOString() },
       { ...STATS.recent[0], id: 52, liveStatus: 'other_bus' as const, delayMin: 40, actualTime: '08:50' },
-      { ...STATS.recent[0], id: 53, liveStatus: 'trip' as const, createdAt: new Date(now - 5 * 3600_000).toISOString() },
+      // дійшла щойно (офлайн-черга), але автобус був 5 год тому — свіжість від події, не від приходу
+      { ...STATS.recent[0], id: 53, liveStatus: 'trip' as const, ...kyivSlot(306), createdAt: new Date(now).toISOString() },
     ];
     mock({ ...STATS, summary: [{ ...STATS.summary[0], otherBus: 1 }], recent });
     const setting = (key: TransportLiveSettingView['key'], value: number | boolean): TransportLiveSettingView => ({

@@ -24,10 +24,16 @@ function arrivalLiveStatus(delayMin, headwayMin, cfg = config_1.DEFAULT_BIND) {
 /**
  * Інтервал до наступного рейсу (хв) того самого маршруту й напрямку, що йде в цей день, — за часом відправлення з першої
  * зупинки (інтервал однаковий уздовж лінії). Останній рейс дня — інтервал від попереднього. Один рейс — null.
+ * `stopTime` — час рейсу на зупинці позначки (HH:MM): якщо він раніший за відправлення рейсу, рейс вирушив напередодні
+ * (позначка після півночі), і день для календаря — попередній.
  */
-function headwayMin(trips, tripId, serviceDate) {
+function headwayMin(trips, tripId, serviceDate, stopTime) {
+    const own = trips.find((t) => t.id === tripId);
+    const ownMins = own?.departureTime ? (0, kyiv_time_1.hhmmToMins)(String(own.departureTime).slice(0, 5)) : NaN;
+    const stopMins = stopTime ? (0, kyiv_time_1.hhmmToMins)(stopTime) : NaN;
+    const runDate = Number.isFinite(ownMins) && Number.isFinite(stopMins) && stopMins < ownMins ? (0, kyiv_time_1.shiftDate)(serviceDate, -1) : serviceDate;
     const day = trips
-        .filter((t) => t.departureTime && (0, service_calendar_1.tripRunsOnDate)(t.serviceId, serviceDate))
+        .filter((t) => t.departureTime && (0, service_calendar_1.tripRunsOnDate)(t.serviceId, runDate))
         .map((t) => ({ id: t.id, mins: (0, kyiv_time_1.hhmmToMins)(String(t.departureTime).slice(0, 5)) }))
         .filter((t) => Number.isFinite(t.mins))
         .sort((a, b) => a.mins - b.mins || a.id.localeCompare(b.id));
@@ -50,7 +56,7 @@ async function arrivalLiveStatusFor(prisma, row, cityCode, cfg = config_1.DEFAUL
             where: { cityCode, routeId: row.routeId, directionId },
             select: { id: true, serviceId: true, departureTime: true },
         });
-        return arrivalLiveStatus(row.delayMin, headwayMin(trips, row.tripId, row.serviceDate), cfg);
+        return arrivalLiveStatus(row.delayMin, headwayMin(trips, row.tripId, row.serviceDate, row.scheduledTime), cfg);
     }
     catch (e) {
         // позначка важливіша за табло: не вдалося — пишемо її без статусу, на табло вона не потрапить
@@ -58,7 +64,7 @@ async function arrivalLiveStatusFor(prisma, row, cityCode, cfg = config_1.DEFAUL
         return null;
     }
 }
-/** Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина повідомила */
+/** Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла) */
 function reportAt(r) {
     if (r.kind === 'arrived' && r.actualTime) {
         const sched = (0, kyiv_time_1.hhmmToMins)(r.scheduledTime);
@@ -68,7 +74,7 @@ function reportAt(r) {
         if (t !== null)
             return t;
     }
-    return r.createdAt.getTime();
+    return (r.occurredAt ?? r.createdAt).getTime();
 }
 const tripKey = (r) => `${r.serviceDate}|${r.tripId}`;
 /**
@@ -77,7 +83,9 @@ const tripKey = (r) => `${r.serviceDate}|${r.tripId}`;
  * «Автобус тут». Позначки, старші за `ttlMin`, не беруться.
  */
 function liveFromReports(rows, now, opts) {
-    const est = opts.estimate ?? config_1.DEFAULT_ESTIMATE;
+    const base = opts.estimate ?? config_1.DEFAULT_ESTIMATE;
+    // позначка «раніше» пройшла вікно привʼязки (до earlyMaxMin) — межа оцінки не має її зрізати
+    const est = { ...base, delayMinSec: Math.min(base.delayMinSec, -config_1.DEFAULT_BIND.earlyMaxMin * 60) };
     const fresh = rows.filter((r) => r.liveStatus === 'trip' && now.getTime() - reportAt(r) <= opts.ttlMin * 60000 && reportAt(r) <= now.getTime() + 5 * 60000);
     const arrivedBy = new Map();
     const missedBy = new Map();
@@ -152,6 +160,7 @@ async function transportLive(prisma, cityCode, now, opts) {
             delayMin: true,
             waitedMin: true,
             liveStatus: true,
+            occurredAt: true,
             createdAt: true,
         },
     });
