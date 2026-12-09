@@ -15,6 +15,7 @@ import {
   freshRides,
   freshTickets,
   newcomerHeadline,
+  partyTeam,
   peopleSearchHref,
   nextPassengerMilestone,
   nextTabRotation,
@@ -303,6 +304,11 @@ describe('відлік до тисячі — за появою людини, б�
     expect(freshCountdownPeople(next.total, people(997, [person(997)])).fresh).toEqual([]);
   });
 
+  it('кожен сотий — за появою, як відлік: № 1100 з першою зупинкою; між сотнями — нікого', () => {
+    expect(freshCountdownPeople(1090, people(1102, [person(1100, 'st_0019')])).fresh).toEqual([{ number: 1100, stopId: 'st_0019' }]);
+    expect(freshCountdownPeople(1101, people(1150, [])).fresh).toEqual([]);
+  });
+
   it('поза відліком — нікого; після перерви — останні чотири номери, тисячний серед них; після тисячі — нікого', () => {
     // № 979 і 980 — ще не відлік, 981 і 982 — уже
     expect(freshCountdownPeople(978, people(982, [])).fresh.map((p) => p.number)).toEqual([981, 982]);
@@ -477,6 +483,18 @@ describe('номер пасажира: заголовок і рубежі', () =
     expect(newcomerHeadline(100)).toEqual({ headline: 'Сотий пасажир!', milestone: true });
     expect(newcomerHeadline(25)).toEqual({ headline: 'Двадцять пʼятий пасажир!', milestone: true });
     expect(newcomerHeadline(750)).toEqual({ headline: 'Пасажир № 750!', milestone: true });
+    // кожен сотий — свій рубіж
+    expect(newcomerHeadline(1100)).toEqual({ headline: '1100-й пасажир!', milestone: true });
+    expect(newcomerHeadline(1000)).toEqual({ headline: 'Тисячний пасажир!', milestone: true });
+    expect(newcomerHeadline(1150)).toEqual({ headline: 'Новий пасажир № 1150!', milestone: false });
+  });
+  it('кожен сотий: святкуємо за появою, як відлік; команда вечірки 1100–2000 — десятеро', () => {
+    expect(withoutCountdownViews([{ number: 1200 } as never, { number: 1201 } as never], true).map((v) => (v as { number: number }).number)).toEqual([1201]);
+    expect(partyTeam(900)).toBeNull();
+    expect(partyTeam(1000)).toBeNull();
+    expect(partyTeam(1100)).toEqual({ from: 1100, to: 2000, place: 1, size: 10 });
+    expect(partyTeam(2000)).toEqual({ from: 1100, to: 2000, place: 10, size: 10 });
+    expect(partyTeam(3100)).toEqual({ from: 3100, to: 4000, place: 1, size: 10 });
   });
   it('найближчий рубіж після числа; за останнім зі списку — наступна тисяча', () => {
     expect(nextPassengerMilestone(0)).toBe(10);

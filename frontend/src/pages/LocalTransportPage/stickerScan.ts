@@ -9,6 +9,7 @@ import { getKyivDateString } from './kyivTime';
 import { parseStickerCampaign } from './stickerCampaign';
 import { isStaleStickerLoad, noteStickerScan, readStickerPassport, rememberPassengerNumber, undoStickerScan } from './stickerPassport';
 import { rememberStickerOrigin } from './stickerReturn';
+import { noteHundredth } from './hundredthPassenger';
 
 export { parseStickerCampaign };
 
@@ -101,6 +102,8 @@ export function useStickerScan(search: string): void {
           if (sent.result.hop) undoStickerScan(before, at);
           const person = sent.result.person;
           rememberPassengerNumber(person);
+          // кожен сотий — своя мітка в пікселі й GA (hundredthPassenger.ts)
+          noteHundredth(person?.number);
           if (person) for (const listener of [...passengerListeners]) listener(person);
         })
         .catch(() => undefined);

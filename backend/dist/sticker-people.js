@@ -104,10 +104,10 @@ async function recordPersonReturn(prisma, ret) {
         const prev = (await prisma.stickerPerson.findUnique({ where: key(ret.cityCode, ret.clientId) }));
         if (prev) {
             await prisma.stickerPerson.update({ where: key(ret.cityCode, ret.clientId), data: { returns: prev.returns + 1, lastReturnAt: at } });
-            return;
+            return null;
         }
         try {
-            await prisma.stickerPerson.create({
+            const row = (await prisma.stickerPerson.create({
                 data: {
                     cityCode: ret.cityCode,
                     clientId: ret.clientId,
@@ -124,8 +124,9 @@ async function recordPersonReturn(prisma, ret) {
                     returns: 1,
                     lastReturnAt: at,
                 },
-            });
-            return;
+            }));
+            // нова людина — з номером (сотий отримує свою мітку, passenger-hundredth.ts)
+            return summary(prisma, row, true);
         }
         catch (e) {
             if (!isUniqueViolation(e) || attempt > 0)

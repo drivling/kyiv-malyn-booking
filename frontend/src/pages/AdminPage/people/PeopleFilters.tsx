@@ -12,6 +12,11 @@ const ACTIVE_OPTIONS = [
   { value: '90' as const, label: '90 днів' },
 ];
 
+const BOTH_OPTIONS = [
+  { value: '' as const, label: 'усі' },
+  { value: 'yes' as const, label: 'і транспорт, і заклади' },
+];
+
 const PHONE_OPTIONS = [
   { value: '' as const, label: 'усі' },
   { value: 'yes' as const, label: 'з номером' },
@@ -84,7 +89,7 @@ export const PeopleFilters: React.FC<{
           type="search"
           className="people-search"
           aria-label="Пошук"
-          placeholder="Пошук: номер, імʼя, #номер людини або #cd41 браузера"
+          placeholder="Пошук: номер, імʼя, #номер людини, №1100 пасажира або #cd41 браузера"
           value={filter.q}
           onCommit={(q) => onChange({ q })}
         />
@@ -95,6 +100,10 @@ export const PeopleFilters: React.FC<{
         <div className="people-filterbar-group">
           <span>Номер</span>
           <ChipGroup label="Номер" options={PHONE_OPTIONS} value={filter.phone} onChange={(phone) => onChange({ phone })} />
+        </div>
+        <div className="people-filterbar-group">
+          <span>Де</span>
+          <ChipGroup label="Де буває" options={BOTH_OPTIONS} value={filter.both} onChange={(both) => onChange({ both })} />
         </div>
         <div className="people-filterbar-actions">
           <button type="button" className={`admin-kit-btn admin-kit-btn--quiet people-more${open ? ' is-open' : ''}`} aria-expanded={open} aria-controls="people-filter-panel" onClick={() => setOpen((o) => !o)}>

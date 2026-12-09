@@ -8,6 +8,7 @@ exports.parsePeopleFilter = parsePeopleFilter;
 exports.parsePeopleSort = parsePeopleSort;
 exports.browserTail = browserTail;
 exports.peopleWhere = peopleWhere;
+exports.passengerNumbers = passengerNumbers;
 exports.listPeople = listPeople;
 exports.peopleOverview = peopleOverview;
 exports.peoplePlaces = peoplePlaces;
@@ -25,6 +26,9 @@ exports.peopleForPhone = peopleForPhone;
  * Події сайту транспорту несуть лише id зупинки (`st_…`), тож назву зупинки вкладка бере з датасету міста події
  * (`TransportStop` за `cityCode` + id) у момент показу: перейменована зупинка одразу видна під новою назвою, а
  * видалена лишається id-шником. Заклади LiveShop приходять уже з назвою.
+ *
+ * Номер людини в базі (`v.id`) наскрізний — і заклади, і сайт. Пасажир транспорту має ще свій номер у місті (порядок
+ * появи з наклейок, `passengerNumber` у sticker-people.ts): `passengers` у списку й картці, пошук «№1100».
  */
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const client_1 = require("@prisma/client");
@@ -67,6 +71,8 @@ function parsePeopleFilter(q) {
     set('minDays', intIn(q.minDays, 2, 10000));
     if (q.phone === 'yes' || q.phone === 'no')
         f.phone = q.phone;
+    if (q.both === 'yes')
+        f.both = true;
     if (typeof q.q === 'string' && q.q.trim())
         f.q = q.q.trim().slice(0, 80);
     return f;
@@ -136,7 +142,16 @@ function peopleWhere(f, now = new Date()) {
         c.push(client_1.Prisma.sql `p."phoneNormalized" IS NOT NULL`);
     if (f.phone === 'no')
         c.push(client_1.Prisma.sql `p."phoneNormalized" IS NULL`);
-    if (f.q) {
+    if (f.both)
+        c.push(client_1.Prisma.sql `'web' = ANY(v."sources") AND 'liveshop' = ANY(v."sources")`);
+    const passengerNo = f.q ? /^№\s*(\d{1,7})$/.exec(f.q) : null;
+    if (passengerNo) {
+        // номер пасажира транспорту в місті (у фільтрі міста — лише в ньому)
+        c.push(client_1.Prisma.sql `EXISTS (SELECT 1 FROM "PeopleIdentity" i JOIN ${PASSENGERS} sp ON sp."clientId" = i."externalId"
+      WHERE i."visitorId" = v.id AND i."source" = 'web' AND sp.n = ${Number(passengerNo[1])}
+      ${f.city ? client_1.Prisma.sql `AND sp."cityCode" = ${f.city}` : client_1.Prisma.empty})`);
+    }
+    else if (f.q) {
         const idMatch = /^#(\d{1,9})$/.exec(f.q);
         const browser = browserTail(f.q);
         const digits = f.q.replace(/\D/g, '');
@@ -158,6 +173,21 @@ function peopleWhere(f, now = new Date()) {
     return client_1.Prisma.join(c, ' AND ');
 }
 const FROM = client_1.Prisma.sql `FROM "PeopleVisitor" v LEFT JOIN "Person" p ON p.id = v."personId"`;
+/** Пасажири з наклейок із номером у своєму місті — той самий, що `passengerNumber` (скільки людей міста не пізніше) */
+const PASSENGERS = client_1.Prisma.sql `(SELECT "cityCode", "clientId", (row_number() OVER (PARTITION BY "cityCode" ORDER BY id))::int AS n FROM "StickerPerson")`;
+/** Номери пасажирів транспорту людей `ids` (за id браузера; у людини їх може бути кілька — по місту) */
+async function passengerNumbers(db, ids) {
+    const out = new Map();
+    if (!ids.length)
+        return out;
+    const rows = await db.$queryRaw `
+    SELECT i."visitorId", sp."cityCode" AS city, sp.n AS number
+    FROM "PeopleIdentity" i JOIN ${PASSENGERS} sp ON sp."clientId" = i."externalId"
+    WHERE i."source" = 'web' AND i."visitorId" = ANY(${ids}) ORDER BY sp."cityCode", sp.n`;
+    for (const r of rows)
+        out.set(r.visitorId, [...(out.get(r.visitorId) ?? []), { city: r.city, number: r.number }]);
+    return out;
+}
 /** Зупинка першого візиту людини `v` у датасеті її міста — для назви замість id */
 const FIRST_STOP = client_1.Prisma.sql `LEFT JOIN "TransportStop" s ON v."firstPlaceType" = 'stop' AND s."cityCode" = v."firstCity" AND s.id = v."firstPlaceId"`;
 /** Зупинка події `e` у датасеті міста події */
@@ -172,7 +202,7 @@ async function listPeople(db, f, opts = {}) {
     const where = peopleWhere(f, opts.now);
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
     const offset = Math.max(opts.offset ?? 0, 0);
-    const [rows, count] = await Promise.all([
+    const [found, count] = await Promise.all([
         db.$queryRaw `
       SELECT v.id, v."firstSeenAt", v."firstSource", v."firstKind", v."firstPlaceType", v."firstPlaceId",
              coalesce(v."firstPlaceName", s.name) AS "firstPlaceName",
@@ -181,7 +211,8 @@ async function listPeople(db, f, opts = {}) {
       ${FROM} ${FIRST_STOP} WHERE ${where} ORDER BY ${ORDER[opts.sort ?? 'last']} LIMIT ${limit} OFFSET ${offset}`,
         db.$queryRaw `SELECT count(*)::int AS n ${FROM} WHERE ${where}`,
     ]);
-    return { total: count[0]?.n ?? 0, rows };
+    const numbers = await passengerNumbers(db, found.map((r) => r.id));
+    return { total: count[0]?.n ?? 0, rows: found.map((r) => ({ ...r, passengers: numbers.get(r.id) ?? [] })) };
 }
 async function peopleOverview(db, f, now = new Date()) {
     const where = peopleWhere(f, now);
@@ -280,13 +311,14 @@ async function personHistory(db, id) {
     const identities = visitor.identities.map((i) => ({ ...i, externalId: i.source === 'phone' ? i.externalId : `${i.externalId.slice(0, 8)}…` }));
     // зупинки подій сайту — назвами з датасету міста події
     const first = { cityCode: visitor.firstCity, placeType: visitor.firstPlaceType, placeId: visitor.firstPlaceId, placeName: visitor.firstPlaceName };
-    const names = await stopNames(db, [first, ...events]);
+    const [names, numbers] = await Promise.all([stopNames(db, [first, ...events]), passengerNumbers(db, [id])]);
     // `events` у картці — сама історія; лічильник подій людини — `eventCount`
     const { events: eventCount, ...rest } = visitor;
     return {
         ...rest,
         firstPlaceName: stopNameOf(names, first),
         eventCount,
+        passengers: numbers.get(id) ?? [],
         identities,
         events: events.map((e) => ({ ...e, placeName: stopNameOf(names, e) })),
         eventsShown: events.length,

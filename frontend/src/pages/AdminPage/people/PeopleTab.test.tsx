@@ -63,6 +63,7 @@ const LIST: PeopleList = {
       personId: 4,
       fullName: 'Олена',
       phone: '380679551952',
+      passengers: [{ city: 'Malyn', number: 1100 }],
     },
     {
       id: 9,
@@ -82,6 +83,7 @@ const LIST: PeopleList = {
       personId: null,
       fullName: null,
       phone: null,
+      passengers: [],
     },
   ],
 };
@@ -156,6 +158,9 @@ describe('PeopleTab', () => {
     expect(rows[1]).toHaveTextContent('Відкрив меню закладу · Шабля');
     expect(rows[1]).toHaveTextContent('+380 67 955 19 52');
     expect(rows[1]).toHaveTextContent('Олена');
+    // людина в базі #7 (наскрізний), пасажир транспорту — свій номер у місті
+    expect(rows[1]).toHaveTextContent('#7пасажир № 1100');
+    expect(rows[2]).not.toHaveTextContent('пасажир №');
     // зупинка — назвою, а не st_0019
     expect(rows[2]).toHaveTextContent('Скан наклейки · Залізничний вокзал');
     expect(rows[2]).not.toHaveTextContent('st_0019');
@@ -189,6 +194,9 @@ describe('PeopleTab', () => {
     await waitFor(() => expect(calls).toContain('list:?q=%D0%9E%D0%BB%D0%B5%D0%BD%D0%B0&sort=last&limit=50'));
     await userEvent.click(within(screen.getByRole('group', { name: 'Номер' })).getByRole('button', { name: 'з номером' }));
     await waitFor(() => expect(where()).toBe('/admin/people?phone=yes&q=%D0%9E%D0%BB%D0%B5%D0%BD%D0%B0'));
+    await userEvent.click(within(screen.getByRole('group', { name: 'Де буває' })).getByRole('button', { name: 'і транспорт, і заклади' }));
+    await waitFor(() => expect(where()).toBe('/admin/people?phone=yes&both=yes&q=%D0%9E%D0%BB%D0%B5%D0%BD%D0%B0'));
+    expect(calls).toContain('overview:?phone=yes&both=yes&q=%D0%9E%D0%BB%D0%B5%D0%BD%D0%B0');
     await userEvent.click(screen.getByRole('button', { name: 'Скинути все' }));
     await waitFor(() => expect(where()).toBe('/admin/people'));
     expect(screen.getByRole('searchbox', { name: 'Пошук' })).toHaveValue('');
@@ -230,6 +238,7 @@ describe('PeopleTab', () => {
     expect(card).toHaveTextContent('+380 67 955 19 52 · Олена');
     expect(card).toHaveTextContent(/Сайт транспорту 0f4c2a8e… — склеєно/);
     expect(card).toHaveTextContent('ПристроїiPhone / iPad');
+    expect(card).toHaveTextContent('Пасажир транспорту№ 1100 Малин');
 
     const days = within(card).getAllByRole('listitem').filter((li) => li.classList.contains('people-timeline-daygroup'));
     expect(days).toHaveLength(2);

@@ -72,6 +72,7 @@
 | `ad_shown` / `ad_started` / `ad_completed` (ролик на табло) | `AdShown` / `AdStarted` / `AdCompleted` | `transport_ad_view` |
 | `ad_shown` … `ad_punched`, `ad_page` («Доведе») | ті самі назви, маячком без адреси сторінки | — (сторінка не відстежується) |
 | `arrival_report` | `ArrivalReport` | `transport_arrival_report` |
+| `passenger_hundredth` (кожен сотий пасажир із наклейок; пише сервер при появі людини) | `HundredthPassenger` — з браузера, раз | `transport_passenger_hundredth` |
 | `gift_offer` / `gift_later` (подарунок пасажирові № 1000) | `GiftOffer` / `GiftLater` | `transport_gift` (`action: shown` / `later`) |
 | `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) |
 | `booking` (модалка на сайті) | `Schedule` — з сервера, з хешем номера | `booking_submit` |

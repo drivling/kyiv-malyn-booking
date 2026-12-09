@@ -87,6 +87,18 @@ test('умова SQL: година через північ, день тижня 
   assert.match(peopleWhere({ phone: 'no' }).sql, /IS NULL/);
 });
 
+test('і транспорт, і заклади; пошук «№1100» — номер пасажира транспорту в місті', () => {
+  assert.deepEqual(parsePeopleFilter({ both: 'yes' }), { both: true });
+  assert.deepEqual(parsePeopleFilter({ both: '1' }), {});
+  assert.match(peopleWhere({ both: true }).sql, /'web' = ANY\(v\."sources"\) AND 'liveshop' = ANY\(v\."sources"\)/);
+  const no = peopleWhere({ q: '№ 1100' });
+  assert.match(no.sql, /"StickerPerson"/);
+  assert.match(no.sql, /row_number\(\) OVER \(PARTITION BY "cityCode" ORDER BY id\)/);
+  assert.deepEqual(no.values, [1100]);
+  // у фільтрі міста — номер саме в ньому
+  assert.deepEqual(peopleWhere({ q: '№1100', city: 'Korosten' }).values, ['Korosten', 1100, 'Korosten']);
+});
+
 test('аудиторія: лише українські номери, без повторів, SHA-256 у форматі платформи', () => {
   const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
   const google = audienceCsv(['380679551952', '380679551952', '123', '48600100200'], 'google');

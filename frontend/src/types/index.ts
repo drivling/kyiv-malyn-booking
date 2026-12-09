@@ -2037,6 +2037,8 @@ export interface PeopleRow {
   personId: number | null;
   fullName: string | null;
   phone: string | null;
+  /** Номер пасажира транспорту в кожному місті, де людина сканувала наклейки (людина в базі — `id`, наскрізний) */
+  passengers: Array<{ city: string; number: number }>;
 }
 
 export interface PeopleList {

@@ -34,6 +34,8 @@ export interface PeopleFilterState {
   minEvents: string;
   minDays: string;
   phone: '' | 'yes' | 'no';
+  /** yes — лише ті, хто є і в транспорті, і в закладах */
+  both: '' | 'yes';
   q: string;
 }
 
@@ -52,6 +54,7 @@ export const EMPTY_FILTER: PeopleFilterState = {
   minEvents: '',
   minDays: '',
   phone: '',
+  both: '',
   q: '',
 };
 
@@ -75,6 +78,7 @@ export function peopleQuery(f: PeopleFilterState, extra: Record<string, string |
   put('minEvents', f.minEvents);
   put('minDays', f.minDays);
   put('phone', f.phone);
+  put('both', f.both);
   put('q', f.q);
   for (const [k, v] of Object.entries(extra)) p.set(k, String(v));
   return p.toString();
@@ -137,6 +141,7 @@ export function readPageSearch(p: URLSearchParams): { filter: PeopleFilterState;
       minEvents: num('minEvents', 1, 100000),
       minDays: num('minDays', 1, 10000),
       phone: phone === 'yes' || phone === 'no' ? phone : '',
+      both: get('both') === 'yes' ? 'yes' : '',
       q: get('q'),
     },
     sort: SORTS.includes(sort) ? sort : 'last',
@@ -157,6 +162,7 @@ const KIND_LABEL: Record<string, string> = {
   gift_offer: 'Подарунок № 1000: показали',
   gift_later: 'Подарунок № 1000: відклав',
   gift_phone: 'Подарунок № 1000: дав номер',
+  passenger_hundredth: 'Сотий пасажир',
   booking: 'Забронював маршрутку',
   ride: 'Поїздка з Маячком',
   menu_open: 'Відкрив меню закладу',
@@ -181,6 +187,16 @@ export const sourceShort = (s: string) => SOURCE_SHORT[s] ?? s;
 
 const CITY_LABEL: Record<string, string> = { Malyn: 'Малин', Korosten: 'Коростень', Zhytomyr: 'Житомир', Kyiv: 'Київ' };
 export const cityLabel = (c: string) => CITY_LABEL[c] ?? c;
+
+/**
+ * Номер пасажира транспорту (порядок появи з наклейок у місті) — не номер людини в базі, який наскрізний для сайту й
+ * закладів. Місто — лише коли їх кілька або попросили.
+ */
+export function passengerNoText(list: ReadonlyArray<{ city: string; number: number }> | undefined, withCity = false): string {
+  if (!list?.length) return '';
+  const city = withCity || list.length > 1;
+  return list.map((p) => `№ ${p.number}${city ? ` ${cityLabel(p.city)}` : ''}`).join(' · ');
+}
 
 export const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'] as const;
 
@@ -359,6 +375,11 @@ function detailPart(key: string, v: unknown): string | null {
       return s === 'again' ? 'повторна пропозиція' : 'після ролика';
     case 'where':
       return s === 'site' ? 'на сайті, не на табло' : 'на табло';
+    // кожен сотий пасажир (backend passenger-hundredth.ts)
+    case 'team':
+      return `команда вечірки ${s}`;
+    case 'teamPlace':
+      return `${s}-й з 10`;
     case 'meet':
       return v === true ? 'хоче зустрітися' : 'без зустрічі';
     case 'visit':
@@ -446,7 +467,7 @@ const RIDE_END: Record<string, string> = {
 };
 
 /** Порядок відомих дрібниць у рядку: спершу що й де сталося, наприкінці пристрій і доступ (JSONB порядку ключів не тримає) */
-const DETAIL_ORDER = ['route', 'stops', 'points', 'reward', 'end', 'passenger', 'offer', 'where', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
+const DETAIL_ORDER = ['route', 'stops', 'points', 'reward', 'end', 'passenger', 'team', 'teamPlace', 'offer', 'where', 'meet', 'visit', 'report', 'routeId', 'direction', 'scheduledTime', 'delayMin', 'trip', 'date', 'time', 'seats', 'video', 'placement', 'via', 'page', 'side', 'from', 'consent', 'table', 'total_cents', 'device', 'access'];
 const detailRank = (k: string) => {
   const i = DETAIL_ORDER.indexOf(k);
   return i < 0 ? DETAIL_ORDER.length : i;
