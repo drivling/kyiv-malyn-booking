@@ -905,7 +905,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   `alighting: { stopId, at, since, until }` and the screen asks «Схоже, ви вийшли» — «Так, завершити поїздку» is the normal end,
   «Ні, я ще їду» goes as `stillRidingAt` in the next batch (`TransportRide.stillRidingAt`, only a later moment is written, and the write bumps `version`;
   `matchRide` ignores an exit confirmed by then); a bus that drives on before the hold brings «riding» back by itself;
-  no answer ends it at the next recompute after the hold — batch or watchdog (`alightOverdue`).
+  no answer ends it at the next recompute after the hold — batch or watchdog (`alightOverdue`). The owner sets the term in
+  the admin «Поїздки» → «Кінець поїздки: «Схоже, ви вийшли»» (0…900 s, written into the stored `session`, other session
+  numbers kept; `alightHoldValue` in `ridesText.ts`).
   Finalization is a claim and repeatable: `active` → `finalizing` (frozen summary + thinned track in the row) → rider
   positions into `TransportVehiclePosition` (`source: 'rider'`, `vehicleId: ride:<id>`) → `ended` → raw fixes deleted; the
   watchdog (`rides.watch`, job below) finishes stuck ones, ends silent / too long / superseded rides and those whose end
