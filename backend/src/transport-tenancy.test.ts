@@ -67,6 +67,21 @@ function korostenRows(): Record<string, StoreRow[]> {
   };
 }
 
+/**
+ * Годинник сховища, що ніколи не повторює мілісекунду. revision — це ISO `TransportMeta.updatedAt` з точністю до
+ * мілісекунди; записи адміна в живій базі розділені десятками мілісекунд (HTTP + транзакція), а тут записи йдуть
+ * впритул у пам'яті і два можуть лягти в одну мілісекунду. Тоді revision не змінюється, журнал законно пропускає
+ * запис (`previous.revision === current.revision` у recordTransportRevision), а 409 не бачить зміни — тест M2
+ * падав приблизно у третині запусків. Те саме робить nextUpdatedAt у transport-http.test.ts.
+ */
+function tickingClock(): () => Date {
+  let last = 0;
+  return () => {
+    last = Math.max(Date.now(), last + 1);
+    return new Date(last);
+  };
+}
+
 async function setup(opts: { korosten?: boolean; korostenPublished?: boolean } = {}): Promise<{ store: TransportTestStore; app: LocalServer }> {
   const store = createTransportTestStore({
     ...(opts.korosten ? korostenRows() : {}),
@@ -75,6 +90,7 @@ async function setup(opts: { korosten?: boolean; korostenPublished?: boolean } =
       { id: 2, code: 'Korosten', nameUk: 'Коростень', hasLocalTransport: opts.korostenPublished === true, sortOrder: 40 },
     ],
   });
+  store.setNow(tickingClock());
   const app = await listenLocal(createApp({ prisma: store.prisma, adminPassword: ADMIN }));
   await request(app).put('/transport/dataset').set(auth).send(malynDataset()).expect(200);
   return { store, app };
