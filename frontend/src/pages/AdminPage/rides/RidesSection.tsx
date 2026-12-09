@@ -4,7 +4,7 @@ import { apiClient } from '@/api/client';
 import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView, RideUnscheduledConfidence } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
-import { alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
+import { alightHoldHint, alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
 import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
@@ -330,7 +330,8 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
           </label>
           <p className="admin-rides-dim">
             Коли людина відійшла кроком від місця, де став автобус, екран питає «Схоже, ви вийшли» — «Так, завершити поїздку» / «Ні, я ще
-            їду». Строк рахується від миті, коли сервер побачив вихід; автобус, що поїхав далі до строку, сам повертає «Їдемо». Типово 30 с.
+            їду». Строк рахується від миті, коли сервер побачив вихід; автобус, що поїхав далі до строку, сам повертає «Їдемо».{' '}
+            {alightHoldHint(config.session, view.defaults?.session)}
           </p>
           <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveHold}>
             Зберегти строк

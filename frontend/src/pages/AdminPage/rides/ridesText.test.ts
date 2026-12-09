@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SESSION, checkRidesSetting } from '../../../../../backend/src/rides/config';
-import { ALIGHT_HOLD_MAX_SEC, alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
+import { ALIGHT_HOLD_MAX_SEC, alightHoldHint, alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
 
 const name = (id: string) => ({ st_a: 'Базар', st_b: 'Вокзал' })[id] ?? id;
 
@@ -27,6 +27,13 @@ describe('ridesText', () => {
     expect(checkRidesSetting({ session: { alightHoldSec: ALIGHT_HOLD_MAX_SEC + 1 } })).not.toEqual([]);
     expect(checkRidesSetting({ session: { alightHoldSec: 0 } })).toEqual([]);
     expect(alightHoldValue(String(DEFAULT_SESSION.alightHoldSec))).toEqual({ sec: 30 });
+  });
+
+  it('підказка під строком: перевірка з пакетом точок; типове значення — від сервера', () => {
+    expect(alightHoldHint({ sendEverySec: 15 }, { alightHoldSec: 45 })).toBe(
+      'Поїздка закінчується з першим пакетом точок після строку — телефон шле їх раз на 15 с, тож менший строк діє як ≈ 15 с; якщо вкладку закрили — до хвилини. Типово 45 с.',
+    );
+    expect(alightHoldHint(undefined, undefined)).toBe('Поїздка закінчується з першим пакетом точок після строку; якщо вкладку закрили — до хвилини.');
   });
 
   it('«схоже, вийшов» і відповідь «Ні, я ще їду» — у картці поїздки, за Києвом', () => {
