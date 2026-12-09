@@ -242,6 +242,42 @@ describe('RideScreen', () => {
     expect(navigator.geolocation.watchPosition).toHaveBeenCalledTimes(1);
   });
 
+  it('«Схоже, ви вийшли»: питання з зупинкою й строком; «Ні, я ще їду» шле відповідь і повертає «Їдемо»', async () => {
+    const riding = view({ phase: 'riding', stopsCounted: 3, line: { key: 'there', direction: 'there' as const, variantId: null }, lastStopId: 'st_c', nextStopId: 'st_d' });
+    const resume = { clientRideId: 'ride-0001', clientId: 'visitor-0001', city: 'Malyn', routeId: '2', stopId: 'st_a', startedAt: Date.now(), rideId: 7, secret: 's3cret', view: riding };
+    const alighting = { stopId: 'st_c', at: '2026-12-09T06:19:00.000Z', until: '2026-12-09T06:21:00.000Z' };
+    api.sendRidePoints.mockResolvedValue({ ride: { ...riding, alighting } });
+    renderScreen({ resume, target: resume });
+    await advance(0);
+    expect(screen.getByRole('heading', { name: 'Схоже, ви вийшли' })).toBeInTheDocument();
+    expect(screen.getByText('Ви вийшли на зупинці?')).toBeInTheDocument();
+    expect(screen.getByText('Лікарня')).toBeInTheDocument();
+    // строк — київський час (у грудні UTC+2)
+    expect(screen.getByRole('status')).toHaveTextContent('Інакше поїздка завершиться сама о 08:21.');
+    expect(screen.queryByRole('list', { name: 'Зупинки попереду' })).toBeNull();
+
+    api.sendRidePoints.mockResolvedValue({ ride: { ...riding, alighting: null } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ні, я ще їду' }));
+    await advance(0);
+    expect(api.sendRidePoints).toHaveBeenLastCalledWith(expect.objectContaining({ rideId: 7, secret: 's3cret', stillRidingAt: expect.any(Number) }));
+    expect(screen.getByRole('heading', { name: 'Їдемо' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Ні, я ще їду' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Завершити поїздку' })).toBeInTheDocument();
+  });
+
+  it('«Так, завершити поїздку» на питанні — звичайне завершення', async () => {
+    const riding = view({ phase: 'riding', stopsCounted: 3, line: { key: 'there', direction: 'there' as const, variantId: null }, lastStopId: 'st_c', nextStopId: 'st_d' });
+    const resume = { clientRideId: 'ride-0001', clientId: 'visitor-0001', city: 'Malyn', routeId: '2', stopId: 'st_a', startedAt: Date.now(), rideId: 7, secret: 's3cret', view: riding };
+    api.sendRidePoints.mockResolvedValue({ ride: { ...riding, alighting: { stopId: 'st_c', at: '2026-12-09T06:19:00.000Z', until: '2026-12-09T06:21:00.000Z' } } });
+    api.endRide.mockResolvedValue({ ride: view({ status: 'ended', phase: 'ended', endReason: 'alighted', stopsCounted: 3, board: { stopId: 'st_a', at: new Date().toISOString(), seated: false }, lastStopId: 'st_c' }) });
+    renderScreen({ resume, target: resume });
+    await advance(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Так, завершити поїздку' }));
+    await advance(0);
+    expect(api.endRide).toHaveBeenCalledWith(expect.objectContaining({ rideId: 7, secret: 's3cret' }));
+    expect(screen.getByText('Базар → Лікарня')).toBeInTheDocument();
+  });
+
   it('Esc не обриває поїздку, що триває, але закриває згоду', async () => {
     renderScreen();
     fireEvent.keyDown(document, { key: 'Escape' });

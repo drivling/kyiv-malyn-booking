@@ -39,14 +39,26 @@ const END_LABEL: Record<RideEndReason, string> = {
   replaced: 'почав іншу',
 };
 
-/** Стан поїздки одним словом і тон позначки */
-export function rideStatus(row: Pick<AdminRideRow, 'status' | 'phase' | 'endReason'>): { tone: StatusTone; label: string } {
+/** Стан поїздки одним словом і тон позначки; «схоже, вийшов» — сервер бачить вихід і чекає відповіді чи строку */
+export function rideStatus(row: Pick<AdminRideRow, 'status' | 'phase' | 'endReason' | 'alighting'>): { tone: StatusTone; label: string } {
+  if (row.status === 'active' && row.alighting) return { tone: 'busy', label: 'схоже, вийшов' };
   if (row.status === 'active') return row.phase === 'riding' ? { tone: 'busy', label: 'їде' } : { tone: 'busy', label: 'чекає автобус' };
   if (row.status === 'finalizing') return { tone: 'warn', label: 'завершується' };
   const reason = row.endReason;
   if (!reason) return { tone: 'off', label: 'завершено' };
   const tone: StatusTone = reason === 'alighted' || reason === 'user' ? 'ok' : reason === 'no_boarding' || reason === 'replaced' ? 'off' : 'warn';
   return { tone, label: END_LABEL[reason] ?? reason };
+}
+
+/**
+ * Питання «Схоже, ви вийшли» в картці поїздки: на якій зупинці й коли сервер побачив вихід, і чи людина відповідала
+ * «Ні, я ще їду» (остання відповідь). null — нічого з цього не було.
+ */
+export function alightNote(row: Pick<AdminRideRow, 'alighting' | 'stillRidingAt'>, name: (stopId: string) => string): string | null {
+  const parts: string[] = [];
+  if (row.alighting) parts.push(`схоже, вийшов на «${name(row.alighting.stopId)}» о ${kyivClock(row.alighting.at)} — чекаємо відповіді чи строку`);
+  if (row.stillRidingAt) parts.push(`відповідав «Ні, я ще їду» о ${kyivClock(row.stillRidingAt)}`);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 /**

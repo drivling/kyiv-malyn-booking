@@ -73,6 +73,7 @@ exports.DEFAULT_SESSION = {
     maxRideSec: 3 * 3600,
     maxFixes: 3000,
     lateBatchSec: 600,
+    alightHoldSec: 120,
 };
 exports.RIDE_TESTERS_MAX = 50;
 exports.RIDE_BLOCKED_MAX = 500;
@@ -146,6 +147,7 @@ const SESSION_LIMITS = {
     maxRideSec: [600, 12 * 3600],
     maxFixes: [200, 20000, 'int'],
     lateBatchSec: [0, 3600],
+    alightHoldSec: [0, 900],
 };
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 function numbers(defaults, limits, raw) {

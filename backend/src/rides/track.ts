@@ -163,6 +163,11 @@ export interface RideMatch {
   last: { t: number; chain: number; s: number; lat: number; lng: number } | null;
   /** точки, які варто зберегти: від посадки до останнього місця, куди доїхали транспортом; на лінії, проріджені */
   track: KeptFix[];
+  /**
+   * Вихід (`alighted`): зупинка й мить, коли точка вже далеко від місця, де автобус став, підтвердила, що людина йде
+   * пішки. Від цієї миті сервер тримає «Схоже, ви вийшли», перш ніж завершити поїздку (`rides/store.ts`).
+   */
+  alight?: { stopId: string; at: number } | null;
 }
 
 export interface MatchRideOptions {
@@ -172,6 +177,11 @@ export interface MatchRideOptions {
   now: number;
   /** людина натиснула «Завершити» в цю мить */
   endedAt?: number | null;
+  /**
+   * Людина відповіла «Ні, я ще їду» на «Схоже, ви вийшли» в цю мить: вихід, підтверджений не пізніше, — не вихід
+   * (автобус повз від зупинки в заторі). Новий вихід — від нового місця, де автобус став, — уже підтверджується після неї.
+   */
+  stillRidingAt?: number | null;
   /** мить старту поїздки (для «так і не сів», коли точок ще немає) */
   startedAt?: number | null;
   cfg?: Partial<RideMatchConfig>;
@@ -564,6 +574,7 @@ export function matchRide(plan: RidePlan, fixes: RideFix[], opts: MatchRideOptio
   let reason: RideEndReason | null = null;
   let endedAt: number | null = null;
   let alightStop: PlanStop | null = null;
+  let alightAt: number | null = null;
 
   // стоїть посеред поїздки довше, ніж можна: далі точок не слухаємо
   let anchor = b;
@@ -580,7 +591,7 @@ export function matchRide(plan: RidePlan, fixes: RideFix[], opts: MatchRideOptio
     const v = lastVehicleNode(view, e, cfg);
     const stand = pts[nodes[v].i];
     const stop = nearestStop(chainStops(plan, nodes[v].c), nodes[v].h, cfg.alightNearM);
-    // повільно відійшов від місця, де автобус став: вийшов
+    // повільно відійшов від місця, де автобус став: вийшов (якщо людина цей вихід не заперечила)
     let walked = false;
     let leftAt = T[v];
     for (let i = nodes[v].i + 1; i < pts.length; i++) {
@@ -589,7 +600,8 @@ export function matchRide(plan: RidePlan, fixes: RideFix[], opts: MatchRideOptio
       if (d < cfg.alightWalkM) continue;
       const dt = (pts[i].t - leftAt) / 1000;
       if (dt >= cfg.alightConfirmSec && d / dt < vmin) {
-        walked = true;
+        walked = opts.stillRidingAt == null || pts[i].t > opts.stillRidingAt;
+        if (walked) alightAt = pts[i].t;
         break;
       }
     }
@@ -815,6 +827,7 @@ export function matchRide(plan: RidePlan, fixes: RideFix[], opts: MatchRideOptio
     stopsCounted: passes.filter((p) => p.counted).length,
     last: { t: T[e], chain: tailNode.c, s: Math.round(tailNode.h), lat: tailPt.lat, lng: tailPt.lng },
     track,
+    alight: reason === 'alighted' && alightStop && alightAt !== null ? { stopId: alightStop.stopId, at: Math.round(alightAt) } : null,
   };
 }
 

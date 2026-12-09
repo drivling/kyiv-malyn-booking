@@ -138,6 +138,12 @@ export interface RideSessionConfig {
    * телефоні, ще можуть прийти одним пакетом, с
    */
   lateBatchSec: number;
+  /**
+   * «Схоже, ви вийшли»: стільки після того, як розбір побачив вихід, поїздка ще жива — людина може відповісти «Ні, я
+   * ще їду» (автобус повзе в заторі), а нові точки зі швидкістю транспорту й самі повертають «їде»; 0 — вихід
+   * завершує поїздку одразу, як до цього правила, с
+   */
+  alightHoldSec: number;
 }
 
 export interface RidesConfig {
@@ -228,6 +234,7 @@ export const DEFAULT_SESSION: RideSessionConfig = {
   maxRideSec: 3 * 3600,
   maxFixes: 3000,
   lateBatchSec: 600,
+  alightHoldSec: 120,
 };
 
 export const RIDE_TESTERS_MAX = 50;
@@ -313,6 +320,7 @@ const SESSION_LIMITS: Limits<RideSessionConfig> = {
   maxRideSec: [600, 12 * 3600],
   maxFixes: [200, 20_000, 'int'],
   lateBatchSec: [0, 3600],
+  alightHoldSec: [0, 900],
 };
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});

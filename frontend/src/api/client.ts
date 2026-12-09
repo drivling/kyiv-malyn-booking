@@ -1520,7 +1520,7 @@ class ApiClient {
   }
 
   /** Пакет точок GPS (найстаріші першими, не більше 240); відповідь — поїздка очима сторінки */
-  async sendRidePoints(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; city?: string }): Promise<{ ride: RideView }> {
+  async sendRidePoints(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; stillRidingAt?: number; city?: string }): Promise<{ ride: RideView }> {
     return this.request('/transport/rides/points', { method: 'POST', body: JSON.stringify(body) });
   }
 

@@ -15,6 +15,19 @@ export const DEFAULT_RIDE_RULES: RideRewardRules = {
   payoutUah: 100,
 };
 
+/** «08:21» — мить ISO за київським часом (порожньо, якщо мить не читається) */
+export function kyivHm(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+/** Пояснення під «Схоже, ви вийшли»: що буде без відповіді (`until` — строк сервера, `view.alighting.until`) */
+export function alightAskText(until: string): string {
+  const at = kyivHm(until);
+  return `Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама${at ? ` о ${at}` : ' за кілька хвилин'}.`;
+}
+
 /** «1 бал», «2 бали», «5 балів» */
 export function pointsWord(n: number): string {
   const d = Math.abs(n) % 10;

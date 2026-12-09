@@ -477,6 +477,18 @@
 .ride__pass--ending .ride__radar i {
   animation: none;
 }
+.ride__ask {
+  margin: 0;
+  padding: 2px 8px 4px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ride-ink);
+  text-wrap: pretty;
+}
+/* «Схоже, ви вийшли»: табличка з питанням — бурштиновий край замість кольору лінії */
+.ride__pass--ask .ride__plate::before {
+  background: #f2a516;
+}
 .ride__wait {
   margin: -4px 0 0;
   padding: 0 8px;

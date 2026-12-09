@@ -97,7 +97,14 @@ interface World {
 function world(setting: Record<string, unknown> = {}): World {
   const store = createTransportTestStore({
     tripPoint: [{ id: 1, code: 'Malyn', hasLocalTransport: true }],
-    siteSetting: [{ key: 'transport.rides', value: { enabled: true, testers: [TESTER.phone], ...setting }, updatedAt: new Date('2026-12-08T05:00:00Z') }],
+    // «схоже, ви вийшли» тут вимкнено (вихід завершує поїздку одразу) — крім тестів, що задають `alightHoldSec` самі
+    siteSetting: [
+      {
+        key: 'transport.rides',
+        value: { enabled: true, testers: [TESTER.phone], ...setting, session: { alightHoldSec: 0, ...(setting.session as object | undefined) } },
+        updatedAt: new Date('2026-12-08T05:00:00Z'),
+      },
+    ],
     person: [
       { id: TESTER.personId, phoneNormalized: TESTER.phone, phoneBlockedAt: null },
       { id: OTHER.personId, phoneNormalized: OTHER.phone, phoneBlockedAt: null },
@@ -158,12 +165,12 @@ function batchesOf(fixes: RideFix[], everyMs = 15_000): RideFix[][] {
 }
 
 /** Один пакет: годинник сервера — секунда після останньої точки; `skewMs` — на стільки поспішає годинник телефона */
-async function send(w: World, c: Container, ride: Started, fixes: RideFix[], opts: { skewMs?: number; at?: number } = {}): Promise<RideView> {
+async function send(w: World, c: Container, ride: Started, fixes: RideFix[], opts: { skewMs?: number; at?: number; extra?: Record<string, unknown> } = {}): Promise<RideView> {
   w.clock = opts.at ?? fixes[fixes.length - 1].t + 1000;
   const skew = opts.skewMs ?? 0;
   const res = await request(c.app)
     .post('/transport/rides/points')
-    .send({ rideId: ride.rideId, secret: ride.secret, sentAt: w.clock + skew, fixes: fixes.map((f) => ({ t: f.t + skew, lat: f.lat, lng: f.lng, acc: f.accuracy })) })
+    .send({ rideId: ride.rideId, secret: ride.secret, sentAt: w.clock + skew, fixes: fixes.map((f) => ({ t: f.t + skew, lat: f.lat, lng: f.lng, acc: f.accuracy })), ...opts.extra })
     .expect(200);
   return res.body.ride as RideView;
 }
@@ -467,6 +474,158 @@ describe('поїздка від посадки до виходу', () => {
     expect(view!.stopsCounted).toBeGreaterThan(0);
     expect(w.rows()[0].fixCount).toBe(200);
     expect(w.fixes()).toHaveLength(0);
+  });
+});
+
+describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
+  const HOLD = { session: { alightHoldSec: 120 } };
+  /**
+   * №11 від «st_0043»: на «st_0094» автобус повзе в заторі зі швидкістю пішохода (`crawlM` метрів, 4 км/год; 260 м — майже
+   * 4 хв), далі їде до «st_0024», де людина виходить
+   */
+  function crawlTrip(crawlM = 260) {
+    const plan = planOf('11', '2026-12-08 08:00');
+    const startAt = scheduledAt(plan, '11-07', 'st_0043') - 2 * MIN;
+    const sim = new RideSim(plan, { start: startAt, seed: 3, everySec: 3 });
+    sim.at('there', 'st_0043').wait(180).ride('st_0094').wait(15).walkAlong(crawlM, 4).ride('st_0024').wait(20).walkAway(150, 90);
+    return { startAt, fixes: sim.fixes() };
+  }
+
+  it('без утримання затор посеред маршруту обриває поїздку на «st_0094» — тому утримання й є', async () => {
+    const w = world();
+    const c = await w.container();
+    const t = crawlTrip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views[views.length - 1]).toMatchObject({ status: 'ended', endReason: 'alighted', lastStopId: 'st_0094', stopsCounted: 4 });
+  });
+
+  it('вийшов: поїздка ще жива — «схоже, ви вийшли» на «st_0024» до строку; після строку пакет її завершує', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    const last = views[views.length - 1];
+    expect(last).toMatchObject({ status: 'active', phase: 'riding', stopsCounted: 6, alighting: { stopId: 'st_0024' } });
+    const at = Date.parse(last.alighting!.at);
+    expect(Date.parse(last.alighting!.until) - at).toBe(120_000);
+    expect(views.every((v) => v.status === 'active')).toBe(true);
+    expect(w.rows()[0]).toMatchObject({ status: 'active', phase: 'riding', stopsCounted: 6 });
+    // поки строк не минув — та сама відповідь; минув — кінець із тим самим підсумком
+    expect(await send(w, c, ride, [], { at: at + 100_000 })).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' } });
+    const done = await send(w, c, ride, [], { at: at + 121_000 });
+    expect(done).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024', alighting: null });
+    expect(countedStops(w.rows()[0])).toEqual(STOPS);
+  });
+
+  it('короткий затор: «схоже, ви вийшли» на «st_0094», автобус поїхав до строку — поїздка їде далі сама, вихід на «st_0024»', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = crawlTrip(110);
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views.find((v) => v.alighting)?.alighting?.stopId).toBe('st_0094');
+    const last = views[views.length - 1];
+    expect(last).toMatchObject({ status: 'active', stopsCounted: 6, alighting: { stopId: 'st_0024' } });
+    expect(await send(w, c, ride, [], { at: Date.parse(last.alighting!.at) + 121_000 })).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
+  });
+
+  it('затор довший за строк і без відповіді: питання було, поїздка завершується на «st_0094»', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = crawlTrip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views.find((v) => v.alighting)?.alighting?.stopId).toBe('st_0094');
+    expect(views[views.length - 1]).toMatchObject({ status: 'ended', endReason: 'alighted', lastStopId: 'st_0094' });
+  });
+
+  it('«Ні, я ще їду»: той вихід не береться, поїздка їде далі; новий вихід — знову питання, і кінець після строку', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = crawlTrip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views: RideView[] = [];
+    let answered = false;
+    for (const batch of batchesOf(t.fixes)) {
+      const view = await send(w, c, ride, batch);
+      views.push(view);
+      if (view.alighting && !answered) {
+        answered = true;
+        expect(view.alighting.stopId).toBe('st_0094');
+        // відповідь — у наступному пакеті (тут порожньому), мить натискання за годинником телефона
+        const after = await send(w, c, ride, [], { at: w.clock + 2000, extra: { stillRidingAt: w.clock + 1000 } });
+        expect(after).toMatchObject({ status: 'active', phase: 'riding', alighting: null });
+        expect(w.rows()[0].stillRidingAt).toEqual(new Date(w.clock - 1000));
+      }
+    }
+    expect(answered).toBe(true);
+    const last = views[views.length - 1];
+    expect(last).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' } });
+    const done = await send(w, c, ride, [], { at: Date.parse(last.alighting!.at) + 121_000 });
+    expect(done).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024' });
+  });
+
+  it('відповідь пишеться лише пізніша: повтор чи давній пакет її не відкочує; неможливий час — мить отримання', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    await drive(w, c, ride, t.fixes.slice(0, 40));
+    const at = w.clock + 5000;
+    await send(w, c, ride, [], { at, extra: { stillRidingAt: at } });
+    expect(w.rows()[0].stillRidingAt).toEqual(new Date(at));
+    await send(w, c, ride, [], { at: at + 3000, extra: { stillRidingAt: at - 60_000 } });
+    expect(w.rows()[0].stillRidingAt).toEqual(new Date(at));
+    // телефон каже, що натиснули через годину після відправки: віримо лише миті отримання
+    await send(w, c, ride, [], { at: at + 6000, extra: { stillRidingAt: at + 3_600_000 } });
+    expect(w.rows()[0].stillRidingAt).toEqual(new Date(at + 6000));
+  });
+
+  it('«Так, я вийшов» («Завершити») не чекає строку: кінець одразу, вихід на «st_0024»', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    expect(views[views.length - 1].alighting).not.toBeNull();
+    w.clock += 5000;
+    const res = await request(c.app).post('/transport/rides/end').send({ rideId: ride.rideId, secret: ride.secret }).expect(200);
+    expect(res.body.ride).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024' });
+  });
+
+  it('сторінку закрили, поки висіло питання: сторож завершує поїздку, щойно минув строк, а не через 15 хв тиші', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    const at = Date.parse(views[views.length - 1].alighting!.at);
+    expect(await c.rides.watch(new Date(at + 60_000))).toMatchObject({ recomputed: 0, ended: 0 });
+    expect(w.rows()[0].status).toBe('active');
+    w.clock = at + 125_000;
+    expect(await c.rides.watch(new Date(w.clock))).toMatchObject({ recomputed: 1, ended: 1 });
+    expect(w.rows()[0]).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
+  });
+
+  it('адмінка бачить питання й відповідь', async () => {
+    const w = world(HOLD);
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    await drive(w, c, ride, t.fixes);
+    const one = (await request(c.app).get(`/admin/transport/rides/${ride.rideId}`).set(auth).expect(200)).body;
+    expect(one.ride).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' }, stillRidingAt: null });
   });
 });
 
@@ -898,7 +1057,7 @@ describe('адмінка', () => {
     await request(c.app).get('/admin/transport/rides/settings').expect(401);
     await request(c.app).put('/admin/transport/rides/settings').send({ value: {} }).expect(401);
     const got = (await request(c.app).get('/admin/transport/rides/settings').set(auth).expect(200)).body;
-    expect(got.value).toEqual({ enabled: true, testers: [TESTER.phone] });
+    expect(got.value).toEqual({ enabled: true, testers: [TESTER.phone], session: { alightHoldSec: 0 } });
     expect(got.config).toMatchObject({ enabled: true, access: 'testers', cities: ['Malyn'], testers: [TESTER.phone] });
     expect(got.defaults).toMatchObject({ enabled: false, testers: [] });
 
@@ -1289,7 +1448,7 @@ describe('бали (фаза 4)', () => {
     const shift = t2.startAt + 3 * 3600_000 - t2.startAt;
     w.clock = t.startAt + shift;
     const second = await start(c, { clientRideId: 'ride-0002-bbbb' });
-    await request(c.app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true, testers: [TESTER.phone], blocked: [TESTER.phone] } }).expect(200);
+    await request(c.app).put('/admin/transport/rides/settings').set(auth).send({ value: { enabled: true, testers: [TESTER.phone], blocked: [TESTER.phone], session: { alightHoldSec: 0 } } }).expect(200);
     const fixes = t2.fixes.map((f) => ({ ...f, t: f.t + shift }));
     const views = await drive(w, c, second, fixes);
     expect(views[views.length - 1].reward).toMatchObject({ status: 'blocked', points: 2, balance: 2 });
