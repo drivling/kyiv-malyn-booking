@@ -4,7 +4,7 @@ import { apiClient } from '@/api/client';
 import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView, RideUnscheduledConfidence } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
-import { alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
+import { alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
 import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
@@ -130,14 +130,16 @@ function rulesValue(f: RulesForm, extra: ReadonlyArray<{ minStops: number; point
 
 /**
  * Налаштування «Маячка» (`transport.rides`): вимикач, хто може їхати (лише тестові номери чи всі, хто лишив номер),
- * тестові й відключені номери, правила балів. Пишемо поверх того, що вже записано (`value`), тож решта ключів — пороги
- * розбору, міста — лишається як була.
+ * тестові й відключені номери, правила балів, строк питання «Схоже, ви вийшли» (`session.alightHoldSec`). Пишемо поверх
+ * того, що вже записано (`value`), тож решта ключів — пороги розбору, міста, інші числа сесії — лишається як була.
  */
 function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnType<typeof useRideSettings> }) {
   const { view } = settings;
   const [testers, setTesters] = useState('');
   const [blockedText, setBlockedText] = useState('');
   const [rules, setRules] = useState<RulesForm | null>(null);
+  /** строк «Схоже, ви вийшли», с — текстом поля; null — сервер без цього числа (поля немає) */
+  const [hold, setHold] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
@@ -154,6 +156,10 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
     if (changed((v) => v.config.blocked ?? [])) setBlockedText((view.config.blocked ?? []).map(showPhone).join('\n'));
     // сервер без фази 4 правил не віддає — форми тоді немає
     if (changed((v) => v.config.reward ?? null)) setRules(view.config.reward ? rulesForm(view.config.reward) : null);
+    if (changed((v) => v.config.session?.alightHoldSec ?? null)) {
+      const sec = view.config.session?.alightHoldSec;
+      setHold(typeof sec === 'number' ? String(sec) : null);
+    }
   }
   const extraTiers = view?.config.reward?.tiers.slice(2) ?? [];
 
@@ -192,6 +198,19 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
     // інші ключі `reward` (якщо колись зʼявляться) — з того, що сервер віддав останнім
     const stored = (v: RideSettingsView) => (v.value.reward && typeof v.value.reward === 'object' ? (v.value.reward as Record<string, unknown>) : {});
     void save((current) => ({ reward: { ...stored(current), ...r.reward } }), 'Правила балів збережено');
+  };
+
+  const saveHold = () => {
+    if (hold === null) return;
+    const r = alightHoldValue(hold);
+    if ('error' in r) {
+      setSaved('');
+      setError(r.error);
+      return;
+    }
+    // решта чисел сесії — з того, що сервер віддав останнім
+    const stored = (v: RideSettingsView) => (v.value.session && typeof v.value.session === 'object' ? (v.value.session as Record<string, unknown>) : {});
+    void save((current) => ({ session: { ...stored(current), alightHoldSec: r.sec } }), alightHoldSaved(r.sec));
   };
 
   /**
@@ -299,6 +318,22 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
           ) : null}
           <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveRules}>
             Зберегти правила
+          </button>
+        </fieldset>
+      ) : null}
+      {hold !== null ? (
+        <fieldset className="admin-rides-rules">
+          <legend>Кінець поїздки: «Схоже, ви вийшли»</legend>
+          <label className="admin-rides-rule admin-rides-rule--wide">
+            <span>Скільки секунд чекати відповіді, перш ніж завершити поїздку (0 — завершувати одразу, без питання)</span>
+            <input inputMode="numeric" value={hold} onChange={(e) => setHold(e.target.value)} />
+          </label>
+          <p className="admin-rides-dim">
+            Коли людина відійшла кроком від місця, де став автобус, екран питає «Схоже, ви вийшли» — «Так, завершити поїздку» / «Ні, я ще
+            їду». Строк рахується від миті, коли сервер побачив вихід; автобус, що поїхав далі до строку, сам повертає «Їдемо». Типово 30 с.
+          </p>
+          <button type="button" className="admin-rides-btn admin-rides-btn--primary" disabled={busy} onClick={saveHold}>
+            Зберегти строк
           </button>
         </fieldset>
       ) : null}

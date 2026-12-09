@@ -229,6 +229,11 @@ details.admin-rides-block {
   font-size: 12.5px;
   color: var(--pb-muted, #6b7280);
 }
+/* одне поле з довшим підписом («Схоже, ви вийшли») */
+.admin-rides-rule--wide {
+  max-width: 520px;
+  margin-bottom: 6px;
+}
 .admin-rides-rule input {
   width: 100%;
   max-width: 120px;

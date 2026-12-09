@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
+import { DEFAULT_SESSION, checkRidesSetting } from '../../../../../backend/src/rides/config';
+import { ALIGHT_HOLD_MAX_SEC, alightHoldSaved, alightHoldValue, alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
 
 const name = (id: string) => ({ st_a: 'Базар', st_b: 'Вокзал' })[id] ?? id;
 
@@ -12,6 +13,20 @@ describe('ridesText', () => {
     expect(kyivClock(null)).toBe('—');
     expect(durationText('2026-12-07T06:15:00.000Z', '2026-12-07T06:27:20.000Z')).toBe('12 хв');
     expect(durationText('2026-12-07T06:15:00.000Z', null)).toBe('');
+  });
+
+  it('строк «Схоже, ви вийшли» з поля: ціле 0…900; що сказати після збереження', () => {
+    expect(alightHoldValue(' 30 ')).toEqual({ sec: 30 });
+    expect(alightHoldValue('0')).toEqual({ sec: 0 });
+    expect(alightHoldValue('900')).toEqual({ sec: 900 });
+    for (const bad of ['', '901', '-5', '12.5', 'пів хвилини']) expect(alightHoldValue(bad)).toEqual({ error: 'Строк — ціле число секунд від 0 до 900' });
+    expect(alightHoldSaved(45)).toBe('Питання «Схоже, ви вийшли»: 45 с');
+    expect(alightHoldSaved(0)).toBe('Без питання: вихід завершує поїздку одразу');
+    // межі поля — ті самі, що приймає сервер
+    expect(checkRidesSetting({ session: { alightHoldSec: ALIGHT_HOLD_MAX_SEC } })).toEqual([]);
+    expect(checkRidesSetting({ session: { alightHoldSec: ALIGHT_HOLD_MAX_SEC + 1 } })).not.toEqual([]);
+    expect(checkRidesSetting({ session: { alightHoldSec: 0 } })).toEqual([]);
+    expect(alightHoldValue(String(DEFAULT_SESSION.alightHoldSec))).toEqual({ sec: 30 });
   });
 
   it('«схоже, вийшов» і відповідь «Ні, я ще їду» — у картці поїздки, за Києвом', () => {

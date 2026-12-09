@@ -243,6 +243,43 @@ describe('RidesSection', () => {
     confirm.mockRestore();
   });
 
+  it('строк «Схоже, ви вийшли»: пишеться в сесію поверх збереженої; поза межами — помилка; 0 — без питання', async () => {
+    const withHold = (session: Record<string, unknown>, value: Record<string, unknown>) => settingsView({ session: { ...config.session, alightHoldSec: 30, ...session } }, value);
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(withHold({}, { session: { maxRideSec: 7200 } }))),
+      http.put(`${TEST_API_URL}/admin/transport/rides/settings`, async ({ request }) => {
+        const body = (await request.json()) as { value: Record<string, unknown> };
+        puts.push(body);
+        return HttpResponse.json(withHold(body.value.session as Record<string, unknown>, body.value));
+      }),
+    );
+    const user = userEvent.setup();
+    renderSection();
+    const field = await screen.findByRole('textbox', { name: /Скільки секунд чекати відповіді/ });
+    expect(field).toHaveValue('30');
+    await user.clear(field);
+    await user.type(field, '901');
+    await user.click(screen.getByRole('button', { name: 'Зберегти строк' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Строк — ціле число секунд від 0 до 900');
+    expect(puts).toEqual([]);
+    await user.clear(field);
+    await user.type(field, '45');
+    await user.click(screen.getByRole('button', { name: 'Зберегти строк' }));
+    expect(await screen.findByText('Питання «Схоже, ви вийшли»: 45 с')).toBeInTheDocument();
+    expect(last()).toEqual({ value: { session: { maxRideSec: 7200, alightHoldSec: 45 } } });
+    await user.clear(field);
+    await user.type(field, '0');
+    await user.click(screen.getByRole('button', { name: 'Зберегти строк' }));
+    expect(await screen.findByText('Без питання: вихід завершує поїздку одразу')).toBeInTheDocument();
+    expect(last()).toEqual({ value: { session: { maxRideSec: 7200, alightHoldSec: 0 } } });
+  });
+
+  it('сервер без строку «Схоже, ви вийшли» — поля немає', async () => {
+    renderSection();
+    expect(await screen.findByText('Поїздки вимкнено')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /Скільки секунд чекати відповіді/ })).toBeNull();
+  });
+
   it('правила: рівні з третього форма не губить; денний ліміт — у межах сервера (до 50)', async () => {
     const tiers3 = [{ minStops: 3, points: 1 }, { minStops: 6, points: 2 }, { minStops: 10, points: 4 }];
     server.use(http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(settingsView({ reward: { ...reward, tiers: tiers3 } }, { reward: { tiers: tiers3 } }))));

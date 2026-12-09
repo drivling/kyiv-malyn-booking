@@ -172,6 +172,23 @@ export function budgetText(budget: { used: number; limit: number | null }): stri
 }
 
 /** Поле правил: ціле в межах; порожнє — `null`, якщо межа необовʼязкова; інакше — `undefined` (помилка) */
+/** Межі строку «Схоже, ви вийшли», с — ті самі, що на сервері (backend rides/config.ts `SESSION_LIMITS.alightHoldSec`) */
+export const ALIGHT_HOLD_MAX_SEC = 900;
+
+/**
+ * Строк питання «Схоже, ви вийшли» з поля адмінки: ціле число секунд 0…900 (0 — вихід завершує поїздку одразу, без
+ * питання); інакше — текст помилки.
+ */
+export function alightHoldValue(raw: string): { sec: number } | { error: string } {
+  const sec = ruleInt(raw, 0, ALIGHT_HOLD_MAX_SEC);
+  return sec == null ? { error: `Строк — ціле число секунд від 0 до ${ALIGHT_HOLD_MAX_SEC}` } : { sec };
+}
+
+/** Що сказати після збереження строку */
+export function alightHoldSaved(sec: number): string {
+  return sec ? `Питання «Схоже, ви вийшли»: ${sec} с` : 'Без питання: вихід завершує поїздку одразу';
+}
+
 export function ruleInt(raw: string, min: number, max: number, nullable = false): number | null | undefined {
   const t = raw.trim();
   if (!t) return nullable ? null : undefined;
