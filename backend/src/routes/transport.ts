@@ -24,6 +24,7 @@ import {
   stickerScanStats,
 } from '../sticker-scans';
 import { isStickerWallKey, stickerWallKey, stickerWallSnapshot } from '../sticker-wall';
+import { markHundredth } from '../passenger-hundredth';
 import { peopleWallSnapshot, personSummary, recordPersonReturn, recordPersonScan, stickerPeopleStats, type PassengerSummary } from '../sticker-people';
 import { arrivalReportStats, buildArrivalRow, parseArrivalReport, parseReportDays } from '../arrival-reports';
 import { GTFS_ZIP_FILENAME, createGtfsFeedProvider, isGtfsFeedFile } from '../gtfs-feed';
@@ -450,6 +451,12 @@ export function createTransportRouter(deps: {
       const repeat = hop || isRepeatScan(`${cityCode}|${clientKey(req.headers, req.ip)}|${scan.stopId}|${scan.side}`);
       if (!repeat) await prisma.stickerScan.create({ data: { ...scan, cityCode } });
       const p = await person();
+      // новенький № 100, 200 … — мітка в базі людей (не ламає скан)
+      if (p?.isNew && scan.clientId) {
+        await markHundredth(prisma, { cityCode, clientId: scan.clientId, number: p.number, stopId: scan.stopId, at: new Date(at) }).catch((e) =>
+          console.error('[POST /transport/sticker-scans] hundredth', e),
+        );
+      }
       res.status(repeat ? 200 : 201).json({ ok: true, counted: !repeat, ...(hop ? { hop: true } : {}), ...(p ? { person: p } : {}) });
     } catch (e) {
       console.error('[POST /transport/sticker-scans]', e);
@@ -476,7 +483,8 @@ export function createTransportRouter(deps: {
       }
       await prisma.stickerReturn.create({ data: { ...ret, cityCode: city.cityCode } });
       try {
-        await recordPersonReturn(prisma, { cityCode: city.cityCode, clientId: ret.clientId, stopId: ret.stopId, side: ret.side });
+        const born = await recordPersonReturn(prisma, { cityCode: city.cityCode, clientId: ret.clientId, stopId: ret.stopId, side: ret.side });
+        if (born) await markHundredth(prisma, { cityCode: city.cityCode, clientId: ret.clientId, number: born.number, stopId: ret.stopId, at: now() });
       } catch (e) {
         console.error('[POST /transport/sticker-returns] person', e);
       }

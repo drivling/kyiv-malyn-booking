@@ -13,6 +13,7 @@ const transport_revisions_1 = require("../transport-revisions");
 const transport_segments_1 = require("../transport-segments");
 const sticker_scans_1 = require("../sticker-scans");
 const sticker_wall_1 = require("../sticker-wall");
+const passenger_hundredth_1 = require("../passenger-hundredth");
 const sticker_people_1 = require("../sticker-people");
 const arrival_reports_1 = require("../arrival-reports");
 const gtfs_feed_1 = require("../gtfs-feed");
@@ -430,6 +431,10 @@ function createTransportRouter(deps) {
             if (!repeat)
                 await prisma.stickerScan.create({ data: { ...scan, cityCode } });
             const p = await person();
+            // новенький № 100, 200 … — мітка в базі людей (не ламає скан)
+            if (p?.isNew && scan.clientId) {
+                await (0, passenger_hundredth_1.markHundredth)(prisma, { cityCode, clientId: scan.clientId, number: p.number, stopId: scan.stopId, at: new Date(at) }).catch((e) => console.error('[POST /transport/sticker-scans] hundredth', e));
+            }
             res.status(repeat ? 200 : 201).json({ ok: true, counted: !repeat, ...(hop ? { hop: true } : {}), ...(p ? { person: p } : {}) });
         }
         catch (e) {
@@ -457,7 +462,9 @@ function createTransportRouter(deps) {
             }
             await prisma.stickerReturn.create({ data: { ...ret, cityCode: city.cityCode } });
             try {
-                await (0, sticker_people_1.recordPersonReturn)(prisma, { cityCode: city.cityCode, clientId: ret.clientId, stopId: ret.stopId, side: ret.side });
+                const born = await (0, sticker_people_1.recordPersonReturn)(prisma, { cityCode: city.cityCode, clientId: ret.clientId, stopId: ret.stopId, side: ret.side });
+                if (born)
+                    await (0, passenger_hundredth_1.markHundredth)(prisma, { cityCode: city.cityCode, clientId: ret.clientId, number: born.number, stopId: ret.stopId, at: now() });
             }
             catch (e) {
                 console.error('[POST /transport/sticker-returns] person', e);

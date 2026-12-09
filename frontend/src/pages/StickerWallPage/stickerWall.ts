@@ -110,7 +110,7 @@ export function recentHours(hourly: number[], hour: number, count = 8): { hour: 
 
 /**
  * `newcomer` — новий пасажир: уперше відсканував наклейку й досмотрів тизер «Доведе» (тизер — раз на браузер);
- * у відліку до тисячі (№ 981–1000) — щойно людина зʼявилась, без тизера (freshCountdownPeople);
+ * у відліку до тисячі (№ 981–1000) і кожен сотий (№ 100, 200 …) — щойно людина зʼявилась, без тизера (freshCountdownPeople);
  * `ticket` — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон;
  * `ride` — поїздку «Маячка» зараховано (backend rides/wall.ts)
  */
@@ -224,8 +224,26 @@ export function passengerCountdown(n: number | null | undefined): { from: number
   return goal - n < COUNTDOWN_LAST ? { from: n - 1, to: n, goal, left: goal - n } : null;
 }
 
-/** Заголовок святкування новенького: на рубежі — «Сотий пасажир!», інакше — «Новий пасажир № 37!» */
+/** Кожен сотий пасажир (№ 100, 200 …) — стіна святкує його за появою в «Людях», як і відлік до тисячі */
+export const isHundredthPassenger = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0 && n % 100 === 0;
+
+/** Святкувати за появою людини у знімку «Людей», не чекаючи досмотреного тизера: відлік до тисячі й кожен сотий */
+export const celebratedOnAppearance = (n: number | null | undefined): boolean => !!passengerCountdown(n) || isHundredthPassenger(n);
+
+/**
+ * Команда вечірки сотого (backend passenger-hundredth.ts `partyTeam`): сотні наступної тисячі після першої — № 1100 …
+ * 2000, десятеро; далі 2100 … 3000. До 1000 включно — без команди.
+ */
+export function partyTeam(n: number | null | undefined): { from: number; to: number; place: number; size: number } | null {
+  if (!isHundredthPassenger(n) || n <= 1000) return null;
+  const to = Math.ceil(n / 1000) * 1000;
+  const from = to - 900;
+  return { from, to, place: (n - from) / 100 + 1, size: 10 };
+}
+
+/** Заголовок святкування новенького: на рубежі — «Сотий пасажир!», кожен сотий — «1100-й пасажир!», інакше — «Новий пасажир № 37!» */
 export function newcomerHeadline(passenger: number | null | undefined): { headline: string; milestone: boolean } {
+  if (isHundredthPassenger(passenger) && !PASSENGER_ORDINALS[passenger]) return { headline: `${passenger}-й пасажир!`, milestone: true };
   if (passenger && PASSENGER_MILESTONES.includes(passenger)) {
     return { headline: PASSENGER_ORDINALS[passenger] ? `${PASSENGER_ORDINALS[passenger]} пасажир!` : `Пасажир № ${passenger}!`, milestone: true };
   }
@@ -399,7 +417,7 @@ export function freshCountdownPeople(seenTotal: number | null, people: PeopleWal
   const byNumber = new Map<number, WallPerson>(people.people.map((p) => [p.number, p]));
   const fresh: CountdownPerson[] = [];
   for (let n = seenTotal + 1; n <= people.total; n += 1) {
-    if (passengerCountdown(n)) fresh.push({ number: n, stopId: byNumber.get(n)?.firstStopId ?? null });
+    if (celebratedOnAppearance(n)) fresh.push({ number: n, stopId: byNumber.get(n)?.firstStopId ?? null });
   }
   return { fresh: fresh.slice(-(MAX_NEWCOMERS + 1)), total: Math.max(seenTotal, people.total) };
 }
@@ -431,7 +449,7 @@ export function buildCountdownCelebrations(fresh: CountdownPerson[], people: Peo
  * (freshCountdownPeople) — тизер того самого пасажира вдруге табло не перегортає
  */
 export function withoutCountdownViews(fresh: AdView[], peopleKnown: boolean): AdView[] {
-  return peopleKnown ? fresh.filter((v) => !passengerCountdown(v.number)) : fresh;
+  return peopleKnown ? fresh.filter((v) => !celebratedOnAppearance(v.number)) : fresh;
 }
 
 /** Колір святкування «квиток» — блакитна крапка «Доведе.» */

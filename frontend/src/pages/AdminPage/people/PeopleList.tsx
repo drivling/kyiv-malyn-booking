@@ -1,7 +1,7 @@
 import React from 'react';
 import type { PeopleList as PeopleListData } from '@/types';
 import { EmptyState } from '../kit';
-import { agoLabel, cityLabel, kindLabel, kyivDateTime, peopleCount, phoneText, placeLabel, sourceLabel, sourceShort, type PeopleSort } from './peopleText';
+import { agoLabel, cityLabel, kindLabel, kyivDateTime, passengerNoText, peopleCount, phoneText, placeLabel, sourceLabel, sourceShort, type PeopleSort } from './peopleText';
 
 const SORT_OPTIONS: Array<{ value: PeopleSort; label: string }> = [
   { value: 'last', label: 'Остання подія' },
@@ -97,6 +97,11 @@ export const PeopleList: React.FC<{
                   >
                     #{r.id}
                   </button>
+                  {r.passengers?.length ? (
+                    <span className="people-cell-sub" title="Номер пасажира транспорту в місті (порядок появи з наклейок)">
+                      пасажир {passengerNoText(r.passengers, showCity)}
+                    </span>
+                  ) : null}
                 </td>
                 <td data-label="Перший візит">
                   <strong>{kyivDateTime(r.firstSeenAt)}</strong>

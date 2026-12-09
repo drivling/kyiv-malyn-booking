@@ -5,6 +5,7 @@ import type { PeopleCard } from '@/types';
 import {
   agoLabel,
   cityLabel,
+  passengerNoText,
   groupByKyivDay,
   kindLabel,
   kyivDateTime,
@@ -156,6 +157,12 @@ export const PersonDrawer: React.FC<{ id: number; onClose: () => void }> = ({ id
                     </>
                   ) : null}
                 </dd>
+                {card.passengers?.length ? (
+                  <>
+                    <dt>Пасажир транспорту</dt>
+                    <dd>{passengerNoText(card.passengers, true)}</dd>
+                  </>
+                ) : null}
                 <dt>Міста</dt>
                 <dd>{card.cities.map(cityLabel).join(', ') || '—'}</dd>
                 {devices.length ? (

@@ -200,3 +200,15 @@ describe('peopleText', () => {
     expect([1, 3, 12].map(hashedPhonesCount)).toEqual(['1 хешований номер', '3 хешовані номери', '12 хешованих номерів']);
   });
 });
+
+describe('сотий пасажир і номер пасажира транспорту', () => {
+  it('подія «Сотий пасажир» словами, номер пасажира — з містом, коли треба', async () => {
+    const { detailText, kindLabel, passengerNoText } = await import('./peopleText');
+    expect(kindLabel('passenger_hundredth')).toBe('Сотий пасажир');
+    expect(detailText({ passenger: 1300, team: '1100–2000', teamPlace: 3 }, 'passenger_hundredth')).toBe('пасажир № 1300 · команда вечірки 1100–2000 · 3-й з 10');
+    expect(passengerNoText([{ city: 'Malyn', number: 1100 }])).toBe('№ 1100');
+    expect(passengerNoText([{ city: 'Malyn', number: 1100 }], true)).toBe('№ 1100 Малин');
+    expect(passengerNoText([{ city: 'Korosten', number: 40 }, { city: 'Malyn', number: 1100 }])).toBe('№ 40 Коростень · № 1100 Малин');
+    expect(passengerNoText([])).toBe('');
+  });
+});

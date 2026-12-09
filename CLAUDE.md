@@ -866,6 +866,12 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
+  **Every hundredth passenger** (№ 100, 200 … of a city; `Docs/stop-stickers.md`, «Кожен сотий»): the wall celebrates on
+  appearance (`celebratedOnAppearance`), the server writes people event `passenger_hundredth` when the person appears
+  (`backend/src/passenger-hundredth.ts`), the browser sends Meta `HundredthPassenger` + GA4 `transport_passenger_hundredth`
+  once (`LocalTransportPage/hundredthPassenger.ts`); party team = № 1100…2000 (`partyTeam`, copy on both sides).
+  In «Люди» the person id is shared by the site and venues; the transport passenger number per city is `passengers`
+  (list, card, search «№1100»), and filter `both=yes` = people both on the site and in LiveShop venues.
 - «Маячок» (passenger rides with GPS; **phases 1–6 built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin, the public board from rides behind two switches, and the launch kit — live-phone checklist `Docs/transport-rides-smoke.md`, Facebook post `Docs/rides-facebook-post.md` (publish only once participation and the /about texts exist), a counted ride celebrated on the sticker wall — for the owner and tester phones only, everything switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the

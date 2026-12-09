@@ -34,6 +34,7 @@ import {
   freshRides,
   newcomerHeadline,
   passengerCountdown,
+  isHundredthPassenger,
   isNightHour,
   isQuietHour,
   loadWallSettings,
@@ -67,6 +68,8 @@ const SOUND_BY_KIND: Record<Celebration['kind'], WallSound> = {
 function soundOf(c: Celebration): WallSound {
   const countdown = c.kind === 'newcomer' ? passengerCountdown(c.passenger) : null;
   if (countdown) return countdown.left === 0 ? 'thousand' : 'countdown';
+  // кожен сотий — мелодія рубежу
+  if (c.kind === 'newcomer' && isHundredthPassenger(c.passenger)) return 'milestone';
   return SOUND_BY_KIND[c.kind];
 }
 const CONTROLS_MS = 8_000;
@@ -436,6 +439,9 @@ export function StickerWallPage({
           </button>
           <button type="button" onClick={() => testCelebration('newcomer', 1000)}>
             🎉 № 1000
+          </button>
+          <button type="button" onClick={() => testCelebration('newcomer', 1100)}>
+            🥳 № 1100
           </button>
           <button type="button" onClick={() => testCelebration('ticket')}>
             🎫 Квиток «Доведе»

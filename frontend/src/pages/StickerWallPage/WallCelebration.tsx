@@ -3,7 +3,7 @@ import { WallBadges } from './WallBadges';
 import { WallFlapCounter } from './WallFlapCounter';
 import { WallRideTalon } from './WallRideTalon';
 import { WallTalon } from './WallTalon';
-import { newcomerHeadline, passengerCountdown, plural, schemePalette, seeded, textOn, type Celebration, type WallRide, type WallTicket } from './stickerWall';
+import { newcomerHeadline, partyTeam, passengerCountdown, plural, schemePalette, seeded, textOn, type Celebration, type WallRide, type WallTicket } from './stickerWall';
 
 const PIECES = 30;
 /** Тизер «Крапка»: біле тло, блакитна крапка, темно-бірюзовий текст (video/src/brand/tokens.ts, сторінка /dovede) */
@@ -130,6 +130,8 @@ export function WallCelebration({ celebration: c }: { celebration: Celebration }
 
 function WallCeleBody({ c, newcomer }: { c: Celebration; newcomer: boolean }) {
   const countdown = newcomer ? passengerCountdown(c.passenger) : null;
+  // кожен сотий після тисячі — у команді вечірки (1100–2000: десятеро)
+  const team = newcomer ? partyTeam(c.passenger) : null;
   const newToday = (
     <>
       нових сьогодні <b>{c.newToday ?? c.added}</b>
@@ -157,13 +159,18 @@ function WallCeleBody({ c, newcomer }: { c: Celebration; newcomer: boolean }) {
         {countdown ? (
           countdown.left === 0 ? (
             <>
-              {countdown.goal === 1000 ? 'тисяча людей прийшли з наклейок' : `${countdown.goal} людей прийшли з наклейок`} · {newToday}
+              {countdown.goal === 1000 ? 'тисяча людей прийшли з наклейок' : `${countdown.goal} людей прийшли з наклейок`}
+              {team ? <> · у команді вечірки {team.from}–{team.to}: <b>{team.place}</b> з {team.size}</> : null} · {newToday}
             </>
           ) : (
             <>
               {countdown.goal === 1000 ? 'до тисячі' : `до № ${countdown.goal}`} — ще <b>{countdown.left}</b> · {newToday}
             </>
           )
+        ) : team ? (
+          <>
+            у команді вечірки {team.from}–{team.to}: <b>{team.place}</b> з {team.size} · {newToday}
+          </>
         ) : newcomer ? (
           <>
             {c.stopId ? 'уперше тут — досмотрів тизер «Доведе»' : 'досмотріли тизер «Доведе»'} · нових сьогодні{' '}
