@@ -33,6 +33,8 @@ exports.createTransportRidesRouter = createTransportRidesRouter;
  *   тим, що воно показує (чи показало б) із позначок «Факт прибуття» (`transport-live.ts`), і які перемикачі ввімкнено.
  * - GET /admin/transport/rides/accuracy?city=&days= (1–90, типово 30) — звіт точності (`rides/accuracy.ts`).
  * - GET /admin/transport/rides/findings?city=&days= (7–180, типово 56) — знахідки графіка (`rides/findings.ts`).
+ * - GET /transport/sticker-wall/rides?key=&city= — сьогоднішні поїздки для стіни наклейок (`rides/wall.ts`): ключ стіни
+ *   (HMAC від ADMIN_PASSWORD, лише читання), без людей, браузерів і координат.
  *
  * Адмін, фаза 4 (бали):
  * - GET  /admin/transport/rides/rewards?city= — люди з балансом, виплати (спершу ті, що чекають), останні нарахування.
@@ -55,6 +57,8 @@ const findings_1 = require("../rides/findings");
 const public_live_1 = require("../rides/public-live");
 const local_transport_1 = require("../local-transport");
 const kyiv_time_1 = require("../kyiv-time");
+const sticker_wall_1 = require("../sticker-wall");
+const wall_1 = require("../rides/wall");
 const transport_live_1 = require("../transport-live");
 const transport_live_settings_1 = require("../transport-live-settings");
 /** `?days=`: ціле в межах; немає — типове; інше — null (400) */
@@ -101,6 +105,27 @@ function createTransportRidesRouter(deps) {
         const reward = ride.status === 'active' ? null : await rides.rewards.viewOf(ride.cityCode, ride.id, cfg);
         return (0, session_1.rideView)(ride, cfg, reward);
     }
+    /** Стіна наклейок (фаза 6): сьогоднішні поїздки міста — стіна святкує кожну зараховану */
+    r.get('/transport/sticker-wall/rides', async (req, res) => {
+        res.set({ 'Cache-Control': 'no-store' });
+        if (!deps.adminPassword || !(0, sticker_wall_1.isStickerWallKey)(req.query.key, deps.adminPassword)) {
+            res.status(403).json({ error: 'Invalid wall key' });
+            return;
+        }
+        const cityCode = (0, transport_city_1.parseTransportCity)(req.query.city);
+        if (!cityCode) {
+            res.status(404).json({ error: 'Unknown city' });
+            return;
+        }
+        try {
+            const cfg = await settings.get();
+            res.json(await (0, wall_1.rideWallSnapshot)(prisma, { cityCode, minStops: cfg.reward.tiers[0]?.minStops ?? 1, now: now() }));
+        }
+        catch (e) {
+            console.error('[GET /transport/sticker-wall/rides]', e instanceof Error ? e.message : e);
+            res.status(500).json({ error: 'Failed to load rides for the wall' });
+        }
+    });
     r.get('/transport/rides/config', async (req, res) => {
         try {
             const city = await (0, transport_city_1.resolveTransportCity)(prisma, req, req.query.city);

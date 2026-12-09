@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
-import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, RideWallSnapshot, StickerWallSnapshot } from '@/types';
 import { STICKER_DATASET } from '@/pages/AdminPage/stopSticker/stickerTestDataset';
 import { StickerWallPage } from './StickerWallPage';
 
@@ -235,6 +235,44 @@ describe('StickerWallPage', () => {
     expect(cele).toHaveTextContent('щасливий');
     expect(cele).toHaveTextContent('досмотрів ролик · iPhone · гість із паролем · пасажир № 7 з наклейок · квитків сьогодні 1');
     expect(cele.querySelectorAll('.wall-talon-hole')).toHaveLength(3);
+  });
+
+  it('«Маячок»: поїздку зараховано після старту — святкування з талоном поїздки, «посадка → вихід» і балами', async () => {
+    const user = userEvent.setup();
+    const counted: RideWallSnapshot['counted'] = [];
+    let asked = '';
+    server.use(
+      http.get(`${TEST_API_URL}/transport/sticker-wall/rides`, ({ request }) => {
+        asked = new URL(request.url).search;
+        const snap: RideWallSnapshot = { day: '2026-12-09', minStops: 3, today: { started: 2, riding: 1, counted: counted.length }, counted };
+        return HttpResponse.json(snap);
+      })
+    );
+    renderWall('/admin/wall?key=k123');
+    await screen.findByTestId('wall-total');
+    await user.click(screen.getByRole('button', { name: 'Почати' }));
+    counted.push({ id: 41, routeId: '3', routeNo: '3', fromStopId: 'st_0015', toStopId: 'st_0019', stops: 7, points: 2, endedAt: new Date().toISOString() });
+    const cele = await screen.findByRole('status', {}, { timeout: 3000 });
+    expect(asked).toContain('key=k123');
+    expect(cele).toHaveTextContent('Перша поїздка з Маячком сьогодні!');
+    expect(cele).toHaveTextContent('Залізничний вокзал');
+    expect(cele).toHaveTextContent('Талон поїздки');
+    expect(cele).toHaveTextContent('зараховано');
+    expect(cele).toHaveTextContent('7 зупинок · +2 бали · поїздок сьогодні 1 · зараз їдуть 1');
+    expect(cele.querySelectorAll('.wall-ride-hole')).toHaveLength(7);
+  });
+
+  it('«📡 Маячок» у налаштуваннях — перевірка святкування поїздки маршрутом найпопулярнішої зупинки', async () => {
+    const user = userEvent.setup();
+    renderWall('/admin/wall?key=k123');
+    await screen.findByTestId('wall-total');
+    await user.click(screen.getByRole('button', { name: 'Почати' }));
+    await user.click(screen.getByTestId('wall-total'));
+    await user.click(within(screen.getByRole('group', { name: 'Налаштування віджета' })).getByRole('button', { name: /Маячок/ }));
+    const cele = await screen.findByRole('status');
+    expect(cele).toHaveTextContent('(перевірка)');
+    expect(cele).toHaveTextContent('Талон поїздки');
+    expect(cele).toHaveTextContent('6 зупинок · +2 бали');
   });
 
   it('вкладки перемикаються по колу без кінця; після ручного вибору смужка йде стільки, скільки тримається вкладка', async () => {

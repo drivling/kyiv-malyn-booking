@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, RideWallRide, RideWallSnapshot, StickerWallSnapshot } from '@/types';
 import {
   adWhen,
   agoLabel,
   buildCelebrations,
   buildCountdownCelebrations,
   buildNewcomerCelebrations,
+  buildRideCelebrations,
   buildTicketCelebrations,
   chooseTabRotation,
   firstTabRotation,
   freshCountdownPeople,
   freshNewcomers,
+  freshRides,
   freshTickets,
   newcomerHeadline,
   peopleSearchHref,
@@ -415,6 +417,55 @@ describe('квиток «Доведе» — ролик на /dovede і прок�
     expect(five[3]).toMatchObject({ kind: 'ticket', headline: 'Ще +2 квитки' });
     expect(five[0].headline).toBe('Квиток прокомпостовано!');
     expect(buildTicketCelebrations([], ads([]))).toEqual([]);
+  });
+});
+
+describe('«Маячок»: зараховані поїздки на стіні', () => {
+  const ride = (id: number, extra: Partial<RideWallRide> = {}): RideWallRide => ({
+    id,
+    routeId: '3',
+    routeNo: '3',
+    fromStopId: 'st_0015',
+    toStopId: 'st_0019',
+    stops: 7,
+    points: 2,
+    endedAt: '2026-12-09T09:00:00Z',
+    ...extra,
+  });
+  const rides = (counted: RideWallRide[], today = counted.length): RideWallSnapshot => ({
+    day: '2026-12-09',
+    minStops: 3,
+    today: { started: today + 1, riding: 1, counted: today },
+    counted,
+  });
+
+  it('перший знімок — точка відліку; далі — лише поїздки, яких стіна ще не бачила', () => {
+    const first = freshRides(null, rides([ride(1)]));
+    expect(first.fresh).toEqual([]);
+    const next = freshRides(first.seen, rides([ride(1), ride(2), ride(3)]));
+    expect(next.fresh.map((r) => r.id)).toEqual([2, 3]);
+    expect(freshRides(next.seen, rides([ride(2), ride(3)])).fresh).toEqual([]);
+  });
+
+  it('святкування: колір лінії, «посадка → вихід», перша за добу — свій заголовок; без назв зупинок — номер маршруту', () => {
+    const fresh = [ride(1), ride(2, { toStopId: null, points: null, stops: 4 })];
+    const out = buildRideCelebrations(fresh, rides(fresh), dir);
+    expect(out.map((c) => [c.kind, c.headline, c.name, c.ride?.today, c.ride?.points])).toEqual([
+      ['ride', 'Перша поїздка з Маячком сьогодні!', 'з-д «Прожектор» → Залізничний вокзал', 1, 2],
+      ['ride', 'Поїздку з Маячком зараховано!', 'Маршрут №3', 2, null],
+    ]);
+    expect(out[0]).toMatchObject({ stopId: null, ride: { routeId: '3', routeNo: '3', stops: 7, minStops: 3, riding: 1 } });
+    expect(out[0].color).toMatch(/^#/);
+    expect(out[0].lines).toEqual([{ routeId: '3', color: out[0].color }]);
+  });
+
+  it('більше чотирьох нових — три й «Ще +N поїздок»; порожньо — нічого', () => {
+    const many = [1, 2, 3, 4, 5].map((id) => ride(id));
+    const out = buildRideCelebrations(many, rides(many, 8), dir);
+    expect(out).toHaveLength(4);
+    expect(out[0].headline).toBe('Поїздку з Маячком зараховано!');
+    expect(out[3]).toMatchObject({ kind: 'ride', headline: 'Ще +2 поїздки з Маячком', added: 2, ride: { today: 8 } });
+    expect(buildRideCelebrations([], rides([]), dir)).toEqual([]);
   });
 });
 

@@ -10,7 +10,8 @@ import {
 import { apiClient } from '@/api/client';
 import { usePageSeo } from '@/hooks';
 import type { TransportDataset } from '@/api/transportDataset';
-import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, RideWallSnapshot, StickerWallSnapshot } from '@/types';
+import { routeNo } from '@/utils/routeNames';
 import { WallBoard } from './WallBoard';
 import { WallCelebration } from './WallCelebration';
 import {
@@ -26,9 +27,11 @@ import {
   buildCountdownCelebrations,
   buildNewcomerCelebrations,
   buildTicketCelebrations,
+  buildRideCelebrations,
   freshCountdownPeople,
   freshNewcomers,
   freshTickets,
+  freshRides,
   newcomerHeadline,
   passengerCountdown,
   isNightHour,
@@ -58,6 +61,7 @@ const SOUND_BY_KIND: Record<Celebration['kind'], WallSound> = {
   summary: 'scan',
   newcomer: 'newcomer',
   ticket: 'ticket',
+  ride: 'ride',
 };
 /** Звук святкування: новенький № 981–1000 — з «клац» табло-лічильника, тисячний — з переносом і мелодією рубежу */
 function soundOf(c: Celebration): WallSound {
@@ -116,6 +120,10 @@ export function StickerWallPage({
   // досмотрені тизери, які стіна вже бачила (null — ще жодного знімка «Реклами»)
   const seenNewcomers = useRef<Set<string> | null>(null);
   const seenTickets = useRef<Set<string> | null>(null);
+  // зараховані поїздки «Маячка», які стіна вже бачила (null — ще жодного знімка поїздок)
+  const seenRides = useRef<Set<number> | null>(null);
+  // зарахованих поїздок сьогодні — для перевірки святкування
+  const ridesToday = useRef(0);
   // скільки людей стіна вже бачила у знімку «Людей» (null — ще жодного): відлік до тисячі
   const seenPeople = useRef<number | null>(null);
   const day = useRef<string | null>(null);
@@ -178,6 +186,7 @@ export function StickerWallPage({
     // реклама й люди — окремими запитами паралельно: їхній збій не заважає стіні
     const adsRequest = apiClient.getAdWall(key, city).catch(() => null);
     const peopleRequest = apiClient.getPeopleWall(key, city).catch(() => null);
+    const ridesRequest = apiClient.getRideWall(key, city).catch(() => null);
     let scans: Celebration[] = [];
     try {
       const snap = await apiClient.getStickerWall(key, cursor.current ?? 0, city);
@@ -200,7 +209,7 @@ export function StickerWallPage({
     // Квитки — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон
     let newcomers: Celebration[] = [];
     let tickets: Celebration[] = [];
-    const [ads, peopleSnap] = await Promise.all([adsRequest, peopleRequest]);
+    const [ads, peopleSnap, ridesSnap] = await Promise.all([adsRequest, peopleRequest, ridesRequest]);
     if (!mounted.current) return;
     // відлік до тисячі (№ 981–1000) — за появою людини, тизера не чекаємо: тисячний може його й не досмотріти
     let countdown: Celebration[] = [];
@@ -221,7 +230,15 @@ export function StickerWallPage({
         tickets = buildTicketCelebrations(punched.fresh, ads);
       }
     }
-    const items = [...withNewcomers(scans, [...countdown, ...newcomers]), ...tickets];
+    // «Маячок»: поїздку зараховано
+    let rides: Celebration[] = [];
+    if (ridesSnap) {
+      const found = freshRides(seenRides.current, ridesSnap);
+      seenRides.current = found.seen;
+      ridesToday.current = ridesSnap.today.counted;
+      if (startedRef.current) rides = buildRideCelebrations(found.fresh, ridesSnap, dirRef.current);
+    }
+    const items = [...withNewcomers(scans, [...countdown, ...newcomers]), ...tickets, ...rides];
     if (items.length) setQueue((q) => [...q, ...items]);
   }, [key, city]);
 
@@ -305,7 +322,18 @@ export function StickerWallPage({
     saveWallSettings(next);
   };
 
-  const testCelebration = (kind: 'scan' | 'newcomer' | 'ticket', number?: number) => {
+  const testCelebration = (kind: 'scan' | 'newcomer' | 'ticket' | 'ride', number?: number) => {
+    if (kind === 'ride') {
+      // поїздка «Маячка» маршрутом найпопулярнішої сьогодні зупинки, звідти — 6 зупинок, 2 бали
+      const top = topStops(stops, 1)[0];
+      const routeId = top?.lines[0]?.routeId ?? dataset?.routes[0]?.id ?? '1';
+      const snap: RideWallSnapshot = { day: '', minStops: 3, today: { started: 1, riding: 0, counted: ridesToday.current + 1 }, counted: [] };
+      const ride = { id: -Date.now(), routeId, routeNo: routeNo(routeId), fromStopId: top?.stopId ?? null, toStopId: null, stops: 6, points: 2, endedAt: new Date().toISOString() };
+      const [c] = buildRideCelebrations([ride], snap, dir);
+      setQueue((q) => [...q, { ...c, key: `test-${Date.now()}`, headline: `${c.headline} (перевірка)` }]);
+      setControls(false);
+      return;
+    }
     if (kind === 'ticket') {
       const key = `test-${Date.now()}`;
       const today = (ads?.dovede.today.punched ?? 0) + 1;
@@ -411,6 +439,9 @@ export function StickerWallPage({
           </button>
           <button type="button" onClick={() => testCelebration('ticket')}>
             🎫 Квиток «Доведе»
+          </button>
+          <button type="button" onClick={() => testCelebration('ride')}>
+            📡 Маячок
           </button>
           <button type="button" onClick={() => void enterWallFullscreen()}>
             ⛶ На весь екран

@@ -7,9 +7,10 @@
  * `newcomer` — відлуння тизера «Крапка»: три «тук» (крапка підскакує) і «дзинь»;
  * `ticket` — компостер, як на /dovede (DovedePage/intro/punchSound.ts): «клац», штамп «тук», тоді «дзинь»;
  * `countdown` — новенький № 981–1000: «тук» на табло-лічильнику, «клац» пластинки (1,13 с), «дзинь»;
- * `thousand` — тисячний: «тук», чотири «клац» переносу (WallFlapCounter.tsx), тоді мелодія рубежу
+ * `thousand` — тисячний: «тук», чотири «клац» переносу (WallFlapCounter.tsx), тоді мелодія рубежу;
+ * `ride` — поїздку «Маячка» зараховано: три «пік» маячка, компостер пробиває зупинки, штамп «тук», тоді «дзинь»
  */
-export type WallSound = 'hello' | 'scan' | 'milestone' | 'record' | 'newcomer' | 'ticket' | 'countdown' | 'thousand';
+export type WallSound = 'hello' | 'scan' | 'milestone' | 'record' | 'newcomer' | 'ticket' | 'countdown' | 'thousand' | 'ride';
 
 type Ctx = AudioContext;
 let ctx: Ctx | null = null;
@@ -125,6 +126,13 @@ const HITS: Partial<Record<WallSound, Array<[(start: number) => void, number]>>>
     [clack, 1.04],
     [(at) => thump(at, 110, 45, 0.9, 0.16), 1.27],
   ],
+  // талон поїздки (WallRideTalon): дірки на зупинках 0,75–1,25 с — тихе «тук-тук-тук», штамп на 1,45 с
+  ride: [
+    [(at) => thump(at, 320, 140, 0.35, 0.05), 0.75],
+    [(at) => thump(at, 320, 140, 0.35, 0.05), 1.0],
+    [(at) => thump(at, 320, 140, 0.35, 0.05), 1.25],
+    [(at) => thump(at, 110, 45, 0.9, 0.16), 1.45],
+  ],
   // пластинки табло-лічильника: третє приземлення крапки — 1,13 с, перенос — кожні 0,13 с (WallFlapCounter.tsx)
   countdown: [[clack, 1.13]],
   thousand: [
@@ -202,6 +210,15 @@ const MELODIES: Record<WallSound, Array<[number, number, number?, number?]>> = {
     [N.G6, 2.42, 2.6],
     [N.B6, 2.42, 2.6],
     [N.D7, 2.42, 2.6],
+  ],
+  // маячок на талоні блимає тричі (0,2 / 0,45 / 0,7 с), «дзинь» — після штампа
+  ride: [
+    [N.D7, 0.2, 0.28, 0.3],
+    [N.D7, 0.45, 0.28, 0.25],
+    [N.D7, 0.7, 0.28, 0.2],
+    [N.G6, 1.62, 2.6],
+    [N.B6, 1.62, 2.6],
+    [N.D7, 1.62, 2.6],
   ],
   // «дзинь» після штампа
   ticket: [

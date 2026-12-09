@@ -55,6 +55,7 @@ import type {
   PassengerGiftState,
   StickerPeopleStats,
   PeopleWallSnapshot,
+  RideWallSnapshot,
   StickerWallSnapshot,
   AdEventBody,
   AdWallSnapshot,
@@ -1680,6 +1681,11 @@ class ApiClient {
   /** Стіна наклейок, вкладка «Люди» — тим самим ключем стіни, що й GET /transport/sticker-wall */
   async getPeopleWall(key: string, city?: string): Promise<PeopleWallSnapshot> {
     return this.request(`/transport/sticker-wall/people?key=${encodeURIComponent(key)}${cityQuery(city, '&')}`);
+  }
+
+  /** Віджет на стіну: сьогоднішні зараховані поїздки «Маячка» (доступ за ключем посилання) */
+  async getRideWall(key: string, city?: string): Promise<RideWallSnapshot> {
+    return this.request(`/transport/sticker-wall/rides?key=${encodeURIComponent(key)}${cityQuery(city, '&')}`);
   }
 
   /** Віджет на стіну: сьогоднішні відкриття з QR + нові скани з id > after (доступ за ключем посилання) */

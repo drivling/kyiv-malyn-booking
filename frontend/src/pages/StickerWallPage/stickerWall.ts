@@ -4,10 +4,10 @@
  * тихі години й підписи часу за Києвом.
  */
 import type { TransportDataset } from '@/api/transportDataset';
-import type { AdWallSnapshot, PeopleWallSnapshot, StickerWallSnapshot } from '@/types';
+import type { AdWallSnapshot, PeopleWallSnapshot, RideWallRide, RideWallSnapshot, StickerWallSnapshot } from '@/types';
 import { stickerStopCatalog } from '@/pages/AdminPage/stopSticker/scanStats';
 import { brightestLineColor, prettyStopName } from '@/pages/AdminPage/stopSticker/stickerModel';
-import { currentScheme, textColorOn } from '@/pages/LocalTransportPage/routeColors';
+import { currentScheme, routeColor, textColorOn } from '@/pages/LocalTransportPage/routeColors';
 import { luckyTicketNumber, punchCells } from '@/pages/DovedePage/intro/ticket';
 import { TRANSPORT_CITY_PARAM, isDefaultTransportCity } from '@/site/transportCity';
 
@@ -111,9 +111,26 @@ export function recentHours(hourly: number[], hour: number, count = 8): { hour: 
 /**
  * `newcomer` — новий пасажир: уперше відсканував наклейку й досмотрів тизер «Доведе» (тизер — раз на браузер);
  * у відліку до тисячі (№ 981–1000) — щойно людина зʼявилась, без тизера (freshCountdownPeople);
- * `ticket` — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон
+ * `ticket` — на malin.kiev.ua/dovede подивилися ролик і прокомпостували талон;
+ * `ride` — поїздку «Маячка» зараховано (backend rides/wall.ts)
  */
-export type CelebrationKind = 'scan' | 'first' | 'milestone' | 'record' | 'summary' | 'newcomer' | 'ticket';
+export type CelebrationKind = 'scan' | 'first' | 'milestone' | 'record' | 'summary' | 'newcomer' | 'ticket' | 'ride';
+
+/** Талон поїздки для святкування `ride`: маршрут, зараховані зупинки, бали; без людини й без місць, крім зупинок */
+export type WallRide = {
+  routeId: string;
+  /** номер, який бачили люди на мить старту */
+  routeNo: string;
+  stops: number;
+  /** від стількох зупинок поїздку зараховано */
+  minStops: number;
+  /** бали за поїздку; null — без балів (власник без номера, денний ліміт…) */
+  points: number | null;
+  /** зарахованих поїздок сьогодні разом із цією */
+  today: number;
+  /** зараз їдуть із Маячком */
+  riding: number;
+};
 
 /** Талон для святкування `ticket` — як на сайті після ролика; номер і дірки — з id перегляду (стабільні між рендерами) */
 export type WallTicket = {
@@ -153,6 +170,8 @@ export type Celebration = {
   passenger?: number | null;
   /** Лише `ticket` */
   ticket?: WallTicket;
+  /** Лише `ride` */
+  ride?: WallRide;
 };
 
 /** Детерміноване «випадкове» число з рядка — конфеті й талон різні, але стабільні між рендерами */
@@ -465,6 +484,68 @@ export function buildTicketCelebrations(fresh: AdView[], ads: AdWallSnapshot): C
       name: 'Доведе.',
       added: rest,
       ticket: wallTicket(last, { watched: true, device: null, access: null, passenger: null, today }),
+    });
+  }
+  return out;
+}
+
+const MAX_RIDES = 3;
+
+/**
+ * Нові зараховані поїздки «Маячка», яких стіна ще не бачила (старші першими). Перший знімок — лише точка відліку:
+ * стіна, яку щойно відкрили, не святкує ранкових поїздок.
+ */
+export function freshRides(seen: ReadonlySet<number> | null, snap: RideWallSnapshot): { fresh: RideWallRide[]; seen: Set<number> } {
+  const next = new Set(snap.counted.map((r) => r.id));
+  if (!seen) return { fresh: [], seen: next };
+  return { fresh: snap.counted.filter((r) => !seen.has(r.id)), seen: next };
+}
+
+/**
+ * Свято на кожну зараховану поїздку (до трьох; більше — три + «Ще +N поїздок»): екран у кольорі лінії, талон поїздки з
+ * дірками на зупинках і штампом, «посадка → вихід»; перша за київську добу — «Перша поїздка з Маячком сьогодні!»
+ */
+export function buildRideCelebrations(fresh: RideWallRide[], snap: RideWallSnapshot, dir: Map<string, StopInfo>): Celebration[] {
+  if (!fresh.length) return [];
+  const total = Math.max(fresh.length, snap.today.counted);
+  const shown = fresh.length > MAX_RIDES + 1 ? fresh.slice(0, MAX_RIDES) : fresh;
+  const colorOf = (routeId: string) => routeColor(routeId) ?? schemePalette()[0] ?? FALLBACK_COLOR;
+  const stopName = (id: string | null) => (id ? dir.get(id)?.name ?? null : null);
+  const card = (r: RideWallRide, today: number) => {
+    const color = colorOf(r.routeId);
+    return {
+      stopId: null,
+      lines: [{ routeId: r.routeId, color }],
+      color,
+      added: 1,
+      stopToday: 0,
+      rank: 0,
+      totalAfter: 0,
+      ride: { routeId: r.routeId, routeNo: r.routeNo, stops: r.stops, minStops: snap.minStops, points: r.points, today, riding: snap.today.riding },
+    };
+  };
+  const out: Celebration[] = shown.map((r, i) => {
+    const today = Math.max(1, total - (fresh.length - 1 - i));
+    const from = stopName(r.fromStopId);
+    const to = stopName(r.toStopId);
+    return {
+      ...card(r, today),
+      key: `ride-${r.id}`,
+      kind: 'ride',
+      headline: today === 1 ? 'Перша поїздка з Маячком сьогодні!' : 'Поїздку з Маячком зараховано!',
+      name: from && to && from !== to ? `${from} → ${to}` : `Маршрут №${r.routeNo}`,
+    };
+  });
+  const rest = fresh.length - shown.length;
+  if (rest > 0) {
+    const last = fresh[fresh.length - 1];
+    out.push({
+      ...card(last, total),
+      key: `ride-rest-${last.id}`,
+      kind: 'ride',
+      headline: `Ще +${rest} ${plural(rest, ['поїздка', 'поїздки', 'поїздок'])} з Маячком`,
+      name: 'Маячок',
+      added: rest,
     });
   }
   return out;
