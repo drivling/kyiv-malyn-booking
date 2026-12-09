@@ -73,7 +73,7 @@ exports.DEFAULT_SESSION = {
     maxRideSec: 3 * 3600,
     maxFixes: 3000,
     lateBatchSec: 600,
-    alightHoldSec: 120,
+    alightHoldSec: 30,
 };
 exports.RIDE_TESTERS_MAX = 50;
 exports.RIDE_BLOCKED_MAX = 500;

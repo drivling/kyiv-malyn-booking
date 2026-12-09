@@ -245,15 +245,15 @@ describe('RideScreen', () => {
   it('«Схоже, ви вийшли»: питання з зупинкою й строком; «Ні, я ще їду» шле відповідь і повертає «Їдемо»', async () => {
     const riding = view({ phase: 'riding', stopsCounted: 3, line: { key: 'there', direction: 'there' as const, variantId: null }, lastStopId: 'st_c', nextStopId: 'st_d' });
     const resume = { clientRideId: 'ride-0001', clientId: 'visitor-0001', city: 'Malyn', routeId: '2', stopId: 'st_a', startedAt: Date.now(), rideId: 7, secret: 's3cret', view: riding };
-    const alighting = { stopId: 'st_c', at: '2026-12-09T06:19:00.000Z', until: '2026-12-09T06:21:00.000Z' };
+    const alighting = { stopId: 'st_c', at: '2026-12-09T06:19:00.000Z', until: '2026-12-09T06:19:30.000Z' };
     api.sendRidePoints.mockResolvedValue({ ride: { ...riding, alighting } });
     renderScreen({ resume, target: resume });
     await advance(0);
     expect(screen.getByRole('heading', { name: 'Схоже, ви вийшли' })).toBeInTheDocument();
     expect(screen.getByText('Ви вийшли на зупинці?')).toBeInTheDocument();
     expect(screen.getByText('Лікарня')).toBeInTheDocument();
-    // строк — київський час (у грудні UTC+2)
-    expect(screen.getByRole('status')).toHaveTextContent('Інакше поїздка завершиться сама о 08:21.');
+    // строк словами: типові 30 с — «пів хвилини»
+    expect(screen.getByRole('status')).toHaveTextContent('Інакше поїздка завершиться сама за пів хвилини.');
     expect(screen.queryByRole('list', { name: 'Зупинки попереду' })).toBeNull();
 
     api.sendRidePoints.mockResolvedValue({ ride: { ...riding, alighting: null } });

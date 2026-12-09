@@ -11,6 +11,7 @@ import { createApp } from '../create-app';
 import { listenLocal, type LocalServer } from '../http-test-server';
 import { adminAuthToken } from '../middleware/require-admin';
 import { createTransportTestStore, type StoreRow, type TransportTestStore } from '../transport-test-store';
+import { DEFAULT_SESSION } from './config';
 import { RIDE_CONSENT_VERSION, type RideSummary, type RideView } from './session';
 import { createRidesSettings, type RidesSettings } from './settings';
 import { HOLE_GRACE_MS, createRides, rideVehicleId, type Rides, type RidesDeps } from './store';
@@ -478,6 +479,7 @@ describe('поїздка від посадки до виходу', () => {
 });
 
 describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
+  // довгий строк (2 хв), щоб між пакетами було видно саму механіку; типовий строк — окремий тест нижче
   const HOLD = { session: { alightHoldSec: 120 } };
   /**
    * №11 від «st_0043»: на «st_0094» автобус повзе в заторі зі швидкістю пішохода (`crawlM` метрів, 4 км/год; 260 м — майже
@@ -490,6 +492,19 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
     sim.at('there', 'st_0043').wait(180).ride('st_0094').wait(15).walkAlong(crawlM, 4).ride('st_0024').wait(20).walkAway(150, 90);
     return { startAt, fixes: sim.fixes() };
   }
+
+  it('типовий строк — 30 с: питання зʼявляється, і за пів хвилини наступний пакет поїздку завершує', async () => {
+    const w = world({ session: { alightHoldSec: DEFAULT_SESSION.alightHoldSec } });
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    const views = await drive(w, c, ride, t.fixes);
+    const asked = views.find((v) => v.alighting);
+    expect(asked?.alighting?.stopId).toBe('st_0024');
+    expect(Date.parse(asked!.alighting!.until) - Date.parse(asked!.alighting!.at)).toBe(30_000);
+    expect(views[views.length - 1]).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024' });
+  });
 
   it('без утримання затор посеред маршруту обриває поїздку на «st_0094» — тому утримання й є', async () => {
     const w = world();

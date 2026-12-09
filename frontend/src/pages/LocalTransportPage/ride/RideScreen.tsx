@@ -357,7 +357,7 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
               : plate('Далі', 'Їдемо до кінцевої')}
           {alighting ? (
             <p className="ride__ask" role="status">
-              {alightAskText(alighting.until)}
+              {alightAskText(alighting)}
             </p>
           ) : waiting ? (
             <>

@@ -15,17 +15,22 @@ export const DEFAULT_RIDE_RULES: RideRewardRules = {
   payoutUah: 100,
 };
 
-/** «08:21» — мить ISO за київським часом (порожньо, якщо мить не читається) */
-export function kyivHm(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+/** Строк питання словами: «10 с», «пів хвилини», «хвилину», «2 хв» */
+function holdWords(sec: number): string {
+  if (sec < 25) return `${Math.max(1, Math.round(sec))} с`;
+  if (sec <= 45) return 'пів хвилини';
+  if (sec < 90) return 'хвилину';
+  return `${Math.round(sec / 60)} хв`;
 }
 
-/** Пояснення під «Схоже, ви вийшли»: що буде без відповіді (`until` — строк сервера, `view.alighting.until`) */
-export function alightAskText(until: string): string {
-  const at = kyivHm(until);
-  return `Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама${at ? ` о ${at}` : ' за кілька хвилин'}.`;
+/**
+ * Пояснення під «Схоже, ви вийшли»: що буде без відповіді. Строк — `until − at` з відповіді сервера (`view.alighting`),
+ * словами, а не годинником: він короткий (типово 30 с), а годинник телефона може розходитися з серверним.
+ */
+export function alightAskText(alighting: { at: string; until: string }): string {
+  const sec = (Date.parse(alighting.until) - Date.parse(alighting.at)) / 1000;
+  const when = Number.isFinite(sec) && sec > 0 ? `за ${holdWords(sec)}` : 'невдовзі';
+  return `Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама ${when}.`;
 }
 
 /** «1 бал», «2 бали», «5 балів» */

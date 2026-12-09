@@ -199,7 +199,7 @@ describe('rideView', () => {
   it('«схоже, ви вийшли»: активна поїздка, підсумок із виходом — зупинка, мить і строк `alightHoldSec`; завершена — без нього', () => {
     const summary = { v: 1, phase: 'ended', endReason: 'alighted', legs: [], alight: { stopId: 'st_0024', at: NOW } };
     const active = rideView({ ...row, phase: 'riding', summary }, DEFAULT_RIDES_CONFIG);
-    expect(active.alighting).toEqual({ stopId: 'st_0024', at: new Date(NOW).toISOString(), until: new Date(NOW + 120_000).toISOString() });
+    expect(active.alighting).toEqual({ stopId: 'st_0024', at: new Date(NOW).toISOString(), until: new Date(NOW + 30_000).toISOString() });
     expect(active.phase).toBe('riding');
     expect(rideView({ ...row, status: 'ended', phase: 'ended', endReason: 'alighted', summary }, DEFAULT_RIDES_CONFIG).alighting).toBeNull();
     // інша причина в підсумку — питання немає

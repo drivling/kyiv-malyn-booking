@@ -899,7 +899,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   the server for `HOLE_GRACE_MS` (2 min), so the older batch can still close it. A ride the matcher cannot read (plan of
   another `RIDE_PLAN_VERSION` after a deploy — `readRidePlan`, a damaged row, a throwing matcher) ends as `expired` with
   what was already counted; a new plan format = a new version, never a silent change of the old shape.
-  An `alighted` end is held for `session.alightHoldSec` (120 s, `0` = end at once) from the moment the walk confirmed it
+  An `alighted` end is held for `session.alightHoldSec` (30 s — owner, 2026-12-09; `0` = end at once) from the moment the walk confirmed it
   (`RideMatch.alight`, `alightHeld` in `store.ts`): the ride stays `active` / `riding`, the view carries
   `alighting: { stopId, at, until }` and the screen asks «Схоже, ви вийшли» — «Так, завершити поїздку» is the normal end,
   «Ні, я ще їду» goes as `stillRidingAt` in the next batch (`TransportRide.stillRidingAt`, only a later moment is written;

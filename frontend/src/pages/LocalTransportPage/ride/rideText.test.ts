@@ -5,6 +5,7 @@ import { DEFAULT_REWARD } from '../../../../../backend/src/rides/config';
 import { RIDE_CONSENT_VERSION } from './rideSession';
 import {
   DEFAULT_RIDE_RULES,
+  alightAskText,
   dailyUsedText,
   endNote,
   endTitle,
@@ -74,6 +75,17 @@ describe('rideText', () => {
     expect(failureText('access')).toMatch(/недоступні/);
     expect(failureText('network')).toMatch(/Немає звʼязку/);
     expect(failureText(null)).toBe('Не вдалося почати поїздку.');
+  });
+});
+
+describe('«Схоже, ви вийшли» — строк словами', () => {
+  const ask = (sec: number) => alightAskText({ at: '2026-12-09T06:19:00.000Z', until: new Date(Date.parse('2026-12-09T06:19:00.000Z') + sec * 1000).toISOString() });
+  it('типові 30 с — «за пів хвилини»; коротший, довший і зіпсований строк', () => {
+    expect(ask(30)).toBe('Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама за пів хвилини.');
+    expect(ask(10)).toMatch(/сама за 10 с\.$/);
+    expect(ask(60)).toMatch(/сама за хвилину\.$/);
+    expect(ask(120)).toMatch(/сама за 2 хв\.$/);
+    expect(alightAskText({ at: 'x', until: 'y' })).toMatch(/сама невдовзі\.$/);
   });
 });
 
