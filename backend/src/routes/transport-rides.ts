@@ -29,6 +29,8 @@
  *   тим, що воно показує (чи показало б) із позначок «Факт прибуття» (`transport-live.ts`), і які перемикачі ввімкнено.
  * - GET /admin/transport/rides/accuracy?city=&days= (1–90, типово 30) — звіт точності (`rides/accuracy.ts`).
  * - GET /admin/transport/rides/findings?city=&days= (7–180, типово 56) — знахідки графіка (`rides/findings.ts`).
+ * - GET /transport/sticker-wall/rides?key=&city= — сьогоднішні поїздки для стіни наклейок (`rides/wall.ts`): ключ стіни
+ *   (HMAC від ADMIN_PASSWORD, лише читання), без людей, браузерів і координат.
  *
  * Адмін, фаза 4 (бали):
  * - GET  /admin/transport/rides/rewards?city= — люди з балансом, виплати (спершу ті, що чекають), останні нарахування.
@@ -54,11 +56,15 @@ import { scheduleFindings } from '../rides/findings';
 import { createRidersLive, loadFindingsInput, type RidersLive } from '../rides/public-live';
 import { loadTransportDataset, type TransportDataset } from '../local-transport';
 import { kyivClock } from '../kyiv-time';
+import { isStickerWallKey } from '../sticker-wall';
+import { rideWallSnapshot } from '../rides/wall';
 import { reportAt, transportLive } from '../transport-live';
 import { createLiveSettings, type LiveSettings } from '../transport-live-settings';
 
 export type TransportRidesRouterDeps = {
   prisma: PrismaClient;
+  /** для ключа стіни наклейок (`GET /transport/sticker-wall/rides`); немає — стіна поїздок не бачить (403) */
+  adminPassword?: string;
   /** ті самі обʼєкти, що в сторожа (index.ts); немає — роутер створить свої */
   rides?: Rides;
   settings?: RidesSettings;
@@ -120,6 +126,27 @@ export function createTransportRidesRouter(deps: TransportRidesRouterDeps): Rout
     const reward = ride.status === 'active' ? null : await rides.rewards.viewOf(ride.cityCode, ride.id, cfg);
     return rideView(ride, cfg, reward);
   }
+
+  /** Стіна наклейок (фаза 6): сьогоднішні поїздки міста — стіна святкує кожну зараховану */
+  r.get('/transport/sticker-wall/rides', async (req, res) => {
+    res.set({ 'Cache-Control': 'no-store' });
+    if (!deps.adminPassword || !isStickerWallKey(req.query.key, deps.adminPassword)) {
+      res.status(403).json({ error: 'Invalid wall key' });
+      return;
+    }
+    const cityCode = parseTransportCity(req.query.city);
+    if (!cityCode) {
+      res.status(404).json({ error: 'Unknown city' });
+      return;
+    }
+    try {
+      const cfg = await settings.get();
+      res.json(await rideWallSnapshot(prisma, { cityCode, minStops: cfg.reward.tiers[0]?.minStops ?? 1, now: now() }));
+    } catch (e) {
+      console.error('[GET /transport/sticker-wall/rides]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load rides for the wall' });
+    }
+  });
 
   r.get('/transport/rides/config', async (req, res) => {
     try {

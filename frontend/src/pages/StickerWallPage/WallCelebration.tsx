@@ -1,8 +1,9 @@
 import type { CSSProperties } from 'react';
 import { WallBadges } from './WallBadges';
 import { WallFlapCounter } from './WallFlapCounter';
+import { WallRideTalon } from './WallRideTalon';
 import { WallTalon } from './WallTalon';
-import { newcomerHeadline, passengerCountdown, plural, schemePalette, seeded, textOn, type Celebration, type WallTicket } from './stickerWall';
+import { newcomerHeadline, passengerCountdown, plural, schemePalette, seeded, textOn, type Celebration, type WallRide, type WallTicket } from './stickerWall';
 
 const PIECES = 30;
 /** Тизер «Крапка»: біле тло, блакитна крапка, темно-бірюзовий текст (video/src/brand/tokens.ts, сторінка /dovede) */
@@ -23,6 +24,20 @@ function ticketMeta(t: WallTicket): string[] {
   ].filter((x): x is string => !!x);
 }
 
+/** Підпис під талоном поїздки: зупинки, бали, скільки поїздок сьогодні й скільки людей зараз їде з Маячком */
+function RideMeta({ ride }: { ride: WallRide }) {
+  return (
+    <p className="wall-cele-meta">
+      {ride.stops} {plural(ride.stops, ['зупинка', 'зупинки', 'зупинок'])}
+      {ride.points ? ` · +${ride.points} ${plural(ride.points, ['бал', 'бали', 'балів'])}` : ''} ·{' '}
+      <span className="wall-cele-nowrap">
+        поїздок сьогодні <b>{ride.today}</b>
+      </span>
+      {ride.riding > 0 ? ` · зараз їдуть ${ride.riding}` : ''}
+    </p>
+  );
+}
+
 /**
  * Святкування нового відкриття: екран заливає колір лінії зупинки, від центру розходяться кола
  * «як від QR», летять конфеті в кольорах схеми; назва зупинки, лінії, «+1» і скільки вже сьогодні.
@@ -32,11 +47,14 @@ function ticketMeta(t: WallTicket): string[] {
  * приземленні пластинки перегортаються на номер новенького; на тисячі — перенос через усі й табло синіє.
  * Квиток (`ticket` — на /dovede подивилися ролик і прокомпостували талон) — той самий талон, що на сайті: компостер
  * пробиває три дірки, штамп «щасливий» («клац», «тук» і «дзинь» у wallSound.ts), тоді конфеті.
+ * Поїздка «Маячка» (`ride` — зараховано): екран у кольорі лінії, талон поїздки — маячок блимає, компостер пробиває
+ * зупинки, штамп «зараховано»; назва — «посадка → вихід».
  */
 export function WallCelebration({ celebration: c }: { celebration: Celebration }) {
   const rnd = seeded(c.key);
   const newcomer = c.kind === 'newcomer';
   const ticket = c.kind === 'ticket' ? c.ticket ?? null : null;
+  const ride = c.kind === 'ride' ? c.ride ?? null : null;
   const white = newcomer || c.kind === 'ticket';
   const palette = ticket
     ? [DOT, DOT, INK, STAMP_RED, '#ffd34d', ...schemePalette()]
@@ -60,7 +78,7 @@ export function WallCelebration({ celebration: c }: { celebration: Celebration }
     };
   });
   const fg = white ? INK : textOn(c.color);
-  const special = white || c.kind === 'first' || c.kind === 'milestone' || c.kind === 'record';
+  const special = white || c.kind === 'first' || c.kind === 'milestone' || c.kind === 'record' || c.kind === 'ride';
   // рубіж номера пасажира (10-й, 100-й…) — заголовок більший
   const milestone = newcomer && newcomerHeadline(c.passenger).milestone;
   const countdown = newcomer ? passengerCountdown(c.passenger) : null;
@@ -95,6 +113,12 @@ export function WallCelebration({ celebration: c }: { celebration: Celebration }
                 квитків сьогодні <b>{ticket.today}</b>
               </span>
             </p>
+          </>
+        ) : ride ? (
+          <>
+            <WallRideTalon ride={ride} color={c.color} />
+            <h2 className="wall-cele-name">{c.name}</h2>
+            <RideMeta ride={ride} />
           </>
         ) : (
           <WallCeleBody c={c} newcomer={newcomer} />

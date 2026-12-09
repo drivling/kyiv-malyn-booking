@@ -180,6 +180,8 @@ test('кожен запит до транспортних таблиць нес�
   await request(app).get('/admin/transport/rides/accuracy').set(auth).expect(200);
   await request(app).get('/admin/transport/rides/findings').set(auth).expect(200);
   await request(app).get('/admin/transport/gps/run-times').set(auth).expect(200);
+  // фаза 6: поїздки на стіні наклейок
+  await request(app).get(`/transport/sticker-wall/rides?key=${key}`).expect(200);
 
   const transportCalls = store.calls.filter((c) => (TRANSPORT_MODELS as readonly string[]).includes(c.model));
   assert.ok(transportCalls.length > 40, `calls: ${transportCalls.length}`);

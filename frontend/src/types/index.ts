@@ -1285,6 +1285,28 @@ export interface PeopleWallSnapshot {
   }[];
 }
 
+/** «Маячок» на стіні наклейок (GET /transport/sticker-wall/rides, backend rides/wall.ts): сьогоднішні поїздки міста */
+export interface RideWallRide {
+  id: number;
+  routeId: string;
+  routeNo: string;
+  fromStopId: string | null;
+  toStopId: string | null;
+  stops: number;
+  /** бали, коли нараховано; null — ні */
+  points: number | null;
+  endedAt: string;
+}
+
+export interface RideWallSnapshot {
+  day: string;
+  /** від стількох зупинок поїздку зараховано */
+  minStops: number;
+  today: { started: number; riding: number; counted: number };
+  /** зараховані поїздки, що завершились сьогодні, старші першими */
+  counted: RideWallRide[];
+}
+
 /** Підвкладка «Люди» в адмінці наклейок (GET /admin/transport/sticker-people) */
 export interface StickerPeopleStats {
   days: StickerStatsDays;

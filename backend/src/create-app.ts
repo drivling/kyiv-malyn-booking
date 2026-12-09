@@ -218,6 +218,7 @@ app.use(
 app.use(
   createTransportRidesRouter({
     prisma,
+    adminPassword: ADMIN_PASSWORD,
     settings: ridesSettings,
     ridersLive,
     ...(deps.rides ? { rides: deps.rides.rides } : {}),

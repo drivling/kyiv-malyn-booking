@@ -839,7 +839,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`GET /admin/transport/sticker-scans?days=1|7|30|90`, 1 = today since Kyiv midnight; `POST /admin/transport/sticker-prints`).
   Wall widget `/admin/wall?key=…` (`src/pages/StickerWallPage/`, rendered without NavBar): a phone in
   landscape polls `GET /transport/sticker-wall?key=&after=<id>` every 30 s and celebrates each new scan
-  (colour of the stop's line, Web Audio chime) — a finished «Доведе» teaser (`GET /ads/wall`, shown once per browser,
+  (colour of the stop's line, Web Audio chime) — a counted «Маячок» ride gets a celebration in its line colour with a ride talon (`GET /transport/sticker-wall/rides`,
+  `backend/src/rides/wall.ts`: route, boarding → alighting stop, stops, points — no people or coordinates;
+  `WallRideTalon.tsx`); a finished «Доведе» teaser (`GET /ads/wall`, shown once per browser,
   so a new person) gets its own white «new passenger» celebration with the teaser's bouncing dot — the last 20 before each
   round thousand (№ 981–1000) get a split-flap counter the dot lands on instead (`passengerCountdown`,
   `WallFlapCounter.tsx`; 0999 → 1000 carries through all tiles and turns blue; these are celebrated as soon as the person
@@ -864,7 +866,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1–5 built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin, and the public board from rides behind two switches — for the owner and tester phones only, everything switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1–6 built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin, the public board from rides behind two switches, and the launch kit — live-phone checklist `Docs/transport-rides-smoke.md`, Facebook post `Docs/rides-facebook-post.md` (publish only once participation and the /about texts exist), a counted ride celebrated on the sticker wall — for the owner and tester phones only, everything switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.

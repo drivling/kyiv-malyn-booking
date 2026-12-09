@@ -154,6 +154,7 @@ function createApp(deps) {
     // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)
     app.use((0, transport_rides_1.createTransportRidesRouter)({
         prisma,
+        adminPassword: ADMIN_PASSWORD,
         settings: ridesSettings,
         ridersLive,
         ...(deps.rides ? { rides: deps.rides.rides } : {}),
