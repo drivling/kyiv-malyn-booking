@@ -97,7 +97,7 @@ describe('доступ і сесія (фаза 2а)', () => {
   it('типово: лише тестери, список порожній, місто — Малин', () => {
     expect(DEFAULT_RIDES_CONFIG).toMatchObject({ access: 'testers', testers: [], cities: ['Malyn'] });
     expect(DEFAULT_RIDES_CONFIG.session).toEqual(DEFAULT_SESSION);
-    expect(DEFAULT_SESSION).toEqual({ sendEverySec: 15, maxRideSec: 10_800, maxFixes: 3000, lateBatchSec: 600 });
+    expect(DEFAULT_SESSION).toEqual({ sendEverySec: 15, maxRideSec: 10_800, maxFixes: 3000, lateBatchSec: 600, alightHoldSec: 30 });
   });
 
   it('номери тестерів — у будь-якому записі, без повторів; хоч один кривий — список не приймається', () => {

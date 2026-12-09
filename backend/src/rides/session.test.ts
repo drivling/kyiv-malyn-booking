@@ -69,6 +69,12 @@ describe('parseRideBatch', () => {
     expect(parseRideBatch(null)).toEqual({ sentAt: null, fixes: [] });
   });
 
+  it('«Ні, я ще їду» — `stillRidingAt` годинника телефона; нечитаний час — як без нього', () => {
+    expect(parseRideBatch({ sentAt: NOW, stillRidingAt: NOW - 2000 })).toEqual({ sentAt: NOW, fixes: [], stillRidingAt: NOW - 2000 });
+    expect(parseRideBatch({ sentAt: NOW, stillRidingAt: 'так' })).toEqual({ sentAt: NOW, fixes: [] });
+    expect(parseRideBatch({ sentAt: NOW, stillRidingAt: 12345 })).toEqual({ sentAt: NOW, fixes: [] });
+  });
+
   it('сміття пропускається: без часу, неможливі координати, 0,0, рядки замість чисел, повтор часу, дата не з цього століття', () => {
     const fix = { t: NOW, lat: 50.77, lng: 29.24 };
     const parsed = parseRideBatch({
@@ -184,9 +190,23 @@ describe('rideView', () => {
       lastStopId: null,
       nextStopId: null,
       trip: null,
+      alighting: null,
       sendEverySec: 15,
       reward: null,
     });
+  });
+
+  it('«схоже, ви вийшли»: активна поїздка, підсумок із виходом — зупинка, мить і строк `alightHoldSec`; завершена — без нього', () => {
+    const summary = { v: 1, phase: 'ended', endReason: 'alighted', legs: [], alight: { stopId: 'st_0024', at: NOW } };
+    const active = rideView({ ...row, phase: 'riding', summary }, DEFAULT_RIDES_CONFIG);
+    expect(active.alighting).toEqual({ stopId: 'st_0024', at: new Date(NOW).toISOString(), since: new Date(NOW).toISOString(), until: new Date(NOW + 30_000).toISOString() });
+    expect(active.phase).toBe('riding');
+    // пакет із точкою виходу прийшов через 50 с: строк — від миті, коли сервер уперше побачив вихід
+    const late = rideView({ ...row, phase: 'riding', summary: { ...summary, alight: { stopId: 'st_0024', at: NOW, seenAt: NOW + 50_000 } } }, DEFAULT_RIDES_CONFIG);
+    expect(late.alighting).toEqual({ stopId: 'st_0024', at: new Date(NOW).toISOString(), since: new Date(NOW + 50_000).toISOString(), until: new Date(NOW + 80_000).toISOString() });
+    expect(rideView({ ...row, status: 'ended', phase: 'ended', endReason: 'alighted', summary }, DEFAULT_RIDES_CONFIG).alighting).toBeNull();
+    // інша причина в підсумку — питання немає
+    expect(rideView({ ...row, phase: 'riding', summary: { ...summary, endReason: null } }, DEFAULT_RIDES_CONFIG).alighting).toBeNull();
   });
 
   it('`finalizing` для браузера вже «завершено»; причина сервера, якої немає в рядку, — «сам завершив»', () => {

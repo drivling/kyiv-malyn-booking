@@ -83,12 +83,15 @@ export interface RideBatchInput {
   /** годинник телефона в мить відправки, мс; null — не сказано */
   sentAt: number | null;
   fixes: Array<{ deviceAt: number; lat: number; lng: number; accuracy: number | null }>;
+  /** людина відповіла «Ні, я ще їду» на «Схоже, ви вийшли» — мить за годинником телефона; немає — не відповідала */
+  stillRidingAt?: number | null;
 }
 
 /**
- * Пакет точок: `{ sentAt, fixes: [{ t, lat, lng, acc? }] }` (`t` і `sentAt` — мілісекунди годинника телефона або ISO).
- * Точка без часу чи з неможливими координатами пропускається; `fixes` не масив або задовгий — null (400).
- * Порожній пакет — теж пакет: сторінка жива, GPS мовчить.
+ * Пакет точок: `{ sentAt, fixes: [{ t, lat, lng, acc? }], stillRidingAt? }` (`t`, `sentAt` і `stillRidingAt` —
+ * мілісекунди годинника телефона або ISO). Точка без часу чи з неможливими координатами пропускається; `fixes` не
+ * масив або задовгий — null (400). Порожній пакет — теж пакет: сторінка жива, GPS мовчить. `stillRidingAt` — людина
+ * відповіла «Ні, я ще їду» на «Схоже, ви вийшли» (час, якого не прочитати, — як без нього).
  */
 export function parseRideBatch(body: unknown): RideBatchInput | null {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -108,7 +111,8 @@ export function parseRideBatch(body: unknown): RideBatchInput | null {
     const acc = typeof f.acc === 'number' && Number.isFinite(f.acc) && f.acc >= 0 && f.acc <= 100_000 ? Math.round(f.acc * 10) / 10 : null;
     fixes.push({ deviceAt, lat, lng, accuracy: acc });
   }
-  return { sentAt: clockMs(b.sentAt), fixes };
+  const stillRidingAt = clockMs(b.stillRidingAt);
+  return { sentAt: clockMs(b.sentAt), fixes, ...(stillRidingAt === null ? {} : { stillRidingAt }) };
 }
 
 /**
@@ -117,10 +121,16 @@ export function parseRideBatch(body: unknown): RideBatchInput | null {
  */
 export function pressedAtMs(body: unknown, receivedAt: number): number {
   const b = (body ?? {}) as Record<string, unknown>;
-  const sent = clockMs(b.sentAt);
-  const pressed = clockMs(b.pressedAt);
-  if (sent === null || pressed === null) return receivedAt;
-  const waited = sent - pressed;
+  return serverMomentMs(clockMs(b.pressedAt), clockMs(b.sentAt), receivedAt);
+}
+
+/**
+ * Мить на телефоні (натиснули кнопку) за годинником сервера: `sentAt − at` — скільки вона чекала відправки. Без часу
+ * чи з неймовірною різницею — мить отримання.
+ */
+export function serverMomentMs(at: number | null | undefined, sentAt: number | null | undefined, receivedAt: number): number {
+  if (at == null || sentAt == null) return receivedAt;
+  const waited = sentAt - at;
   return waited >= 0 && waited <= FIX_MAX_WAIT_MS ? receivedAt - waited : receivedAt;
 }
 
@@ -184,6 +194,12 @@ export interface RideSummary {
   nextStopId: string | null;
   /** сирих точок у розрахунку */
   fixes: number;
+  /**
+   * Вихід (`alighted`): зупинка й мить, коли його підтвердили (`RideMatch.alight`); до цього поля — немає.
+   * `seenAt` — мить сервера, коли цей вихід уперше потрапив у підсумок (`rides/store.ts` `alightSeenAt`): від неї, а
+   * не від точки GPS, рахується строк питання «Схоже, ви вийшли» — пакет із тією точкою міг прийти із запізненням.
+   */
+  alight?: { stopId: string; at: number; seenAt?: number } | null;
 }
 
 export interface ComputeRideOptions {
@@ -201,6 +217,8 @@ export interface ComputeRideOptions {
    * а повтор пакета, перша спроба якого дійшла, — ще «на звʼязку». Коли пакетів немає зовсім, тишу бачить сторож.
    */
   flushing?: boolean;
+  /** людина відповіла «Ні, я ще їду» в цю мить (`TransportRide.stillRidingAt`), мс; null — не відповідала */
+  stillRidingAt?: number | null;
   cfg: Pick<RidesConfig, 'match' | 'bind'>;
 }
 
@@ -228,6 +246,7 @@ export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOpt
     now: online ? Math.min(opts.now, lastFixAt) : opts.now,
     startedAt: opts.startedAt,
     endedAt: opts.endedAt,
+    stillRidingAt: opts.stillRidingAt ?? null,
     cfg: opts.cfg.match,
     bindCfg: opts.cfg.bind,
   });
@@ -266,6 +285,7 @@ export function computeRide(plan: RidePlan, rows: RawFix[], opts: ComputeRideOpt
       lastStopId: lastStop?.stopId ?? match.boarding?.stopId ?? null,
       nextStopId: match.boarding ? (ahead?.stopId ?? null) : null,
       fixes: rows.length,
+      alight: match.alight ?? null,
     },
   };
 }
@@ -328,6 +348,13 @@ export interface RideView {
   nextStopId: string | null;
   /** рейс, до якого привʼязано останній відрізок */
   trip: { tripId: string; serviceDate: string; status: BindStatus } | null;
+  /**
+   * «Схоже, ви вийшли»: розбір бачить вихід на `stopId`, але сервер тримає поїздку до `until` — автобус міг просто
+   * повзти в заторі. Людина відповідає «Так» (`/transport/rides/end`) або «Ні, я ще їду» (`stillRidingAt` у пакеті);
+   * без відповіді поїздка завершиться сама. `at` — мить, коли вихід підтвердився (ним людина й відповідає); `since` —
+   * коли сервер уперше його побачив: строк `until` — це `since` + `alightHoldSec`.
+   */
+  alighting: { stopId: string; at: string; since: string; until: string } | null;
   /** як часто надсилати пакет, с */
   sendEverySec: number;
   /** що поїздка дала в балах (фаза 4) — лише завершена поїздка людини з номером; інакше null */
@@ -340,6 +367,7 @@ export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'se
   const active = row.status === 'active';
   const lastLeg = summary?.legs[summary.legs.length - 1];
   const trip = lastLeg?.binding.trip ? { ...lastLeg.binding.trip, status: lastLeg.binding.status } : null;
+  const alight = active && summary?.endReason === 'alighted' ? (summary.alight ?? null) : null;
   return {
     rideId: row.id,
     status: active ? 'active' : 'ended',
@@ -355,6 +383,14 @@ export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'se
     lastStopId: summary?.lastStopId ?? null,
     nextStopId: active ? (summary?.nextStopId ?? null) : null,
     trip,
+    alighting: alight
+      ? {
+          stopId: alight.stopId,
+          at: new Date(alight.at).toISOString(),
+          since: new Date(alight.seenAt ?? alight.at).toISOString(),
+          until: new Date((alight.seenAt ?? alight.at) + cfg.session.alightHoldSec * 1000).toISOString(),
+        }
+      : null,
     sendEverySec: cfg.session.sendEverySec,
     reward: active ? null : reward,
   };

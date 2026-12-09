@@ -9,7 +9,9 @@
  * - `ride.status === 'ended'` у будь-якій відповіді — поїздку завершено, далі нічого не шлемо;
  * - 404 і 5xx — не кінець: пакет лишається в буфері й піде знову (після деплою сервер може мить не знати поїздки);
  *   лише кілька 404 поспіль означають, що поїздки на сервері немає;
- * - порожній пакет поїздку не тримає — ним ми лише зрідка питаємо, чи сервер її не завершив.
+ * - порожній пакет поїздку не тримає — ним ми лише зрідка питаємо, чи сервер її не завершив;
+ * - «Ні, я ще їду» на «Схоже, ви вийшли» (`view.alighting`) — поле `stillRidingAt` наступного пакета (мить натискання);
+ *   лежить у сховищі й повторюється з пакетами, доки сервер не відповів.
  *
  * Сховище (rideSession.ts) отримує поїздку лише після того, як сервер прийняв старт: старт, що так і не дійшов,
  * не повинен сам починатися знову при наступному відкритті табло. Поїздку веде одна вкладка — `owner` у сховищі:
@@ -58,11 +60,13 @@ export interface RideState {
   lost: boolean;
   /** людина скасувала ще до старту */
   cancelled: boolean;
+  /** вихід (`view.alighting.at`), на який людина відповіла «Ні, я ще їду» — питання про нього не показується */
+  deniedAlightAt: string | null;
 }
 
 export interface RideApi {
   start(body: { clientId: string; clientRideId: string; routeId: string; tripId?: string; stopId?: string; consent: true; age14: true; consentVersion: string; city?: string }): Promise<{ ride: RideView; secret: string }>;
-  points(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; city?: string }): Promise<{ ride: RideView }>;
+  points(body: { rideId: number; secret: string; sentAt: number; fixes: RideFix[]; stillRidingAt?: number; city?: string }): Promise<{ ride: RideView }>;
   end(body: { rideId: number; secret: string; pressedAt?: number; sentAt?: number; fixes?: RideFix[]; city?: string }): Promise<{ ride: RideView }>;
 }
 
@@ -102,8 +106,10 @@ export interface RideTracker {
   tick(): Promise<void>;
   /** надіслати зараз (сторінка повернулась на екран, зʼявилась мережа) */
   kick(): Promise<void>;
-  /** «Завершити поїздку» (до старту — скасувати) */
+  /** «Завершити поїздку» (до старту — скасувати); на «Схоже, ви вийшли» — «Так, я вийшов» */
   end(): Promise<void>;
+  /** «Ні, я ще їду» на «Схоже, ви вийшли»: сервер не завершить поїздку цим виходом */
+  stillRiding(): Promise<void>;
   /** ще одна спроба старту після `failure: 'network'` */
   retryStart(): Promise<void>;
   /** зняти GPS, нічого не завершуючи (екран розмонтовано) */
@@ -136,6 +142,7 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
     failure: null,
     lost: false,
     cancelled: false,
+    deniedAlightAt: session.deniedAlightAt ?? null,
   };
   const listeners = new Set<() => void>();
   let watchId: number | null = null;
@@ -291,9 +298,17 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       buffer = buffer.filter((f) => !sent.has(f));
       store.saveBuffer(buffer);
     };
+    const still = session.stillRidingAt;
+    /** відповідь «Ні, я ще їду» цього пакета ще та сама (людина за цей час не натиснула знову) */
+    const sameAnswer = () => still !== undefined && session.stillRidingAt === still;
+    const answered = () => {
+      // відповідь дійшла: більше її не шлемо; нове натискання за цей час — лишаємо
+      if (sameAnswer()) delete session.stillRidingAt;
+    };
     try {
-      const { ride } = await api.points({ rideId: session.rideId, secret: session.secret, sentAt: now(), fixes: batch, ...city });
+      const { ride } = await api.points({ rideId: session.rideId, secret: session.secret, sentAt: now(), fixes: batch, ...(still !== undefined ? { stillRidingAt: still } : {}), ...city });
       drop();
+      answered();
       applyView(ride);
       set({});
       return state.step === 'ended' ? 'ended' : 'ok';
@@ -302,6 +317,12 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       if (r !== 'drop') return r;
       // сервер відхилив сам пакет (400): повтор нічого не змінить — далі без нього
       drop();
+      if (sameAnswer()) {
+        // разом із пакетом відхилено й відповідь: сервер її не знає, тож питання повертається на екран
+        delete session.stillRidingAt;
+        delete session.deniedAlightAt;
+        if (keep()) set({ deniedAlightAt: null });
+      }
       set({});
       return 'ok';
     }
@@ -309,10 +330,12 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
 
   async function flush(): Promise<void> {
     let first = true;
-    while (live() && !state.ending && (first || buffer.length)) {
+    // відповідь «Ні, я ще їду», натиснута, поки пакет був у дорозі, не чекає наступного разу — іде одразу за ним
+    while (live() && !state.ending && (first || buffer.length || session.stillRidingAt !== undefined)) {
       first = false;
       const batch = buffer.slice(0, RIDE_BATCH_MAX);
-      if (!batch.length && now() - lastAnswerAt < EMPTY_BATCH_EVERY_MS) break;
+      // порожній пакет — рідко, хіба що в ньому відповідь «Ні, я ще їду»
+      if (!batch.length && now() - lastAnswerAt < EMPTY_BATCH_EVERY_MS && session.stillRidingAt === undefined) break;
       if ((await sendBatch(batch)) !== 'ok') break;
     }
     nextSendAt = now() + sendEveryMs();
@@ -451,6 +474,16 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       stopWatch();
       set({ ending: true });
       nextEndAt = 0;
+      await tick();
+    },
+    async stillRiding() {
+      const alighting = state.view?.alighting;
+      if (!live() || state.ending || session.rideId == null || !alighting) return;
+      session.stillRidingAt = now();
+      session.deniedAlightAt = alighting.at;
+      if (!keep()) return;
+      set({ deniedAlightAt: alighting.at });
+      nextSendAt = 0;
       await tick();
     },
     async retryStart() {

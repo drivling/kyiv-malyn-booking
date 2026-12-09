@@ -4,7 +4,7 @@ import { apiClient } from '@/api/client';
 import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView, RideUnscheduledConfidence } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
-import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
+import { alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
 import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
@@ -393,6 +393,7 @@ function RideDetail({ id, city, stopName, onClose }: { id: number; city: string;
             {detail.ride.pickedTripId ? ` · обрано рейс ${detail.ride.pickedTripId}` : ' · без рейсу («інший автобус»)'}
             {detail.ride.reward ? ` · бали: ${detail.ride.reward.points} (${rewardStatusText(detail.ride.reward.status).label}${detail.ride.reward.voidReason ? `: ${detail.ride.reward.voidReason}` : ''})` : ''}
           </p>
+          {alightNote(detail.ride, stopName) ? <p className="admin-rides-dim">{alightNote(detail.ride, stopName)}</p> : null}
           <Suspense fallback={<p className="admin-rides-dim">Карта вантажиться…</p>}>
             <RideTrackMap detail={detail} passes={passes} stopName={stopName} />
           </Suspense>

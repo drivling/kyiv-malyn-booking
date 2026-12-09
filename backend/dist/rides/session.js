@@ -6,6 +6,7 @@ exports.consentIsCurrent = consentIsCurrent;
 exports.parseRideKey = parseRideKey;
 exports.parseRideBatch = parseRideBatch;
 exports.pressedAtMs = pressedAtMs;
+exports.serverMomentMs = serverMomentMs;
 exports.fixBatches = fixBatches;
 exports.computeRide = computeRide;
 exports.readRideSummary = readRideSummary;
@@ -66,9 +67,10 @@ function parseRideKey(body) {
     return { rideId, secret: b.secret };
 }
 /**
- * Пакет точок: `{ sentAt, fixes: [{ t, lat, lng, acc? }] }` (`t` і `sentAt` — мілісекунди годинника телефона або ISO).
- * Точка без часу чи з неможливими координатами пропускається; `fixes` не масив або задовгий — null (400).
- * Порожній пакет — теж пакет: сторінка жива, GPS мовчить.
+ * Пакет точок: `{ sentAt, fixes: [{ t, lat, lng, acc? }], stillRidingAt? }` (`t`, `sentAt` і `stillRidingAt` —
+ * мілісекунди годинника телефона або ISO). Точка без часу чи з неможливими координатами пропускається; `fixes` не
+ * масив або задовгий — null (400). Порожній пакет — теж пакет: сторінка жива, GPS мовчить. `stillRidingAt` — людина
+ * відповіла «Ні, я ще їду» на «Схоже, ви вийшли» (час, якого не прочитати, — як без нього).
  */
 function parseRideBatch(body) {
     const b = (body ?? {});
@@ -92,7 +94,8 @@ function parseRideBatch(body) {
         const acc = typeof f.acc === 'number' && Number.isFinite(f.acc) && f.acc >= 0 && f.acc <= 100000 ? Math.round(f.acc * 10) / 10 : null;
         fixes.push({ deviceAt, lat, lng, accuracy: acc });
     }
-    return { sentAt: clockMs(b.sentAt), fixes };
+    const stillRidingAt = clockMs(b.stillRidingAt);
+    return { sentAt: clockMs(b.sentAt), fixes, ...(stillRidingAt === null ? {} : { stillRidingAt }) };
 }
 /**
  * Мить, коли людина натиснула «Завершити», за годинником сервера: як у точок, `sentAt − pressedAt` — скільки запит
@@ -100,11 +103,16 @@ function parseRideBatch(body) {
  */
 function pressedAtMs(body, receivedAt) {
     const b = (body ?? {});
-    const sent = clockMs(b.sentAt);
-    const pressed = clockMs(b.pressedAt);
-    if (sent === null || pressed === null)
+    return serverMomentMs(clockMs(b.pressedAt), clockMs(b.sentAt), receivedAt);
+}
+/**
+ * Мить на телефоні (натиснули кнопку) за годинником сервера: `sentAt − at` — скільки вона чекала відправки. Без часу
+ * чи з неймовірною різницею — мить отримання.
+ */
+function serverMomentMs(at, sentAt, receivedAt) {
+    if (at == null || sentAt == null)
         return receivedAt;
-    const waited = sent - pressed;
+    const waited = sentAt - at;
     return waited >= 0 && waited <= track_1.FIX_MAX_WAIT_MS ? receivedAt - waited : receivedAt;
 }
 /** Сирі точки → пакети, якими вони прийшли (той самий `sentAt` і `receivedAt`) */
@@ -137,6 +145,7 @@ function computeRide(plan, rows, opts) {
         now: online ? Math.min(opts.now, lastFixAt) : opts.now,
         startedAt: opts.startedAt,
         endedAt: opts.endedAt,
+        stillRidingAt: opts.stillRidingAt ?? null,
         cfg: opts.cfg.match,
         bindCfg: opts.cfg.bind,
     });
@@ -175,6 +184,7 @@ function computeRide(plan, rows, opts) {
             lastStopId: lastStop?.stopId ?? match.boarding?.stopId ?? null,
             nextStopId: match.boarding ? (ahead?.stopId ?? null) : null,
             fixes: rows.length,
+            alight: match.alight ?? null,
         },
     };
 }
@@ -207,6 +217,7 @@ function rideView(row, cfg, reward = null) {
     const active = row.status === 'active';
     const lastLeg = summary?.legs[summary.legs.length - 1];
     const trip = lastLeg?.binding.trip ? { ...lastLeg.binding.trip, status: lastLeg.binding.status } : null;
+    const alight = active && summary?.endReason === 'alighted' ? (summary.alight ?? null) : null;
     return {
         rideId: row.id,
         status: active ? 'active' : 'ended',
@@ -222,6 +233,14 @@ function rideView(row, cfg, reward = null) {
         lastStopId: summary?.lastStopId ?? null,
         nextStopId: active ? (summary?.nextStopId ?? null) : null,
         trip,
+        alighting: alight
+            ? {
+                stopId: alight.stopId,
+                at: new Date(alight.at).toISOString(),
+                since: new Date(alight.seenAt ?? alight.at).toISOString(),
+                until: new Date((alight.seenAt ?? alight.at) + cfg.session.alightHoldSec * 1000).toISOString(),
+            }
+            : null,
         sendEverySec: cfg.session.sendEverySec,
         reward: active ? null : reward,
     };

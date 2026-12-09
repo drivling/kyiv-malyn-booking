@@ -2149,6 +2149,12 @@ export interface RideView {
   lastStopId: string | null;
   nextStopId: string | null;
   trip: { tripId: string; serviceDate: string; status: string } | null;
+  /**
+   * «Схоже, ви вийшли»: сервер бачить вихід на `stopId`, але тримає поїздку до `until` (автобус міг повзти в заторі).
+   * `at` — мить, коли вихід підтвердився; «Ні, я ще їду» відповідає саме на нього; `since` — коли сервер уперше його
+   * побачив (від неї рахується строк `until`). Старий сервер поля не має.
+   */
+  alighting?: { stopId: string; at: string; since?: string; until: string } | null;
   sendEverySec: number;
   /** бали завершеної поїздки людини з номером (фаза 4); поки триває — null */
   reward?: RideReward | null;
@@ -2193,6 +2199,10 @@ export interface AdminRideRow {
   startedAt: string;
   lastBatchAt: string | null;
   endRequestedAt: string | null;
+  /** людина відповіла «Ні, я ще їду» на «Схоже, ви вийшли» (остання відповідь) */
+  stillRidingAt?: string | null;
+  /** поїздка ще жива, а сервер уже бачить вихід — чекає відповіді чи строку */
+  alighting?: { stopId: string; at: string } | null;
   endedAt: string | null;
   rawPurgedAt: string | null;
   fixCount: number;
@@ -2245,7 +2255,8 @@ export interface RideSettingsView {
     /** відключені номери: поїздки не стартують, бали не нараховуються (фаза 4) */
     blocked: string[];
     cities: string[];
-    session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
+    /** `alightHoldSec` — строк питання «Схоже, ви вийшли», с (старий сервер поля не має) */
+    session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number; alightHoldSec?: number };
     reward: RideRewardSetting;
     /** фаза 5: час рейсів за GPS пасажирів — на публічному табло */
     publicDelays?: boolean;

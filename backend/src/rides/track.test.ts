@@ -229,6 +229,50 @@ describe('стоїть на переїзді (№9, між Огієнка 65 і 
   });
 });
 
+describe('«Схоже, ви вийшли»: мить виходу й відповідь «Ні, я ще їду»', () => {
+  const plan = planOf('11', '2026-12-08 08:00');
+  const start = scheduledAt(plan, '11-07', 'st_0043') - 2 * MIN;
+  // автобус став на «st_0094» і 4 хв повзе в заторі зі швидкістю пішохода, потім їде далі й людина виходить на «st_0024»
+  const sim = new RideSim(plan, { start, seed: 3 });
+  sim.at('there', 'st_0043').wait(180).ride('st_0094').wait(15);
+  const crawlFrom = sim.t;
+  sim.walkAlong(260, 4);
+  const crawlTo = sim.t;
+  sim.ride('st_0024').wait(20).walkAway(150, 90);
+  const fixes = sim.fixes();
+
+  it('у заторі розбір бачить вихід: зупинка й мить, коли точка вже далеко від місця, де автобус став', () => {
+    const m = matchRide(plan, fixes.filter((f) => f.t <= crawlTo), { now: crawlTo + 1_000 });
+    expect(m.endReason).toBe('alighted');
+    expect(m.alight?.stopId).toBe('st_0094');
+    expect(m.alight!.at).toBeGreaterThan(crawlFrom + 40_000);
+    expect(m.alight!.at).toBeLessThan(crawlTo);
+  });
+
+  it('автобус поїхав далі — виходу вже немає, поїздка до «st_0024»', () => {
+    const m = matchRide(plan, fixes, { now: sim.t + 1_000 });
+    expect(m.endReason).toBe('alighted');
+    expect(m.alight?.stopId).toBe('st_0024');
+    expect(counted(m)).toEqual(['st_0091', 'st_0093', 'st_0007', 'st_0094', 'st_0092', 'st_0024']);
+  });
+
+  it('«Ні, я ще їду» після того виходу: розбір його не бере — «їде»; новий вихід підтверджується після відповіді', () => {
+    const first = matchRide(plan, fixes.filter((f) => f.t <= crawlTo), { now: crawlTo + 1_000 });
+    const said = first.alight!.at + 20_000;
+    const denied = matchRide(plan, fixes.filter((f) => f.t <= crawlTo), { now: crawlTo + 1_000, stillRidingAt: said });
+    expect(denied).toMatchObject({ phase: 'riding', endReason: null, alight: null });
+    const later = matchRide(plan, fixes, { now: sim.t + 1_000, stillRidingAt: said });
+    expect(later.alight?.stopId).toBe('st_0024');
+    expect(later.alight!.at).toBeGreaterThan(said);
+  });
+
+  it('відповідь, що прийшла вже після виходу на «st_0024», — і його не бере', () => {
+    const m = matchRide(plan, fixes, { now: sim.t + 1_000, stillRidingAt: sim.t });
+    expect(m.endReason).not.toBe('alighted');
+    expect(m.alight).toBeNull();
+  });
+});
+
 describe('вийшов і пішов уздовж маршруту (№9)', () => {
   const plan = planOf('9', '2026-12-08 08:00');
   const sim = new RideSim(plan, { start: scheduledAt(plan, '9-03', 'st_0049') - MIN, seed: 2 });

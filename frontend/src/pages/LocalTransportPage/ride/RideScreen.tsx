@@ -10,7 +10,7 @@ import type { RideConfig, RideView } from '@/types';
 import { routeColorStyle } from '../routeColors';
 import { RIDE_SESSION_KEY, createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
 import { createRideTracker, type GeoLike, type RideEvent, type RideState, type RideTracker } from './rideTracker';
-import { DEFAULT_RIDE_RULES, dailyUsedText, endNote, endTitle, failureText, gpsText, lineWindow, progressText, rewardLines, rulesText, summaryText, type LineStop } from './rideText';
+import { DEFAULT_RIDE_RULES, alightAskText, dailyUsedText, endNote, endTitle, failureText, gpsText, lineWindow, progressText, rewardLines, rulesText, summaryText, type LineStop } from './rideText';
 import './RideScreen.css';
 
 export interface RideScreenProps {
@@ -166,6 +166,8 @@ function RideStub({ view, ended = false }: { view: Pick<RideView, 'stopsCounted'
  * Згода (фаза 4б): правила балів і «Мені вже є 14 років» — без галочки «Почати» не натиснути (рішення власника
  * 2026-12-08: від 14 років самостійно); сервер приймає старт лише з `age14` і поточною версією тексту згоди.
  * Підсумок — бали за поїздку й баланс (`ride.reward`, rideText.ts `rewardLines`).
+ * «Схоже, ви вийшли» (`view.alighting`): сервер бачить вихід, але ще тримає поїздку — замість зупинок попереду питання
+ * «Так, завершити поїздку» / «Ні, я ще їду»; без відповіді сервер завершить її сам після строку.
  */
 export default function RideScreen({ city, clientId, target, resume = null, stopName, lineStops, config = null, onClose }: RideScreenProps) {
   const [session, setSession] = useState<RideSession | null>(resume);
@@ -332,6 +334,8 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     );
   } else {
     const waiting = !view || view.phase === 'waiting';
+    // питання про вихід, на який людина ще не відповіла «ні»; поки завершуємо — уже не питаємо
+    const alighting = step === 'active' && !state?.ending && view?.alighting && view.alighting.at !== state?.deniedAlightAt ? view.alighting : null;
     const gps = gpsText(state?.gps ?? 'asking');
     const next = view?.nextStopId ? stopName(view.nextStopId) : null;
     const nextAt = windowStops.findIndex((s) => s.state === 'next');
@@ -340,16 +344,22 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
     const more = windowStops.length > 0 && line.length > 0 && windowStops[windowStops.length - 1].id !== line[line.length - 1].id;
     body = (
       <>
-        {top(state?.ending ? 'Завершуємо поїздку…' : step === 'starting' ? 'Починаємо…' : waiting ? 'Чекаємо автобус' : 'Їдемо')}
-        <section className={`ride__pass ride__pass--${gps.tone}${state?.ending ? ' ride__pass--ending' : ''}`} style={colors}>
-          {waiting
+        {top(state?.ending ? 'Завершуємо поїздку…' : step === 'starting' ? 'Починаємо…' : alighting ? 'Схоже, ви вийшли' : waiting ? 'Чекаємо автобус' : 'Їдемо')}
+        <section className={`ride__pass ride__pass--${gps.tone}${state?.ending ? ' ride__pass--ending' : ''}${alighting ? ' ride__pass--ask' : ''}`} style={colors}>
+          {alighting
+            ? plate('Ви вийшли на зупинці?', stopName(alighting.stopId), `ask-${alighting.at}`)
+            : waiting
             ? route.stopId
               ? plate('Ваша зупинка', stopName(route.stopId))
               : plate('Маячок увімкнено', 'Шукаємо ваш автобус')
             : next
               ? plate('Наступна зупинка', next, view?.nextStopId ?? undefined)
               : plate('Далі', 'Їдемо до кінцевої')}
-          {waiting ? (
+          {alighting ? (
+            <p className="ride__ask" role="status">
+              {alightAskText(alighting)}
+            </p>
+          ) : waiting ? (
             <>
               <div className="ride__radar" aria-hidden>
                 <i />
@@ -384,8 +394,13 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
         </ul>
         <div className="ride__actions">
           <button type="button" className="ride__btn ride__btn--primary" disabled={!!state?.ending} onClick={() => void tracker?.end()}>
-            {step === 'starting' ? 'Скасувати' : state?.ending ? 'Завершуємо…' : 'Завершити поїздку'}
+            {step === 'starting' ? 'Скасувати' : state?.ending ? 'Завершуємо…' : alighting ? 'Так, завершити поїздку' : 'Завершити поїздку'}
           </button>
+          {alighting ? (
+            <button type="button" className="ride__btn" onClick={() => void tracker?.stillRiding()}>
+              Ні, я ще їду
+            </button>
+          ) : null}
         </div>
       </>
     );

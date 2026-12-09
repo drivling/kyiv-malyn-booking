@@ -547,3 +547,95 @@ describe('rideTracker — одна поїздка, одна вкладка', () 
     expect(s.api.points).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('rideTracker — «Схоже, ви вийшли»', () => {
+  const ALIGHT = { stopId: 'st_0024', at: new Date(T0 + 5 * 60_000).toISOString(), until: new Date(T0 + 7 * 60_000).toISOString() };
+
+  /** Поїздка, у якій сервер уже питає «схоже, ви вийшли» */
+  async function asked() {
+    const s = await started();
+    s.api.points.mockResolvedValue({ ride: view({ phase: 'riding', alighting: ALIGHT }) });
+    s.fix();
+    s.advance(15_000);
+    await s.tracker.tick();
+    expect(s.tracker.getState().view?.alighting).toEqual(ALIGHT);
+    s.api.points.mockClear();
+    return s;
+  }
+
+  it('«Ні, я ще їду» — одразу пакет із миттю натискання, навіть порожній; питання про цей вихід зникає', async () => {
+    const s = await asked();
+    s.advance(2000);
+    const pressedAt = s.now();
+    s.api.points.mockResolvedValueOnce({ ride: view({ phase: 'riding', alighting: null }) });
+    await s.tracker.stillRiding();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    expect(s.api.points).toHaveBeenCalledWith(expect.objectContaining({ fixes: [], stillRidingAt: pressedAt }));
+    expect(s.tracker.getState()).toMatchObject({ step: 'active', deniedAlightAt: ALIGHT.at, view: { alighting: null } });
+    // відповідь дійшла — у наступних пакетах її вже немає
+    s.fix();
+    s.advance(15_000);
+    await s.tracker.tick();
+    expect(s.api.points.mock.calls[1][0]).not.toHaveProperty('stillRidingAt');
+  });
+
+  it('немає мережі — відповідь лежить у сховищі й іде з наступним пакетом; перезавантаження її не губить', async () => {
+    const s = await asked();
+    s.api.points.mockRejectedValueOnce(httpError());
+    await s.tracker.stillRiding();
+    const pressedAt = s.now();
+    expect(s.tracker.getState()).toMatchObject({ offline: true, deniedAlightAt: ALIGHT.at });
+    expect(JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}')).toMatchObject({ stillRidingAt: pressedAt, deniedAlightAt: ALIGHT.at });
+    // сервер досі каже про той самий вихід (відповідь ще не дійшла): питання вже не показується
+    s.api.points.mockResolvedValueOnce({ ride: view({ phase: 'riding', alighting: ALIGHT }) });
+    s.advance(15_000);
+    await s.tracker.tick();
+    expect(s.api.points.mock.calls[1][0]).toMatchObject({ stillRidingAt: pressedAt });
+    expect(s.tracker.getState().deniedAlightAt).toBe(ALIGHT.at);
+    expect(JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}').stillRidingAt).toBeUndefined();
+  });
+
+  it('«Ні», натиснуте, поки пакет у дорозі, іде одразу за ним, а не через 15 с', async () => {
+    const s = await asked();
+    let release: (v: { ride: RideView }) => void = () => undefined;
+    s.api.points.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    s.fix();
+    s.advance(15_000);
+    const flying = s.tracker.tick();
+    await Promise.resolve();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    // пакет ще в дорозі — людина відповідає
+    s.advance(500);
+    const pressedAt = s.now();
+    await s.tracker.stillRiding();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    s.api.points.mockResolvedValueOnce({ ride: view({ phase: 'riding', alighting: null }) });
+    release({ ride: view({ phase: 'riding', alighting: ALIGHT }) });
+    await flying;
+    expect(s.api.points).toHaveBeenCalledTimes(2);
+    expect(s.api.points.mock.calls[0][0]).not.toHaveProperty('stillRidingAt');
+    expect(s.api.points.mock.calls[1][0]).toMatchObject({ fixes: [], stillRidingAt: pressedAt });
+    expect(JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}').stillRidingAt).toBeUndefined();
+  });
+
+  it('сервер відхилив пакет із відповіддю (400): відповіді він не знає — питання повертається, нічого не зациклюється', async () => {
+    const s = await asked();
+    s.api.points.mockRejectedValueOnce(httpError(400));
+    await s.tracker.stillRiding();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    expect(s.tracker.getState()).toMatchObject({ step: 'active', deniedAlightAt: null, view: { alighting: ALIGHT } });
+    const saved = JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}');
+    expect(saved.stillRidingAt).toBeUndefined();
+    expect(saved.deniedAlightAt).toBeUndefined();
+  });
+
+  it('без питання «Ні» нічого не робить; «Завершити» під час питання — звичайне завершення', async () => {
+    const s = await started();
+    await s.tracker.stillRiding();
+    expect(s.api.points).not.toHaveBeenCalled();
+    const a = await asked();
+    await a.tracker.end();
+    expect(a.api.end).toHaveBeenCalledTimes(1);
+    expect(a.tracker.getState().step).toBe('ended');
+  });
+});

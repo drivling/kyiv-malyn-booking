@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
+import { alightNote, durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, showPhone, testerPhone } from './ridesText';
 
 const name = (id: string) => ({ st_a: 'Базар', st_b: 'Вокзал' })[id] ?? id;
 
@@ -14,9 +14,17 @@ describe('ridesText', () => {
     expect(durationText('2026-12-07T06:15:00.000Z', null)).toBe('');
   });
 
+  it('«схоже, вийшов» і відповідь «Ні, я ще їду» — у картці поїздки, за Києвом', () => {
+    const name = (id: string) => (id === 'st_1' ? 'Перемоги' : id);
+    expect(alightNote({ alighting: { stopId: 'st_1', at: '2026-12-09T06:19:00Z' }, stillRidingAt: null }, name)).toBe('схоже, вийшов на «Перемоги» о 08:19 — чекаємо відповіді чи строку');
+    expect(alightNote({ alighting: null, stillRidingAt: '2026-12-09T06:17:30Z' }, name)).toBe('відповідав «Ні, я ще їду» о 08:17');
+    expect(alightNote({}, name)).toBeNull();
+  });
+
   it('стан поїздки: що триває, чим скінчилась і яким тоном', () => {
     expect(rideStatus({ status: 'active', phase: 'waiting', endReason: null })).toEqual({ tone: 'busy', label: 'чекає автобус' });
     expect(rideStatus({ status: 'active', phase: 'riding', endReason: null })).toEqual({ tone: 'busy', label: 'їде' });
+    expect(rideStatus({ status: 'active', phase: 'riding', endReason: null, alighting: { stopId: 'st_1', at: '2026-12-09T06:19:00Z' } })).toEqual({ tone: 'busy', label: 'схоже, вийшов' });
     expect(rideStatus({ status: 'finalizing', phase: 'ended', endReason: 'alighted' })).toEqual({ tone: 'warn', label: 'завершується' });
     expect(rideStatus({ status: 'ended', phase: 'ended', endReason: 'alighted' })).toEqual({ tone: 'ok', label: 'вийшов' });
     expect(rideStatus({ status: 'ended', phase: 'ended', endReason: 'silent' })).toEqual({ tone: 'warn', label: 'телефон замовк' });

@@ -15,6 +15,25 @@ export const DEFAULT_RIDE_RULES: RideRewardRules = {
   payoutUah: 100,
 };
 
+/** Строк питання словами: «10 с», «пів хвилини», «хвилину», «2 хв» */
+function holdWords(sec: number): string {
+  if (sec < 25) return `${Math.max(1, Math.round(sec))} с`;
+  if (sec <= 45) return 'пів хвилини';
+  if (sec < 90) return 'хвилину';
+  return `${Math.round(sec / 60)} хв`;
+}
+
+/**
+ * Пояснення під «Схоже, ви вийшли»: що буде без відповіді. Строк — `until − since` з відповіді сервера
+ * (`view.alighting`; `since` — коли сервер уперше побачив вихід, старий сервер його не має — тоді від `at`), словами,
+ * а не годинником: він короткий (типово 30 с), а годинник телефона може розходитися з серверним.
+ */
+export function alightAskText(alighting: { at: string; since?: string; until: string }): string {
+  const sec = (Date.parse(alighting.until) - Date.parse(alighting.since ?? alighting.at)) / 1000;
+  const when = Number.isFinite(sec) && sec > 0 ? `за ${holdWords(sec)}` : 'невдовзі';
+  return `Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама ${when}.`;
+}
+
 /** «1 бал», «2 бали», «5 балів» */
 export function pointsWord(n: number): string {
   const d = Math.abs(n) % 10;

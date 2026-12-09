@@ -442,6 +442,7 @@ function matchRide(plan, fixes, opts) {
     let reason = null;
     let endedAt = null;
     let alightStop = null;
+    let alightAt = null;
     // стоїть посеред поїздки довше, ніж можна: далі точок не слухаємо
     let anchor = b;
     for (let k = b + 1; k <= e; k++) {
@@ -457,7 +458,7 @@ function matchRide(plan, fixes, opts) {
         const v = lastVehicleNode(view, e, cfg);
         const stand = pts[nodes[v].i];
         const stop = nearestStop((0, plan_1.chainStops)(plan, nodes[v].c), nodes[v].h, cfg.alightNearM);
-        // повільно відійшов від місця, де автобус став: вийшов
+        // повільно відійшов від місця, де автобус став: вийшов (якщо людина цей вихід не заперечила)
         let walked = false;
         let leftAt = T[v];
         for (let i = nodes[v].i + 1; i < pts.length; i++) {
@@ -468,7 +469,9 @@ function matchRide(plan, fixes, opts) {
                 continue;
             const dt = (pts[i].t - leftAt) / 1000;
             if (dt >= cfg.alightConfirmSec && d / dt < vmin) {
-                walked = true;
+                walked = opts.stillRidingAt == null || pts[i].t > opts.stillRidingAt;
+                if (walked)
+                    alightAt = pts[i].t;
                 break;
             }
         }
@@ -691,6 +694,7 @@ function matchRide(plan, fixes, opts) {
         stopsCounted: passes.filter((p) => p.counted).length,
         last: { t: T[e], chain: tailNode.c, s: Math.round(tailNode.h), lat: tailPt.lat, lng: tailPt.lng },
         track,
+        alight: reason === 'alighted' && alightStop && alightAt !== null ? { stopId: alightStop.stopId, at: Math.round(alightAt) } : null,
     };
 }
 /** Ланцюжки, якими поїздка могла б їхати далі з останнього місця (для екрана поїздки й рейсу поза графіком) */

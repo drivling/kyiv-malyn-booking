@@ -12,6 +12,13 @@
  * Тоді в треку на мить зʼявляється розрив, довший за `silentSec`, і розбір каже «кінець». Такий кінець не
  * остаточний, поки точкам з-за дірки менше `HOLE_GRACE_MS` на сервері: старший пакет ще може її закрити.
  *
+ * **«Схоже, ви вийшли».** Вихід (`alighted`) поїздку одразу не завершує: ще `session.alightHoldSec` від миті, коли
+ * сервер уперше його побачив (`alight.seenAt` у підсумку — не мить точки GPS: пакет міг прийти із запізненням, а
+ * людина має встигнути відповісти), вона жива — автобус міг повзти від зупинки в заторі зі швидкістю пішохода. Нові точки
+ * зі швидкістю транспорту повертають «їде» самі; людина може відповісти «Так» («Завершити») або «Ні, я ще їду»
+ * (`stillRidingAt` у пакеті → `TransportRide.stillRidingAt`: вихід, підтверджений не пізніше, розбір не бере). Без
+ * відповіді поїздка завершується наступним перерахунком після строку — пакетом або сторожем.
+ *
  * **Поїздка, яку не розібрати** (план іншої версії після деплою, зіпсований рядок, помилка розбору) не лишається
  * активною назавжди: вона завершується як `expired` з тим, що вже зараховано, без треку.
  *
@@ -34,6 +41,7 @@ import { recordPeopleEvents } from '../people/store';
 import { ERASED_RIDE_CLIENT } from '../person-erase';
 import { PRIMARY_SITE, siteForCityCode, transportCityCodes } from '../site-domains';
 import type { RidesConfig } from './config';
+import type { RideMatch } from './track';
 import type { RideLiveSource } from './live';
 import { buildRidePlan, readRidePlan, type RidePlan } from './plan';
 import {
@@ -44,6 +52,7 @@ import {
   finalReason,
   isServerEndCause,
   readRideSummary,
+  serverMomentMs,
   type RawFix,
   type RideBatchInput,
   type RideFinalReason,
@@ -122,6 +131,45 @@ const json = (v: unknown) => v as unknown as Prisma.InputJsonValue;
 /** Номер, під яким точки поїздки лежать серед точок автобусів */
 export const rideVehicleId = (rideId: number) => `ride:${rideId}`;
 
+/**
+ * той самий вихід у двох перерахунках: та сама зупинка, а мить підтвердження зсунулась не більше ніж на це (час точок
+ * уточнюється з кожним пакетом — `clockOffsetMs`), мс
+ */
+export const SAME_ALIGHT_MS = 30_000;
+
+/**
+ * Коли сервер уперше побачив цей вихід: мить із попереднього підсумку поїздки, якщо там той самий вихід, інакше
+ * «зараз». Від неї рахується строк питання «Схоже, ви вийшли»: пакет із точкою, що підтвердила вихід, міг прийти
+ * із запізненням (без мережі, вкладка у фоні), а питання людина бачить лише після нього.
+ */
+export function alightSeenAt(alight: { stopId: string; at: number }, prevSummaryRaw: unknown, now: Date): number {
+  const prev = readRideSummary(prevSummaryRaw)?.alight;
+  const same = prev && prev.stopId === alight.stopId && Math.abs(prev.at - alight.at) <= SAME_ALIGHT_MS;
+  return same && prev.seenAt != null ? Math.min(prev.seenAt, now.getTime()) : now.getTime();
+}
+
+/**
+ * «Схоже, ви вийшли»: розбір бачить вихід, але поїздку ще тримаємо — людина не просила завершити, а відколи сервер
+ * уперше побачив цей вихід (`seenAt`), минуло менше `session.alightHoldSec`.
+ */
+export function alightHeld(
+  match: Pick<RideMatch, 'phase' | 'endReason' | 'alight'>,
+  row: Pick<RideRow, 'endRequestedAt'>,
+  seenAt: number | null,
+  now: Date,
+  cfg: Pick<RidesConfig, 'session'>
+): boolean {
+  if (match.phase !== 'ended' || match.endReason !== 'alighted' || !match.alight || seenAt === null || row.endRequestedAt) return false;
+  return now.getTime() - seenAt < cfg.session.alightHoldSec * 1000;
+}
+
+/** Активна поїздка, що чекала відповіді на «схоже, ви вийшли», а строк уже минув (сторожу — перерахувати) */
+export function alightOverdue(summaryRaw: unknown, now: Date, cfg: Pick<RidesConfig, 'session'>): boolean {
+  const summary = readRideSummary(summaryRaw);
+  if (summary?.endReason !== 'alighted' || !summary.alight) return false;
+  return now.getTime() - (summary.alight.seenAt ?? summary.alight.at) >= cfg.session.alightHoldSec * 1000;
+}
+
 export function createRides(deps: RidesDeps) {
   const { prisma, settings } = deps;
   const loadDataset = deps.loadDataset ?? ((cityCode: string) => loadTransportDataset(prisma, cityCode));
@@ -174,6 +222,26 @@ export function createRides(deps: RidesDeps) {
       where: { cityCode: ride.cityCode, id: ride.id, status: 'active', endRequestedAt: null },
       data: { endRequestedAt: at, ...(cause ? { endReason: cause } : {}) },
     });
+  }
+
+  /**
+   * «Ні, я ще їду»: мить відповіді за годинником сервера (не раніше старту й не пізніше «зараз»); пишеться лише
+   * пізніша за ту, що вже є, тож повтор і пакети не по порядку її не відкочують. Запис міняє `version`, як і
+   * перерахунок: перерахунок, що прочитав поїздку до відповіді (сторож після строку), свій кінець уже не запише й
+   * перечитає рядок.
+   */
+  async function markStillRiding(ride: RideRow, at: number, now: Date): Promise<void> {
+    const moment = new Date(Math.min(now.getTime(), Math.max(at, ride.startedAt.getTime())));
+    let row: RideRow | null = ride;
+    for (let attempt = 0; attempt < RECOMPUTE_TRIES; attempt++) {
+      if (!row || row.status !== 'active' || (row.stillRidingAt && row.stillRidingAt >= moment)) return;
+      const { count } = await prisma.transportRide.updateMany({
+        where: { cityCode: row.cityCode, id: row.id, status: 'active', version: row.version },
+        data: { stillRidingAt: moment, version: row.version + 1 },
+      });
+      if (count) return;
+      row = await findRide(ride.cityCode, ride.id);
+    }
   }
 
   /** Сирі точки поїздки геть (поїздку завершено) */
@@ -331,6 +399,7 @@ export function createRides(deps: RidesDeps) {
         now: now.getTime(),
         startedAt: row.startedAt.getTime(),
         endedAt: row.endRequestedAt ? row.endRequestedAt.getTime() : null,
+        stillRidingAt: row.stillRidingAt ? row.stillRidingAt.getTime() : null,
         flushing,
         cfg,
       });
@@ -367,10 +436,15 @@ export function createRides(deps: RidesDeps) {
         if (await claimFinalizing(row, final, now)) return finishFinalizing(cityCode, id, now);
         continue;
       }
-      const { match, summary, hole } = computed;
+      const { match, hole } = computed;
+      // вихід: коли сервер уперше його побачив — із попереднього підсумку або «зараз»
+      const seenAt = match.alight ? alightSeenAt(match.alight, row.summary, now) : null;
+      const summary = computed.summary.alight && seenAt !== null ? { ...computed.summary, alight: { ...computed.summary.alight, seenAt } } : computed.summary;
       // кінець через дірку в треку, яку ще може закрити пакет, що запізнився, — поки не остаточний
       const held = match.phase === 'ended' && hole !== null && now.getTime() - hole.heardAt < HOLE_GRACE_MS;
-      if (match.phase === 'ended' && !held) {
+      // «схоже, ви вийшли»: вихід ще не остаточний, поки людина могла б відповісти; «Завершити» його не чекає
+      const alighting = alightHeld(match, row, seenAt, now, cfg);
+      if (match.phase === 'ended' && !held && !alighting) {
         const final: RideFinal = {
           endReason: finalReason(match.endReason, row.endReason),
           endedAt: match.endedAt ?? row.endRequestedAt?.getTime() ?? now.getTime(),
@@ -381,8 +455,9 @@ export function createRides(deps: RidesDeps) {
         continue;
       }
       const data = {
-        // поки чекаємо на дірку, людина бачить те, що було зараховано до неї
-        ...(held ? {} : { phase: match.phase, stopsCounted: match.stopsCounted, summary: json(summary) }),
+        // поки чекаємо на дірку, людина бачить те, що було зараховано до неї; поки чекаємо відповіді на «схоже, ви
+        // вийшли», поїздка «їде», а підсумок уже з виходом (з нього `rideView` бере зупинку й строк)
+        ...(held ? {} : { phase: alighting ? 'riding' : match.phase, stopsCounted: match.stopsCounted, summary: json(summary) }),
         fixCount: rows.length,
         version: row.version + 1,
         // пакети двох контейнерів можуть записатись не в тому порядку, в якому прийшли: час останнього не йде назад
@@ -461,6 +536,7 @@ export function createRides(deps: RidesDeps) {
     const inserted = await insertFixes(ride, batch, now, cfg);
     // місце для точок скінчилось: далі поїздку не видно, тож вона завершується тут, із тим, що вже зараховано
     if (batch.fixes.length && ride.fixCount + inserted >= cfg.session.maxFixes) await requestEnd(ride, now, 'expired');
+    if (batch.stillRidingAt != null) await markStillRiding(ride, serverMomentMs(batch.stillRidingAt, batch.sentAt, now.getTime()), now);
     const after = await recompute(cityCode, ride.id, now, { batchAt: now, flushing: batch.fixes.length > 0 });
     // поїздку завершили, поки пакет писався: його точки вже нікому не потрібні
     if (inserted && after?.status === 'ended') await purgeRaw(cityCode, ride.id, now);
@@ -523,7 +599,7 @@ export function createRides(deps: RidesDeps) {
     const open = await prisma.transportRide.findMany({
       where: { cityCode, status: { in: ['active', 'finalizing'] } },
       orderBy: { id: 'asc' },
-      select: { id: true, status: true, clientId: true, personId: true, startedAt: true, lastBatchAt: true, finalizingAt: true, endRequestedAt: true },
+      select: { id: true, status: true, clientId: true, personId: true, startedAt: true, lastBatchAt: true, finalizingAt: true, endRequestedAt: true, summary: true },
     });
     for (const ride of open) {
       if (ride.status !== 'finalizing') continue;
@@ -546,7 +622,9 @@ export function createRides(deps: RidesDeps) {
       const tooLong = now.getTime() - ride.startedAt.getTime() >= cfg.session.maxRideSec * 1000;
       // завершити вже попросили («Завершити», рішення сервера), а поїздка досі активна: перерахунок тоді не дійшов кінця
       const asked = ride.endRequestedAt != null;
-      if (!replaced && !quiet && !tooLong && !asked) continue;
+      // «схоже, ви вийшли» без відповіді, а сторінку закрили: строк минув — завершити, не чекаючи тиші
+      const alightDue = alightOverdue(ride.summary, now, cfg);
+      if (!replaced && !quiet && !tooLong && !asked && !alightDue) continue;
       await step(`поїздка ${cityCode}/${ride.id}`, async () => {
         if (replaced) await requestEnd({ cityCode, id: ride.id }, now, 'replaced');
         const after = await recompute(cityCode, ride.id, now);
@@ -700,6 +778,7 @@ const RIDE_ADMIN_SELECT = {
   startedAt: true,
   lastBatchAt: true,
   endRequestedAt: true,
+  stillRidingAt: true,
   endedAt: true,
   rawPurgedAt: true,
   fixCount: true,
@@ -737,6 +816,9 @@ export function rideAdminRow(row: RideAdminSource, reward: RideAdminReward | nul
     startedAt: row.startedAt.toISOString(),
     lastBatchAt: iso(row.lastBatchAt),
     endRequestedAt: iso(row.endRequestedAt),
+    stillRidingAt: iso(row.stillRidingAt),
+    // «схоже, вийшов»: поїздка ще жива, а розбір уже бачить вихід (зупинка й мить підтвердження)
+    alighting: row.status === 'active' && summary?.endReason === 'alighted' && summary.alight ? { stopId: summary.alight.stopId, at: new Date(summary.alight.at).toISOString() } : null,
     endedAt: iso(row.endedAt),
     rawPurgedAt: iso(row.rawPurgedAt),
     fixCount: row.fixCount,
