@@ -299,9 +299,11 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       store.saveBuffer(buffer);
     };
     const still = session.stillRidingAt;
+    /** відповідь «Ні, я ще їду» цього пакета ще та сама (людина за цей час не натиснула знову) */
+    const sameAnswer = () => still !== undefined && session.stillRidingAt === still;
     const answered = () => {
-      // відповідь дійшла (або сервер відхилив пакет): більше її не шлемо; нове натискання за цей час — лишаємо
-      if (still !== undefined && session.stillRidingAt === still) delete session.stillRidingAt;
+      // відповідь дійшла: більше її не шлемо; нове натискання за цей час — лишаємо
+      if (sameAnswer()) delete session.stillRidingAt;
     };
     try {
       const { ride } = await api.points({ rideId: session.rideId, secret: session.secret, sentAt: now(), fixes: batch, ...(still !== undefined ? { stillRidingAt: still } : {}), ...city });
@@ -315,7 +317,12 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
       if (r !== 'drop') return r;
       // сервер відхилив сам пакет (400): повтор нічого не змінить — далі без нього
       drop();
-      answered();
+      if (sameAnswer()) {
+        // разом із пакетом відхилено й відповідь: сервер її не знає, тож питання повертається на екран
+        delete session.stillRidingAt;
+        delete session.deniedAlightAt;
+        if (keep()) set({ deniedAlightAt: null });
+      }
       set({});
       return 'ok';
     }
@@ -323,7 +330,8 @@ export function createRideTracker(deps: RideTrackerDeps, initial: RideSession): 
 
   async function flush(): Promise<void> {
     let first = true;
-    while (live() && !state.ending && (first || buffer.length)) {
+    // відповідь «Ні, я ще їду», натиснута, поки пакет був у дорозі, не чекає наступного разу — іде одразу за ним
+    while (live() && !state.ending && (first || buffer.length || session.stillRidingAt !== undefined)) {
       first = false;
       const batch = buffer.slice(0, RIDE_BATCH_MAX);
       // порожній пакет — рідко, хіба що в ньому відповідь «Ні, я ще їду»

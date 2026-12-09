@@ -24,11 +24,12 @@ function holdWords(sec: number): string {
 }
 
 /**
- * Пояснення під «Схоже, ви вийшли»: що буде без відповіді. Строк — `until − at` з відповіді сервера (`view.alighting`),
- * словами, а не годинником: він короткий (типово 30 с), а годинник телефона може розходитися з серверним.
+ * Пояснення під «Схоже, ви вийшли»: що буде без відповіді. Строк — `until − since` з відповіді сервера
+ * (`view.alighting`; `since` — коли сервер уперше побачив вихід, старий сервер його не має — тоді від `at`), словами,
+ * а не годинником: він короткий (типово 30 с), а годинник телефона може розходитися з серверним.
  */
-export function alightAskText(alighting: { at: string; until: string }): string {
-  const sec = (Date.parse(alighting.until) - Date.parse(alighting.at)) / 1000;
+export function alightAskText(alighting: { at: string; since?: string; until: string }): string {
+  const sec = (Date.parse(alighting.until) - Date.parse(alighting.since ?? alighting.at)) / 1000;
   const when = Number.isFinite(sec) && sec > 0 ? `за ${holdWords(sec)}` : 'невдовзі';
   return `Якщо автобус просто повільно їде чи стоїть у заторі — натисніть «Ні, я ще їду». Інакше поїздка завершиться сама ${when}.`;
 }

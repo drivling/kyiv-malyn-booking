@@ -234,7 +234,12 @@ function rideView(row, cfg, reward = null) {
         nextStopId: active ? (summary?.nextStopId ?? null) : null,
         trip,
         alighting: alight
-            ? { stopId: alight.stopId, at: new Date(alight.at).toISOString(), until: new Date(alight.at + cfg.session.alightHoldSec * 1000).toISOString() }
+            ? {
+                stopId: alight.stopId,
+                at: new Date(alight.at).toISOString(),
+                since: new Date(alight.seenAt ?? alight.at).toISOString(),
+                until: new Date((alight.seenAt ?? alight.at) + cfg.session.alightHoldSec * 1000).toISOString(),
+            }
             : null,
         sendEverySec: cfg.session.sendEverySec,
         reward: active ? null : reward,

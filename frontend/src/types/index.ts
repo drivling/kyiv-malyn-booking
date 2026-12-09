@@ -2151,9 +2151,10 @@ export interface RideView {
   trip: { tripId: string; serviceDate: string; status: string } | null;
   /**
    * «Схоже, ви вийшли»: сервер бачить вихід на `stopId`, але тримає поїздку до `until` (автобус міг повзти в заторі).
-   * `at` — мить, коли вихід підтвердився; «Ні, я ще їду» відповідає саме на нього. Старий сервер поля не має.
+   * `at` — мить, коли вихід підтвердився; «Ні, я ще їду» відповідає саме на нього; `since` — коли сервер уперше його
+   * побачив (від неї рахується строк `until`). Старий сервер поля не має.
    */
-  alighting?: { stopId: string; at: string; until: string } | null;
+  alighting?: { stopId: string; at: string; since?: string; until: string } | null;
   sendEverySec: number;
   /** бали завершеної поїздки людини з номером (фаза 4); поки триває — null */
   reward?: RideReward | null;
@@ -2254,7 +2255,8 @@ export interface RideSettingsView {
     /** відключені номери: поїздки не стартують, бали не нараховуються (фаза 4) */
     blocked: string[];
     cities: string[];
-    session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
+    /** `alightHoldSec` — строк питання «Схоже, ви вийшли», с (старий сервер поля не має) */
+    session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number; alightHoldSec?: number };
     reward: RideRewardSetting;
     /** фаза 5: час рейсів за GPS пасажирів — на публічному табло */
     publicDelays?: boolean;

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RIDE_HISTORY_MAX = exports.rideVehicleId = exports.HOLE_GRACE_MS = exports.FINALIZING_STALE_MS = void 0;
+exports.RIDE_HISTORY_MAX = exports.SAME_ALIGHT_MS = exports.rideVehicleId = exports.HOLE_GRACE_MS = exports.FINALIZING_STALE_MS = void 0;
+exports.alightSeenAt = alightSeenAt;
 exports.alightHeld = alightHeld;
 exports.alightOverdue = alightOverdue;
 exports.createRides = createRides;
@@ -22,7 +23,8 @@ exports.rideAdminRow = rideAdminRow;
  * остаточний, поки точкам з-за дірки менше `HOLE_GRACE_MS` на сервері: старший пакет ще може її закрити.
  *
  * **«Схоже, ви вийшли».** Вихід (`alighted`) поїздку одразу не завершує: ще `session.alightHoldSec` від миті, коли
- * розбір його підтвердив, вона жива — автобус міг повзти від зупинки в заторі зі швидкістю пішохода. Нові точки
+ * сервер уперше його побачив (`alight.seenAt` у підсумку — не мить точки GPS: пакет міг прийти із запізненням, а
+ * людина має встигнути відповісти), вона жива — автобус міг повзти від зупинки в заторі зі швидкістю пішохода. Нові точки
  * зі швидкістю транспорту повертають «їде» самі; людина може відповісти «Так» («Завершити») або «Ні, я ще їду»
  * (`stillRidingAt` у пакеті → `TransportRide.stillRidingAt`: вихід, підтверджений не пізніше, розбір не бере). Без
  * відповіді поїздка завершується наступним перерахунком після строку — пакетом або сторожем.
@@ -66,20 +68,35 @@ const json = (v) => v;
 const rideVehicleId = (rideId) => `ride:${rideId}`;
 exports.rideVehicleId = rideVehicleId;
 /**
- * «Схоже, ви вийшли»: розбір бачить вихід, але поїздку ще тримаємо — людина не просила завершити, а від підтвердження
- * виходу минуло менше `session.alightHoldSec`.
+ * той самий вихід у двох перерахунках: та сама зупинка, а мить підтвердження зсунулась не більше ніж на це (час точок
+ * уточнюється з кожним пакетом — `clockOffsetMs`), мс
  */
-function alightHeld(match, row, now, cfg) {
-    if (match.phase !== 'ended' || match.endReason !== 'alighted' || !match.alight || row.endRequestedAt)
+exports.SAME_ALIGHT_MS = 30000;
+/**
+ * Коли сервер уперше побачив цей вихід: мить із попереднього підсумку поїздки, якщо там той самий вихід, інакше
+ * «зараз». Від неї рахується строк питання «Схоже, ви вийшли»: пакет із точкою, що підтвердила вихід, міг прийти
+ * із запізненням (без мережі, вкладка у фоні), а питання людина бачить лише після нього.
+ */
+function alightSeenAt(alight, prevSummaryRaw, now) {
+    const prev = (0, session_1.readRideSummary)(prevSummaryRaw)?.alight;
+    const same = prev && prev.stopId === alight.stopId && Math.abs(prev.at - alight.at) <= exports.SAME_ALIGHT_MS;
+    return same && prev.seenAt != null ? Math.min(prev.seenAt, now.getTime()) : now.getTime();
+}
+/**
+ * «Схоже, ви вийшли»: розбір бачить вихід, але поїздку ще тримаємо — людина не просила завершити, а відколи сервер
+ * уперше побачив цей вихід (`seenAt`), минуло менше `session.alightHoldSec`.
+ */
+function alightHeld(match, row, seenAt, now, cfg) {
+    if (match.phase !== 'ended' || match.endReason !== 'alighted' || !match.alight || seenAt === null || row.endRequestedAt)
         return false;
-    return now.getTime() - match.alight.at < cfg.session.alightHoldSec * 1000;
+    return now.getTime() - seenAt < cfg.session.alightHoldSec * 1000;
 }
 /** Активна поїздка, що чекала відповіді на «схоже, ви вийшли», а строк уже минув (сторожу — перерахувати) */
 function alightOverdue(summaryRaw, now, cfg) {
     const summary = (0, session_1.readRideSummary)(summaryRaw);
     if (summary?.endReason !== 'alighted' || !summary.alight)
         return false;
-    return now.getTime() - summary.alight.at >= cfg.session.alightHoldSec * 1000;
+    return now.getTime() - (summary.alight.seenAt ?? summary.alight.at) >= cfg.session.alightHoldSec * 1000;
 }
 function createRides(deps) {
     const { prisma, settings } = deps;
@@ -132,14 +149,24 @@ function createRides(deps) {
     }
     /**
      * «Ні, я ще їду»: мить відповіді за годинником сервера (не раніше старту й не пізніше «зараз»); пишеться лише
-     * пізніша за ту, що вже є, тож повтор і пакети не по порядку її не відкочують.
+     * пізніша за ту, що вже є, тож повтор і пакети не по порядку її не відкочують. Запис міняє `version`, як і
+     * перерахунок: перерахунок, що прочитав поїздку до відповіді (сторож після строку), свій кінець уже не запише й
+     * перечитає рядок.
      */
     async function markStillRiding(ride, at, now) {
         const moment = new Date(Math.min(now.getTime(), Math.max(at, ride.startedAt.getTime())));
-        await prisma.transportRide.updateMany({
-            where: { cityCode: ride.cityCode, id: ride.id, status: 'active', OR: [{ stillRidingAt: null }, { stillRidingAt: { lt: moment } }] },
-            data: { stillRidingAt: moment },
-        });
+        let row = ride;
+        for (let attempt = 0; attempt < RECOMPUTE_TRIES; attempt++) {
+            if (!row || row.status !== 'active' || (row.stillRidingAt && row.stillRidingAt >= moment))
+                return;
+            const { count } = await prisma.transportRide.updateMany({
+                where: { cityCode: row.cityCode, id: row.id, status: 'active', version: row.version },
+                data: { stillRidingAt: moment, version: row.version + 1 },
+            });
+            if (count)
+                return;
+            row = await findRide(ride.cityCode, ride.id);
+        }
     }
     /** Сирі точки поїздки геть (поїздку завершено) */
     async function purgeRaw(cityCode, rideId, now) {
@@ -329,11 +356,14 @@ function createRides(deps) {
                     return finishFinalizing(cityCode, id, now);
                 continue;
             }
-            const { match, summary, hole } = computed;
+            const { match, hole } = computed;
+            // вихід: коли сервер уперше його побачив — із попереднього підсумку або «зараз»
+            const seenAt = match.alight ? alightSeenAt(match.alight, row.summary, now) : null;
+            const summary = computed.summary.alight && seenAt !== null ? { ...computed.summary, alight: { ...computed.summary.alight, seenAt } } : computed.summary;
             // кінець через дірку в треку, яку ще може закрити пакет, що запізнився, — поки не остаточний
             const held = match.phase === 'ended' && hole !== null && now.getTime() - hole.heardAt < exports.HOLE_GRACE_MS;
             // «схоже, ви вийшли»: вихід ще не остаточний, поки людина могла б відповісти; «Завершити» його не чекає
-            const alighting = alightHeld(match, row, now, cfg);
+            const alighting = alightHeld(match, row, seenAt, now, cfg);
             if (match.phase === 'ended' && !held && !alighting) {
                 const final = {
                     endReason: (0, session_1.finalReason)(match.endReason, row.endReason),

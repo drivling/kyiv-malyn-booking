@@ -502,8 +502,32 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
     const views = await drive(w, c, ride, t.fixes);
     const asked = views.find((v) => v.alighting);
     expect(asked?.alighting?.stopId).toBe('st_0024');
-    expect(Date.parse(asked!.alighting!.until) - Date.parse(asked!.alighting!.at)).toBe(30_000);
+    // строк — від миті, коли сервер уперше побачив вихід (пакет із тією точкою), а не від самої точки GPS
+    const since = Date.parse(asked!.alighting!.since);
+    expect(Date.parse(asked!.alighting!.until) - since).toBe(30_000);
+    expect(since).toBeGreaterThan(Date.parse(asked!.alighting!.at));
+    expect(since - Date.parse(asked!.alighting!.at)).toBeLessThanOrEqual(16_000);
+    // наступний пакет (за 15 с) питання ще застає, а той, що після строку, поїздку завершує
+    expect(views[views.indexOf(asked!) + 1]).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' } });
     expect(views[views.length - 1]).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024' });
+  });
+
+  it('пакет із точками виходу прийшов через 2 хв (без мережі): питання все одно є, строк — від цього пакета', async () => {
+    const w = world({ session: { alightHoldSec: DEFAULT_SESSION.alightHoldSec } });
+    const c = await w.container();
+    const t = trip();
+    w.clock = t.startAt;
+    const ride = await start(c);
+    // до виходу — як завжди; усе після зупинки «st_0024» лежало в телефоні й прийшло одним пакетом за 2 хв
+    const cut = t.fixes.length - 30;
+    await drive(w, c, ride, t.fixes.slice(0, cut));
+    const lateAt = t.fixes[t.fixes.length - 1].t + 120_000;
+    const late = await send(w, c, ride, t.fixes.slice(cut), { at: lateAt });
+    expect(late).toMatchObject({ status: 'active', phase: 'riding', alighting: { stopId: 'st_0024', since: new Date(lateAt).toISOString(), until: new Date(lateAt + 30_000).toISOString() } });
+    expect(lateAt - Date.parse(late.alighting!.at)).toBeGreaterThan(60_000);
+    // «Ні, я ще їду» ще встигає; без відповіді — кінець після строку
+    expect(await send(w, c, ride, [], { at: lateAt + 20_000 })).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' } });
+    expect(await send(w, c, ride, [], { at: lateAt + 31_000 })).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
   });
 
   it('без утримання затор посеред маршруту обриває поїздку на «st_0094» — тому утримання й є', async () => {
@@ -525,7 +549,7 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
     const views = await drive(w, c, ride, t.fixes);
     const last = views[views.length - 1];
     expect(last).toMatchObject({ status: 'active', phase: 'riding', stopsCounted: 6, alighting: { stopId: 'st_0024' } });
-    const at = Date.parse(last.alighting!.at);
+    const at = Date.parse(last.alighting!.since);
     expect(Date.parse(last.alighting!.until) - at).toBe(120_000);
     expect(views.every((v) => v.status === 'active')).toBe(true);
     expect(w.rows()[0]).toMatchObject({ status: 'active', phase: 'riding', stopsCounted: 6 });
@@ -546,7 +570,7 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
     expect(views.find((v) => v.alighting)?.alighting?.stopId).toBe('st_0094');
     const last = views[views.length - 1];
     expect(last).toMatchObject({ status: 'active', stopsCounted: 6, alighting: { stopId: 'st_0024' } });
-    expect(await send(w, c, ride, [], { at: Date.parse(last.alighting!.at) + 121_000 })).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
+    expect(await send(w, c, ride, [], { at: Date.parse(last.alighting!.since) + 121_000 })).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6 });
   });
 
   it('затор довший за строк і без відповіді: питання було, поїздка завершується на «st_0094»', async () => {
@@ -575,15 +599,18 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
         answered = true;
         expect(view.alighting.stopId).toBe('st_0094');
         // відповідь — у наступному пакеті (тут порожньому), мить натискання за годинником телефона
+        const before = w.rows()[0].version as number;
         const after = await send(w, c, ride, [], { at: w.clock + 2000, extra: { stillRidingAt: w.clock + 1000 } });
         expect(after).toMatchObject({ status: 'active', phase: 'riding', alighting: null });
         expect(w.rows()[0].stillRidingAt).toEqual(new Date(w.clock - 1000));
+        // відповідь сама міняє версію рядка (і ще раз — перерахунок): перерахунок, що почався до неї, свого не запише
+        expect(w.rows()[0].version).toBe(before + 2);
       }
     }
     expect(answered).toBe(true);
     const last = views[views.length - 1];
     expect(last).toMatchObject({ status: 'active', alighting: { stopId: 'st_0024' } });
-    const done = await send(w, c, ride, [], { at: Date.parse(last.alighting!.at) + 121_000 });
+    const done = await send(w, c, ride, [], { at: Date.parse(last.alighting!.since) + 121_000 });
     expect(done).toMatchObject({ status: 'ended', endReason: 'alighted', stopsCounted: 6, lastStopId: 'st_0024' });
   });
 
@@ -624,7 +651,7 @@ describe('«Схоже, ви вийшли» (alightHoldSec)', () => {
     w.clock = t.startAt;
     const ride = await start(c);
     const views = await drive(w, c, ride, t.fixes);
-    const at = Date.parse(views[views.length - 1].alighting!.at);
+    const at = Date.parse(views[views.length - 1].alighting!.since);
     expect(await c.rides.watch(new Date(at + 60_000))).toMatchObject({ recomputed: 0, ended: 0 });
     expect(w.rows()[0].status).toBe('active');
     w.clock = at + 125_000;

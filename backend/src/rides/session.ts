@@ -194,8 +194,12 @@ export interface RideSummary {
   nextStopId: string | null;
   /** сирих точок у розрахунку */
   fixes: number;
-  /** вихід (`alighted`): зупинка й мить, коли його підтвердили (`RideMatch.alight`); до цього поля — немає */
-  alight?: { stopId: string; at: number } | null;
+  /**
+   * Вихід (`alighted`): зупинка й мить, коли його підтвердили (`RideMatch.alight`); до цього поля — немає.
+   * `seenAt` — мить сервера, коли цей вихід уперше потрапив у підсумок (`rides/store.ts` `alightSeenAt`): від неї, а
+   * не від точки GPS, рахується строк питання «Схоже, ви вийшли» — пакет із тією точкою міг прийти із запізненням.
+   */
+  alight?: { stopId: string; at: number; seenAt?: number } | null;
 }
 
 export interface ComputeRideOptions {
@@ -347,9 +351,10 @@ export interface RideView {
   /**
    * «Схоже, ви вийшли»: розбір бачить вихід на `stopId`, але сервер тримає поїздку до `until` — автобус міг просто
    * повзти в заторі. Людина відповідає «Так» (`/transport/rides/end`) або «Ні, я ще їду» (`stillRidingAt` у пакеті);
-   * без відповіді поїздка завершиться сама. `at` — мить, коли вихід підтвердився (ним людина й відповідає).
+   * без відповіді поїздка завершиться сама. `at` — мить, коли вихід підтвердився (ним людина й відповідає); `since` —
+   * коли сервер уперше його побачив: строк `until` — це `since` + `alightHoldSec`.
    */
-  alighting: { stopId: string; at: string; until: string } | null;
+  alighting: { stopId: string; at: string; since: string; until: string } | null;
   /** як часто надсилати пакет, с */
   sendEverySec: number;
   /** що поїздка дала в балах (фаза 4) — лише завершена поїздка людини з номером; інакше null */
@@ -379,7 +384,12 @@ export function rideView(row: RideRowView, cfg: Pick<RidesConfig, 'reward' | 'se
     nextStopId: active ? (summary?.nextStopId ?? null) : null,
     trip,
     alighting: alight
-      ? { stopId: alight.stopId, at: new Date(alight.at).toISOString(), until: new Date(alight.at + cfg.session.alightHoldSec * 1000).toISOString() }
+      ? {
+          stopId: alight.stopId,
+          at: new Date(alight.at).toISOString(),
+          since: new Date(alight.seenAt ?? alight.at).toISOString(),
+          until: new Date((alight.seenAt ?? alight.at) + cfg.session.alightHoldSec * 1000).toISOString(),
+        }
       : null,
     sendEverySec: cfg.session.sendEverySec,
     reward: active ? null : reward,

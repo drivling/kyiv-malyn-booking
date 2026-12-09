@@ -595,6 +595,40 @@ describe('rideTracker — «Схоже, ви вийшли»', () => {
     expect(JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}').stillRidingAt).toBeUndefined();
   });
 
+  it('«Ні», натиснуте, поки пакет у дорозі, іде одразу за ним, а не через 15 с', async () => {
+    const s = await asked();
+    let release: (v: { ride: RideView }) => void = () => undefined;
+    s.api.points.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    s.fix();
+    s.advance(15_000);
+    const flying = s.tracker.tick();
+    await Promise.resolve();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    // пакет ще в дорозі — людина відповідає
+    s.advance(500);
+    const pressedAt = s.now();
+    await s.tracker.stillRiding();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    s.api.points.mockResolvedValueOnce({ ride: view({ phase: 'riding', alighting: null }) });
+    release({ ride: view({ phase: 'riding', alighting: ALIGHT }) });
+    await flying;
+    expect(s.api.points).toHaveBeenCalledTimes(2);
+    expect(s.api.points.mock.calls[0][0]).not.toHaveProperty('stillRidingAt');
+    expect(s.api.points.mock.calls[1][0]).toMatchObject({ fixes: [], stillRidingAt: pressedAt });
+    expect(JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}').stillRidingAt).toBeUndefined();
+  });
+
+  it('сервер відхилив пакет із відповіддю (400): відповіді він не знає — питання повертається, нічого не зациклюється', async () => {
+    const s = await asked();
+    s.api.points.mockRejectedValueOnce(httpError(400));
+    await s.tracker.stillRiding();
+    expect(s.api.points).toHaveBeenCalledTimes(1);
+    expect(s.tracker.getState()).toMatchObject({ step: 'active', deniedAlightAt: null, view: { alighting: ALIGHT } });
+    const saved = JSON.parse(s.local.data.get(RIDE_SESSION_KEY) ?? '{}');
+    expect(saved.stillRidingAt).toBeUndefined();
+    expect(saved.deniedAlightAt).toBeUndefined();
+  });
+
   it('без питання «Ні» нічого не робить; «Завершити» під час питання — звичайне завершення', async () => {
     const s = await started();
     await s.tracker.stillRiding();
