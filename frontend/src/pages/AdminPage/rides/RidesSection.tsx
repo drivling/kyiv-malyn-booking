@@ -141,6 +141,8 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
+  /** «Показати на табло» чекає звіт точності й підтвердження — другий клік за цей час нічого не робить */
+  const checking = useRef(false);
 
   // нове значення з сервера переписує поля одразу, у тому самому рендері (похідний стан, без мигання порожніх полів) —
   // але лише ті поля, чиє значення на сервері справді змінилось: збереження іншого блоку не стирає те, що тут набрано
@@ -197,20 +199,30 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
    * підтвердження з його висновком (звіт не завантажився — так і кажемо).
    */
   const setPublicDelays = async (on: boolean) => {
+    if (checking.current) return;
     if (on) {
-      let said = 'звіт точності не завантажився';
-      let better = false;
+      checking.current = true;
+      setBusy(true);
       try {
-        const report = await apiClient.getRideAccuracy(city, 30);
-        better = report.ride.better === true;
-        said = `звіт точності за 30 днів: ${verdict(report.ride).label}`;
-      } catch {
-        /* скажемо, що звіту немає */
+        let said = 'звіт точності не завантажився';
+        let better = false;
+        try {
+          const report = await apiClient.getRideAccuracy(city, 30);
+          better = report.ride.better === true;
+          said = `звіт точності за 30 днів: ${verdict(report.ride).label}`;
+        } catch {
+          /* скажемо, що звіту немає */
+        }
+        const ask = better
+          ? `Показати людям на табло час рейсів за GPS пасажирів (${said})?`
+          : `Показати людям на табло час рейсів за GPS пасажирів? Увага: ${said}.`;
+        if (!window.confirm(ask)) {
+          setBusy(false);
+          return;
+        }
+      } finally {
+        checking.current = false;
       }
-      const ask = better
-        ? `Показати людям на табло час рейсів за GPS пасажирів (${said})?`
-        : `Показати людям на табло час рейсів за GPS пасажирів? Увага: ${said}.`;
-      if (!window.confirm(ask)) return;
     }
     void save({ publicDelays: on }, on ? 'Час за GPS — на табло' : 'Час за GPS прибрано з табло');
   };
@@ -228,6 +240,9 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
   if (!view) return settings.error ? <p className="admin-rides-error" role="alert">{settings.error}</p> : <p className="admin-rides-dim">Завантаження налаштувань…</p>;
   const { config } = view;
   const here = config.cities.includes(city);
+  /** поїздки потрапляють на табло лише ввімкнені й у місті зі списку (`createRidersLive.forCity`) */
+  const onBoard = config.enabled && here;
+  const boardTone = (on: boolean | undefined) => (on ? (onBoard ? 'ok' : 'warn') : 'off');
 
   return (
     <section className="admin-rides-settings" aria-label="Налаштування поїздок">
@@ -289,8 +304,13 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
       ) : null}
       <fieldset className="admin-rides-rules admin-rides-public">
         <legend>Показ на табло — для всіх, хто дивиться табло й сторінку маршруту</legend>
+        {(config.publicDelays || config.publicUnscheduled) && !onBoard ? (
+          <p className="admin-rides-error" role="note">
+            Табло поки нічого з поїздок не покаже: {config.enabled ? `міста ${city} немає серед міст поїздок` : 'поїздки вимкнено'}.
+          </p>
+        ) : null}
         <div className="admin-rides-settings-row">
-          <StatusPill tone={config.publicDelays ? 'ok' : 'off'}>{config.publicDelays ? 'Час за GPS — на табло' : 'Час за GPS — лише в адмінці'}</StatusPill>
+          <StatusPill tone={boardTone(config.publicDelays)}>{config.publicDelays ? 'Час за GPS — на табло' : 'Час за GPS — лише в адмінці'}</StatusPill>
           <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => void setPublicDelays(!config.publicDelays)}>
             {config.publicDelays ? 'Прибрати з табло' : 'Показати на табло'}
           </button>
@@ -300,7 +320,7 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
           «проїхав о …». Вмикайте, коли «Точність» нижче каже «краще за розклад».
         </p>
         <div className="admin-rides-settings-row">
-          <StatusPill tone={config.publicUnscheduled ? 'ok' : 'off'}>{config.publicUnscheduled ? 'Поза графіком — на табло' : 'Поза графіком — лише в адмінці'}</StatusPill>
+          <StatusPill tone={boardTone(config.publicUnscheduled)}>{config.publicUnscheduled ? 'Поза графіком — на табло' : 'Поза графіком — лише в адмінці'}</StatusPill>
           <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => setPublicUnscheduled(!config.publicUnscheduled)}>
             {config.publicUnscheduled ? 'Прибрати з табло' : 'Показати на табло'}
           </button>

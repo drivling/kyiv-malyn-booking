@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
+import { fireEvent, renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { RidesSection } from './RidesSection';
@@ -293,14 +293,20 @@ describe('RidesSection', () => {
     expect(within(block).getByText('Поза графіком — лише в адмінці')).toBeInTheDocument();
     const [delays, extra] = within(block).getAllByRole('button', { name: 'Показати на табло' });
 
-    await user.click(delays);
+    // подвійний клік, поки вантажиться звіт, — одне питання й один звіт
+    fireEvent.click(delays);
+    fireEvent.click(delays);
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(accuracyAsked).toBe(1);
     expect(confirm.mock.calls[0][0]).toMatch(/Увага: звіт точності за 30 днів: не краще за розклад/);
     expect(puts).toEqual([]);
+    await waitFor(() => expect(delays).toBeEnabled());
     await user.click(delays);
     expect(await within(block).findByText('Час за GPS — на табло')).toBeInTheDocument();
     expect(accuracyAsked).toBe(2);
     expect(last()).toEqual({ value: { match: { offLineM: 70 }, publicDelays: true } });
+    // перемикач увімкнено, а самі поїздки — ні: табло нічого не покаже, і блок так і каже
+    expect(within(block).getByRole('note')).toHaveTextContent('Табло поки нічого з поїздок не покаже: поїздки вимкнено.');
 
     await user.click(extra);
     expect(await within(block).findByText('Поза графіком — на табло')).toBeInTheDocument();

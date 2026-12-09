@@ -8,7 +8,8 @@
  *   питає раз на 30 с, а план поїздки важить 12–24 КБ.
  * - Поріг `two_stops` піднімає ще й «такий самий рейс уже бачили в цей тип дня»: знахідки графіка за
  *   `SEEN_BEFORE_DAYS` днів рахуються лише тоді, коли є рейс поза графіком нижче порога, і живуть у кеші міста
- *   `SEEN_BEFORE_TTL_MS`. Збій знахідок табло не ламає: рейс просто лишається нижче порога.
+ *   `SEEN_BEFORE_TTL_MS`. Збій знахідок табло не ламає: рейс просто лишається нижче порога, а наступна спроба — не
+ *   раніше ніж за `SEEN_BEFORE_FAIL_TTL_MS` (важке читання за 56 днів не повторюється з кожним оновленням табло).
  */
 import type { PrismaClient } from '@prisma/client';
 import type { TransportDataset } from '../local-transport';
@@ -21,6 +22,8 @@ import { listRideHistory, listRidesOnLine } from './store';
 
 export const RIDERS_LIVE_TTL_MS = 10_000;
 export const SEEN_BEFORE_TTL_MS = 30 * 60_000;
+/** знахідки не порахувались — стільки вважаємо «не бачили», перш ніж спробувати знову */
+export const SEEN_BEFORE_FAIL_TTL_MS = 5 * 60_000;
 /** за скільки днів знахідки графіка кажуть «такий рейс уже бачили» — як типовий період звіту */
 export const SEEN_BEFORE_DAYS = 56;
 /** позначок «Факт прибуття» за період у знахідках не більше за це */
@@ -107,48 +110,74 @@ export interface RidersLiveDeps {
   loadDataset: (cityCode: string) => Promise<TransportDataset>;
   ttlMs?: number;
   seenTtlMs?: number;
+  seenFailTtlMs?: number;
 }
 
 type SeenBefore = NonNullable<LiveFromRidesOptions['seenBefore']>;
 
 interface Cached<T> {
   at: number;
+  maxAge: number;
   value: Promise<T>;
 }
+
+/** Збій: що повернути замість значення, скільки його тримати й що написати в журнал */
+interface OnFail<T> {
+  value: T;
+  maxAge: number;
+  log: string;
+}
+
+const NEVER_SEEN: SeenBefore = () => false;
 
 export function createRidersLive(deps: RidersLiveDeps): RidersLive {
   const ttl = deps.ttlMs ?? RIDERS_LIVE_TTL_MS;
   const seenTtl = deps.seenTtlMs ?? SEEN_BEFORE_TTL_MS;
+  const seenFailTtl = deps.seenFailTtlMs ?? SEEN_BEFORE_FAIL_TTL_MS;
   const views = new Map<string, Cached<RiderLiveView>>();
   const seen = new Map<string, Cached<SeenBefore>>();
 
-  /** Значення з кешу, поки воно не старше `maxAge` (і годинник не пішов назад); збій — не кешується */
-  function cached<T>(map: Map<string, Cached<T>>, key: string, at: number, maxAge: number, load: () => Promise<T>): Promise<T> {
+  /**
+   * Значення з кешу, поки воно не старше свого `maxAge` (і годинник не пішов назад). Збій без `fail` не кешується;
+   * з `fail` — кешується його значення на `fail.maxAge`.
+   */
+  function cached<T>(map: Map<string, Cached<T>>, key: string, at: number, maxAge: number, load: () => Promise<T>, fail?: OnFail<T>): Promise<T> {
     const hit = map.get(key);
-    if (hit && at >= hit.at && at - hit.at <= maxAge) return hit.value;
-    const value = load();
-    map.set(key, { at, value });
-    value.catch(() => {
-      if (map.get(key)?.value === value) map.delete(key);
-    });
-    return value;
+    if (hit && at >= hit.at && at - hit.at <= hit.maxAge) return hit.value;
+    const entry: Cached<T> = { at, maxAge, value: load() };
+    if (fail) {
+      entry.value = entry.value.catch((e: unknown) => {
+        console.error(fail.log, e instanceof Error ? e.message : e);
+        entry.maxAge = fail.maxAge;
+        return fail.value;
+      });
+    } else {
+      entry.value.catch(() => {
+        if (map.get(key) === entry) map.delete(key);
+      });
+    }
+    map.set(key, entry);
+    return entry.value;
   }
 
   const seenBefore = (cityCode: string, now: Date): Promise<SeenBefore> =>
-    cached(seen, cityCode, now.getTime(), seenTtl, async () => {
-      const input = await loadFindingsInput(deps.prisma, cityCode, new Date(now.getTime() - SEEN_BEFORE_DAYS * 86_400_000), deps.loadDataset);
-      return seenBeforeOf(input.model, scheduleFindings(input.model, input.rides, input.reports).unscheduled);
-    });
+    cached(
+      seen,
+      cityCode,
+      now.getTime(),
+      seenTtl,
+      async () => {
+        const input = await loadFindingsInput(deps.prisma, cityCode, new Date(now.getTime() - SEEN_BEFORE_DAYS * 86_400_000), deps.loadDataset);
+        return seenBeforeOf(input.model, scheduleFindings(input.model, input.rides, input.reports).unscheduled);
+      },
+      { value: NEVER_SEEN, maxAge: seenFailTtl, log: '❌ rides/public-live: знахідки графіка не порахувались:' }
+    );
 
   async function view(cityCode: string, now: Date, sources: RideLiveSource[], opts: Omit<LiveFromRidesOptions, 'seenBefore'>): Promise<RiderLiveView> {
     const first = liveFromRides(sources, now.getTime(), opts);
     if ((opts.unscheduledConfidence ?? 'two_stops') !== 'two_stops' || !first.extra.some((x) => !x.shown)) return first;
-    try {
-      return liveFromRides(sources, now.getTime(), { ...opts, seenBefore: await seenBefore(cityCode, now) });
-    } catch (e) {
-      console.error('❌ rides/public-live: знахідки графіка не порахувались:', e instanceof Error ? e.message : e);
-      return first;
-    }
+    const seenFn = await seenBefore(cityCode, now);
+    return seenFn === NEVER_SEEN ? first : liveFromRides(sources, now.getTime(), { ...opts, seenBefore: seenFn });
   }
 
   return {

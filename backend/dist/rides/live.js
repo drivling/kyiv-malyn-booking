@@ -17,9 +17,10 @@ exports.EXTRA_DWELL_STOPS = 2;
 /** звичайна стоянка на зупинці, коли рейсу плану на цьому ланцюжку немає й час рахуємо за відстанню, с */
 exports.FALLBACK_DWELL_SEC = 20;
 /**
- * Час рейсу поза графіком на наступних зупинках його ланцюжка: мить на останній пройденій + наш час у дорозі між
- * зупинками за рейсом плану того самого ланцюжка, найближчим за часом на цій зупинці (укорочений — лише до свого
- * кінця). Рейсу, що обслуговує зупинку, немає — за відстанню зі звичайною швидкістю й стоянкою.
+ * Час рейсу поза графіком на наступних зупинках його ланцюжка — до кінця лінії: мить на останній пройденій + наш час у
+ * дорозі між зупинками за рейсом плану того самого ланцюжка, найближчим за часом на цій зупинці. Рейс, що доходить до
+ * кінця лінії, має перевагу над укороченим; за кінцем укороченого (чи коли рейсу, що обслуговує зупинку, немає) — за
+ * відстанню зі звичайною швидкістю й стоянкою.
  */
 function aheadOf(plan, chain, lastStopId, lastStopAt) {
     const stops = (0, plan_1.chainStops)(plan, chain);
@@ -27,28 +28,31 @@ function aheadOf(plan, chain, lastStopId, lastStopAt) {
     if (i < 0)
         return [];
     const index = stops[i].index;
+    const endIndex = stops[stops.length - 1].index;
     let best = null;
-    let bestGap = Infinity;
+    let bestRank = [Infinity, Infinity];
     for (const t of plan.trips) {
         if (t.chain !== chain || index < t.from || index >= t.to)
             continue;
-        const gap = Math.abs(t.departMs + t.sec[index - t.from] * 1000 - lastStopAt);
-        if (gap < bestGap) {
+        // [0 — доходить до кінця лінії, 1 — укорочений; різниця часу на цій зупинці]
+        const rank = [t.to >= endIndex ? 0 : 1, Math.abs(t.departMs + t.sec[index - t.from] * 1000 - lastStopAt)];
+        if (rank[0] < bestRank[0] || (rank[0] === bestRank[0] && rank[1] < bestRank[1])) {
             best = t;
-            bestGap = gap;
+            bestRank = rank;
         }
     }
     const out = [];
+    // від якої зупинки рахуємо за відстанню: остання пройдена, а за кінцем укороченого рейсу — його кінцева
+    let anchor = { s: stops[i].s, ms: lastStopAt, hops: 0 };
     for (const next of stops.slice(i + 1)) {
         let ms;
-        if (best) {
-            if (next.index > best.to)
-                break;
+        if (best && next.index <= best.to) {
             ms = lastStopAt + (best.sec[next.index - best.from] - best.sec[index - best.from]) * 1000;
+            anchor = { s: next.s, ms, hops: 0 };
         }
         else {
-            const hops = out.length + 1;
-            ms = lastStopAt + Math.round(((next.s - stops[i].s) / exports.TYPICAL_SPEED_MPS + hops * exports.FALLBACK_DWELL_SEC) * 1000);
+            anchor.hops += 1;
+            ms = anchor.ms + Math.round(((next.s - anchor.s) / exports.TYPICAL_SPEED_MPS + anchor.hops * exports.FALLBACK_DWELL_SEC) * 1000);
         }
         out.push({ stopId: next.stopId, at: iso(ms) });
     }
@@ -98,12 +102,15 @@ function busGapM(a, b) {
     return Math.abs(a.rawDelaySec - b.rawDelaySec) * speed;
 }
 const lastLeg = (summary) => summary.legs[summary.legs.length - 1];
-/** Пройдені зупинки відрізка з миттю проїзду, у порядку руху (і через прогалину — автобус таки проїхав) */
+/**
+ * Пройдені зупинки відрізка з миттю проїзду, у порядку руху. Лише ті, які телефон справді бачив: мить проїзду
+ * всередині прогалини GPS (`interpolated`) — розрахунок, а табло пише «проїхав о …» як факт.
+ */
 function passedOf(leg) {
     const out = [];
     for (const p of leg.passes) {
         const at = p.departedAt ?? p.arrivedAt;
-        if (p.chain === leg.chain && at !== null)
+        if (p.chain === leg.chain && !p.interpolated && at !== null)
             out.push({ stopId: p.stopId, at: iso(at) });
     }
     return out;

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import type { Direction } from './gtfs-stop-times';
 import { DEFAULT_BIND, DEFAULT_ESTIMATE, type RideBindConfig, type RideEstimateConfig } from './rides/config';
@@ -161,9 +161,15 @@ export interface MergeLiveOptions {
   extra: boolean;
 }
 
-/** Ключ картки рейсу поза графіком: хеш номерів поїздок, щоб номери не виходили назовні */
+/**
+ * Секрет ключів карток поза графіком — свій у кожного процесу. Номери поїздок ідуть підряд, тож простий хеш
+ * перебрати легко; після перезапуску ключ картки зміниться, а це лише ключ React-елемента.
+ */
+const EXTRA_ID_KEY = randomBytes(32);
+
+/** Ключ картки рейсу поза графіком: HMAC номерів поїздок, щоб номери не виходили назовні */
 export function extraId(rideIds: number[]): string {
-  return createHash('sha256').update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
+  return createHmac('sha256', EXTRA_ID_KEY).update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
 }
 
 /**

@@ -272,6 +272,8 @@ function createTransportRidesRouter(deps) {
         try {
             const at = now();
             const [cfg, live] = await Promise.all([settings.get(), liveSettings.get(cityCode)]);
+            // поїздки йдуть на табло лише ввімкнені й у місті з `cities` — як у `createRidersLive.forCity`
+            const onBoard = cfg.enabled && cfg.cities.includes(cityCode);
             const [sources, reports] = await Promise.all([
                 (0, store_2.listRidesOnLine)(prisma, cityCode, at, cfg.estimate.recentSec),
                 // позначки — як табло показало б їх із обома галочками; що ввімкнено насправді — у `shown`
@@ -286,8 +288,8 @@ function createTransportRidesRouter(deps) {
                 shown: {
                     reportsDelay: live.arrivals.delay,
                     reportsMissed: live.arrivals.missed,
-                    ridesDelays: cfg.publicDelays,
-                    ridesUnscheduled: cfg.publicUnscheduled,
+                    ridesDelays: onBoard && cfg.publicDelays,
+                    ridesUnscheduled: onBoard && cfg.publicUnscheduled,
                     unscheduledConfidence: cfg.unscheduledConfidence,
                 },
             });

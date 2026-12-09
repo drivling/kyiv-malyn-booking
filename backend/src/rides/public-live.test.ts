@@ -9,7 +9,7 @@ import { createApp } from '../create-app';
 import { listenLocal } from '../http-test-server';
 import { createTransportTestStore, type StoreRow } from '../transport-test-store';
 import { DEFAULT_RIDES_CONFIG } from './config';
-import { createRidersLive, RIDERS_LIVE_TTL_MS } from './public-live';
+import { createRidersLive, RIDERS_LIVE_TTL_MS, SEEN_BEFORE_FAIL_TTL_MS } from './public-live';
 import type { RideSummary } from './session';
 import type { RidesSettings } from './settings';
 import { RideSim, malynDataset, planOf, scheduledAt, summaryOf } from './testkit';
@@ -25,6 +25,9 @@ const NOW = endedAt + 30_000;
 
 const unscheduled: RideSummary = structuredClone(summary);
 unscheduled.legs[unscheduled.legs.length - 1].binding = { status: 'unscheduled', trip: null, lateMin: null, cost: null, runnerUp: null };
+/** поза графіком і без стоянок біля зупинок — нижче порога `two_stops`, тож питаємо знахідки */
+const unsure: RideSummary = structuredClone(unscheduled);
+for (const p of unsure.legs[unsure.legs.length - 1].passes) p.departedAt = p.arrivedAt;
 
 function rideRow(id: number, cityCode: string, status: string, extra: StoreRow = {}): StoreRow {
   return {
@@ -130,5 +133,29 @@ describe('createRidersLive: кеш читання', () => {
     const quiet = createRidersLive({ prisma, settings: settingsOf({}), loadDataset: async () => malynDataset() });
     expect(await quiet.forCity('Malyn', new Date(NOW))).toEqual({ view: null, delays: false, extra: false, open: false });
     expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('знахідки графіка не порахувались — рейс лишається нижче порога, а важке читання повторюється не раніше ніж за 5 хв', async () => {
+    const store = createTransportTestStore({});
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let loads = 0;
+    const live = createRidersLive({
+      prisma: store.prisma as unknown as PrismaClient,
+      settings: settingsOf({}),
+      loadDataset: async () => {
+        loads += 1;
+        throw new Error('timeout');
+      },
+    });
+    const sources = [{ rideId: 3, routeId: '9', plan, summary: unsure }];
+    const at = (ms: number) => live.view('Malyn', new Date(NOW + ms), sources, { unscheduledConfidence: 'two_stops' });
+    expect((await at(0)).extra[0]).toMatchObject({ shown: false, seenBefore: false });
+    await at(RIDERS_LIVE_TTL_MS);
+    await at(SEEN_BEFORE_FAIL_TTL_MS - 1_000);
+    expect(loads).toBe(1);
+    await at(SEEN_BEFORE_FAIL_TTL_MS + 1_000);
+    expect(loads).toBe(2);
+    expect(errors).toHaveBeenCalledTimes(2);
+    errors.mockRestore();
   });
 });

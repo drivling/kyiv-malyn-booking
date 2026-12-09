@@ -68,9 +68,14 @@ async function arrivalLiveStatusFor(prisma, row, cityCode, cfg = config_1.DEFAUL
         return null;
     }
 }
-/** Ключ картки рейсу поза графіком: хеш номерів поїздок, щоб номери не виходили назовні */
+/**
+ * Секрет ключів карток поза графіком — свій у кожного процесу. Номери поїздок ідуть підряд, тож простий хеш
+ * перебрати легко; після перезапуску ключ картки зміниться, а це лише ключ React-елемента.
+ */
+const EXTRA_ID_KEY = (0, node_crypto_1.randomBytes)(32);
+/** Ключ картки рейсу поза графіком: HMAC номерів поїздок, щоб номери не виходили назовні */
 function extraId(rideIds) {
-    return (0, node_crypto_1.createHash)('sha256').update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
+    return (0, node_crypto_1.createHmac)('sha256', EXTRA_ID_KEY).update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
 }
 /**
  * Позначки + поїздки → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS). Попередження

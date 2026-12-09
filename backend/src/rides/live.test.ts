@@ -110,6 +110,14 @@ describe('рейс із розкладу', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it('фаза 5: зупинка в прогалині GPS (`interpolated`) — не «проїхав о …»: мить там лише розрахована', () => {
+    const gap = withLeg(base, (leg) => ({ ...leg, passes: leg.passes.map((p, k) => (k === 1 ? { ...p, interpolated: true } : p)) }));
+    const hidden = gap.legs[0].passes[1].stopId;
+    const trip = liveFromRides([source(1, gap)], NOW).trips[0];
+    expect(trip.passed.map((x) => x.stopId)).not.toContain(hidden);
+    expect(trip.passed).toHaveLength(liveFromRides([source(1, base)], NOW).trips[0].passed.length - 1);
+  });
+
   it('поїздка без відрізків (ще чекає автобус) нічого не дає', () => {
     expect(liveFromRides([source(4, { ...base, legs: [] })], NOW)).toEqual({ trips: [], held: [], extra: [] });
   });
@@ -167,6 +175,27 @@ describe('фаза 5: рейс поза графіком на публічном
     expect(ahead).toHaveLength(stops.length - i - 1);
     expect(Date.parse(ahead[0].at) - at0).toBe(Math.round(((stops[i + 1].s - stops[i].s) / TYPICAL_SPEED_MPS + FALLBACK_DWELL_SEC) * 1000));
     expect(aheadOf(bare, chain, 'st_nowhere', at0)).toEqual([]);
+  });
+
+  it('найближчий за часом рейс укорочений — береться рейс до кінця лінії, а без нього за кінцем укороченого — за відстанню', () => {
+    const stops = chainStops(plan, chain);
+    const i = stops.findIndex((st) => st.stopId === 'st_0063');
+    const full = findPlanTrip(plan, '9-03', '2026-12-08')!;
+    const at0 = full.departMs + full.sec[stops[i].index - full.from] * 1000;
+    // укорочений рейс рівно в ту саму мить, що закінчується через дві зупинки
+    const shortEnd = stops[i + 2].index;
+    const short = { ...full, tripId: '9-short', to: shortEnd, sec: full.sec.slice(0, shortEnd - full.from + 1) };
+    const far = { ...full, tripId: '9-far', departMs: full.departMs + 3 * 3_600_000 };
+    const both = aheadOf({ ...plan, trips: [short, far] }, chain, 'st_0063', at0);
+    expect(both).toHaveLength(stops.length - i - 1);
+    const at = (k: number) => at0 + (far.sec[stops[k].index - far.from] - far.sec[stops[i].index - far.from]) * 1000;
+    expect(both.map((a) => Date.parse(a.at))).toEqual(stops.slice(i + 1).map((_, n) => at(i + 1 + n)));
+
+    const alone = aheadOf({ ...plan, trips: [short] }, chain, 'st_0063', at0);
+    expect(alone.map((a) => a.stopId)).toEqual(stops.slice(i + 1).map((st) => st.stopId));
+    const endAt = Date.parse(alone[1].at);
+    const sEnd = stops[i + 2].s;
+    expect(Date.parse(alone[2].at) - endAt).toBe(Math.round(((stops[i + 3].s - sEnd) / TYPICAL_SPEED_MPS + FALLBACK_DWELL_SEC) * 1000));
   });
 
   it('поріг `two_stops`: «уже бачили в цей тип дня» показує рейс без двох зупинок зі стоянкою; `off` — ні', () => {

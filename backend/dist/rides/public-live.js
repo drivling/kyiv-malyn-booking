@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.FINDINGS_REPORTS_MAX = exports.SEEN_BEFORE_DAYS = exports.SEEN_BEFORE_TTL_MS = exports.RIDERS_LIVE_TTL_MS = void 0;
+exports.FINDINGS_REPORTS_MAX = exports.SEEN_BEFORE_DAYS = exports.SEEN_BEFORE_FAIL_TTL_MS = exports.SEEN_BEFORE_TTL_MS = exports.RIDERS_LIVE_TTL_MS = void 0;
 exports.loadFindingsInput = loadFindingsInput;
 exports.createRidersLive = createRidersLive;
 const kyiv_time_1 = require("../kyiv-time");
@@ -10,6 +10,8 @@ const live_1 = require("./live");
 const store_1 = require("./store");
 exports.RIDERS_LIVE_TTL_MS = 10000;
 exports.SEEN_BEFORE_TTL_MS = 30 * 60000;
+/** знахідки не порахувались — стільки вважаємо «не бачили», перш ніж спробувати знову */
+exports.SEEN_BEFORE_FAIL_TTL_MS = 5 * 60000;
 /** за скільки днів знахідки графіка кажуть «такий рейс уже бачили» — як типовий період звіту */
 exports.SEEN_BEFORE_DAYS = 56;
 /** позначок «Факт прибуття» за період у знахідках не більше за це */
@@ -60,39 +62,48 @@ async function loadFindingsInput(prisma, cityCode, since, loadDataset) {
         truncated: history.truncated || rows.length >= exports.FINDINGS_REPORTS_MAX,
     };
 }
+const NEVER_SEEN = () => false;
 function createRidersLive(deps) {
     const ttl = deps.ttlMs ?? exports.RIDERS_LIVE_TTL_MS;
     const seenTtl = deps.seenTtlMs ?? exports.SEEN_BEFORE_TTL_MS;
+    const seenFailTtl = deps.seenFailTtlMs ?? exports.SEEN_BEFORE_FAIL_TTL_MS;
     const views = new Map();
     const seen = new Map();
-    /** Значення з кешу, поки воно не старше `maxAge` (і годинник не пішов назад); збій — не кешується */
-    function cached(map, key, at, maxAge, load) {
+    /**
+     * Значення з кешу, поки воно не старше свого `maxAge` (і годинник не пішов назад). Збій без `fail` не кешується;
+     * з `fail` — кешується його значення на `fail.maxAge`.
+     */
+    function cached(map, key, at, maxAge, load, fail) {
         const hit = map.get(key);
-        if (hit && at >= hit.at && at - hit.at <= maxAge)
+        if (hit && at >= hit.at && at - hit.at <= hit.maxAge)
             return hit.value;
-        const value = load();
-        map.set(key, { at, value });
-        value.catch(() => {
-            if (map.get(key)?.value === value)
-                map.delete(key);
-        });
-        return value;
+        const entry = { at, maxAge, value: load() };
+        if (fail) {
+            entry.value = entry.value.catch((e) => {
+                console.error(fail.log, e instanceof Error ? e.message : e);
+                entry.maxAge = fail.maxAge;
+                return fail.value;
+            });
+        }
+        else {
+            entry.value.catch(() => {
+                if (map.get(key) === entry)
+                    map.delete(key);
+            });
+        }
+        map.set(key, entry);
+        return entry.value;
     }
     const seenBefore = (cityCode, now) => cached(seen, cityCode, now.getTime(), seenTtl, async () => {
         const input = await loadFindingsInput(deps.prisma, cityCode, new Date(now.getTime() - exports.SEEN_BEFORE_DAYS * 86400000), deps.loadDataset);
         return (0, findings_1.seenBeforeOf)(input.model, (0, findings_1.scheduleFindings)(input.model, input.rides, input.reports).unscheduled);
-    });
+    }, { value: NEVER_SEEN, maxAge: seenFailTtl, log: '❌ rides/public-live: знахідки графіка не порахувались:' });
     async function view(cityCode, now, sources, opts) {
         const first = (0, live_1.liveFromRides)(sources, now.getTime(), opts);
         if ((opts.unscheduledConfidence ?? 'two_stops') !== 'two_stops' || !first.extra.some((x) => !x.shown))
             return first;
-        try {
-            return (0, live_1.liveFromRides)(sources, now.getTime(), { ...opts, seenBefore: await seenBefore(cityCode, now) });
-        }
-        catch (e) {
-            console.error('❌ rides/public-live: знахідки графіка не порахувались:', e instanceof Error ? e.message : e);
-            return first;
-        }
+        const seenFn = await seenBefore(cityCode, now);
+        return seenFn === NEVER_SEEN ? first : (0, live_1.liveFromRides)(sources, now.getTime(), { ...opts, seenBefore: seenFn });
     }
     return {
         view,
