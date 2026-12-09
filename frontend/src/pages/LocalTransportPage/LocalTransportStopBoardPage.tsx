@@ -11,7 +11,7 @@ import { buildSortedStopIds, displayNameForStopKey, getStopsCatalog, resolveStop
 import { routeChainSources, variantChain } from './routeVariants';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { BoardPromoSlot } from './promo/BoardPromoSlot';
-import { PROMO_AFTER_CARDS } from './promo/boardPromo';
+import { PROMO_AFTER_CARDS, hasLeftPhone } from './promo/boardPromo';
 import { isVerifiedRoute, verifiedRouteIds } from './routeTiming';
 import { buildRouteLines, routeStopChain } from './routeGeometry';
 import { schemeFor } from './scheme/registry';
@@ -22,7 +22,19 @@ import { buildSchemeUrl } from './schemeMini';
 import { formatDateUrl, parseDateUrl } from './dateUrl';
 import { serviceDayForDate } from './journey/buildTimetable';
 import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
-import { liveAt, liveSourceText, liveStateText, liveWarningAt, liveWarningText, type LiveAt, type LiveWarningAt } from './live/transportLive';
+import {
+  hasRiderData,
+  liveAt,
+  liveExtrasAt,
+  liveExtraText,
+  liveSourceText,
+  liveStateText,
+  liveWarningAt,
+  liveWarningText,
+  type LiveAt,
+  type LiveExtraAt,
+  type LiveWarningAt,
+} from './live/transportLive';
 import { useTransportLive } from './live/useTransportLive';
 import { useTransportDataset } from './dataset/useTransportDataset';
 import { TransportStatusBar } from './TransportStatusBar';
@@ -530,6 +542,22 @@ const StopBoard: React.FC = () => {
     return byLine.filter((r) => r.shownMins >= referenceMins);
   }, [departures, lineFilter, showFullDay, referenceMins]);
 
+  /**
+   * «Маячок», фаза 5: рейси поза графіком за GPS пасажирів, що ще під'їдуть сюди, — окремі картки серед рейсів за
+   * часом. Той самий фільтр маршруту й «з обраного часу», що й у рейсів розкладу.
+   */
+  const extraDepartures = useMemo((): LiveExtraAt[] => {
+    if (!live || !selectedStop) return [];
+    return liveExtrasAt(live, { stopId: selectedStop, nowMs: Date.now() })
+      .filter((x) => !lineFilter || x.routeId === lineFilter)
+      .filter((x) => showFullDay || x.shownMins >= referenceMins)
+      .sort((a, b) => a.shownMins - b.shownMins);
+    // nowTick — щохвилини оновити «N хв тому»
+  }, [live, selectedStop, lineFilter, showFullDay, referenceMins, nowTick]);
+
+  /** Пояснення під картками: на табло є час від GPS пасажирів */
+  const showRiderAbout = hasRiderData(visibleDepartures, extraDepartures);
+
   /** Підсвітка: у режимі «з часу» — перший рядок; у «весь день» — перший ≥ часу. */
   const highlightIndex = useMemo(() => {
     if (!visibleDepartures.length) return -1;
@@ -657,6 +685,77 @@ const StopBoard: React.FC = () => {
     const search = searchParams.toString();
     return <Navigate to={`/transport/stop/${encodeURIComponent(redirectedStopId)}${search ? `?${search}` : ''}`} replace />;
   }
+
+  /** Відлік до показаного часу — лише сьогодні за Києвом, як на картках планувальника */
+  const waitOf = (shownMins: number): { label: string; mod: string } => {
+    if (travelDayOffsetDays !== 0) return { label: 'відправлення', mod: '' };
+    let deltaMins = shownMins - countdownBaselineMins;
+    if (deltaMins < 0 && countdownBaselineMins >= 22 * 60 && shownMins < 4 * 60) deltaMins += 24 * 60;
+    if (deltaMins > 0) return { label: `через ${formatWaitMins(deltaMins)}`, mod: 'lt-board-card__wait--soon' };
+    if (deltaMins === 0) return { label: 'зараз', mod: 'lt-board-card__wait--now' };
+    return { label: 'вже вирушив', mod: '' };
+  };
+
+  /**
+   * Картка рейсу поза графіком («Маячок», фаза 5): «≈» перед часом, без закресленого графіка, без «⋯» (у розкладі цього
+   * рейсу немає — позначати нічого). Веде на сторінку маршруту з цією зупинкою й напрямком.
+   */
+  const renderExtra = (x: LiveExtraAt) => {
+    const clock = formatMinsClock(x.shownMins);
+    const dest = x.toStopId ? displayNameForStopKey(x.toStopId, stopsCatalog) : '';
+    const wait = waitOf(x.shownMins);
+    const text = liveExtraText(x);
+    const qs = new URLSearchParams({ stop: selectedStop, dir: x.direction });
+    if (searchDate) qs.set('d', searchDate);
+    return (
+      <li key={`extra-${x.id}`}>
+        <Link
+          className="lt-board-card lt-board-card--extra"
+          to={`/transport/route/${x.routeId}?${qs.toString()}`}
+          aria-label={[`Маршрут ${routeNo(x.routeId)}`, `поза графіком, очікується приблизно о ${clock}`, dest, text].filter(Boolean).join(', ')}
+          onClick={() => gaTrackEvent('transport_board_card_click', { route_id: x.routeId, dir: x.direction, extra: true })}
+        >
+          <div className="lt-board-card__time" aria-hidden>
+            <span className="lt-board-card__clock">≈ {clock}</span>
+            <span className={`lt-board-card__wait ${wait.mod}`}>{wait.label}</span>
+          </div>
+          <div className="lt-board-card__body">
+            <span className={`lt-board-card__route-num ${isVerifiedRoute(x.routeId) ? 'lt-board-card__route-num--verified' : ''}`} style={routeColorStyle(x.routeId)}>
+              №{routeNo(x.routeId)}
+            </span>
+            {dest ? (
+              <span className="lt-board-card__destination">
+                <span aria-hidden>→ </span>
+                {dest}
+              </span>
+            ) : null}
+            <span className={`lt-board-card__live lt-board-card__live--extra ${x.stale ? 'lt-board-card__live--stale' : ''}`}>
+              <span className={`lt-live-dot ${x.stale ? 'lt-live-dot--stale' : ''}`} aria-hidden />
+              {text}
+            </span>
+          </div>
+        </Link>
+      </li>
+    );
+  };
+
+  /**
+   * Пояснення-запрошення під картками, коли на табло є час від GPS пасажирів: звідки цей час і як зробити так само.
+   * Тим, кому сервер дозволив поїздки, — «⋯ → Я їду цим»; решті — «залиште номер», лише коли участь відкрито всім.
+   */
+  const riderInvite = rideEntry.allowed
+    ? ' Їдете автобусом? Натисніть «⋯» на його картці → «Я їду цим».'
+    : live?.ridesOpen && !hasLeftPhone()
+      ? ' Хочете так само? Залиште номер на табло — і зможете вмикати «Маячок» у своєму автобусі.'
+      : '';
+  const riderAbout = (
+    <p className="lt-live-about">
+      <span className="lt-live-dot" aria-hidden />
+      <span>
+        Час із позначкою «за GPS» уточнює пасажир із «Маячком» у цьому автобусі.{riderInvite}
+      </span>
+    </p>
+  );
 
   return (
     <div className="lt-page lt-layout lt-page--stop-board">
@@ -794,6 +893,8 @@ const StopBoard: React.FC = () => {
                 }}>
                 Показати весь день
               </button>
+              {extraDepartures.length ? <ul className="lt-board-cards">{extraDepartures.map(renderExtra)}</ul> : null}
+              {showRiderAbout ? riderAbout : null}
               {rideEntry.allowed && travelDayOffsetDays === 0 ? (
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
               ) : null}
@@ -814,6 +915,8 @@ const StopBoard: React.FC = () => {
                   const depClock = formatMinsClock(depMins);
                   const shownClock = formatMinsClock(row.shownMins);
                   const moved = row.live !== null && row.live.state !== 'passed' && row.shownMins !== depMins;
+                  // GPS «Маячка» вже не свіжий: час той самий, але звичайним кольором і з порожньою крапкою
+                  const liveMod = row.live ? (row.live.stale ? 'stale' : row.live.state) : '';
                   const qs = new URLSearchParams();
                   qs.set('stop', selectedStop);
                   qs.set('dir', row.direction);
@@ -822,25 +925,7 @@ const StopBoard: React.FC = () => {
                   qs.set('h', depClock);
                   const toRoute = `/transport/route/${row.routeId}?${qs.toString()}`;
                   // Відлік лише для сьогоднішньої дати (за Києвом), як на картках планувальника
-                  let waitLabel = 'відправлення';
-                  let waitMod = '';
-                  if (row.live?.state === 'passed') {
-                    waitLabel = `проїхав о ${shownClock}`;
-                  } else if (travelDayOffsetDays === 0) {
-                    let deltaMins = row.shownMins - countdownBaselineMins;
-                    if (deltaMins < 0 && countdownBaselineMins >= 22 * 60 && row.shownMins < 4 * 60) {
-                      deltaMins += 24 * 60;
-                    }
-                    if (deltaMins > 0) {
-                      waitLabel = `через ${formatWaitMins(deltaMins)}`;
-                      waitMod = 'lt-board-card__wait--soon';
-                    } else if (deltaMins === 0) {
-                      waitLabel = 'зараз';
-                      waitMod = 'lt-board-card__wait--now';
-                    } else {
-                      waitLabel = 'вже вирушив';
-                    }
-                  }
+                  const { label: waitLabel, mod: waitMod } = row.live?.state === 'passed' ? { label: `проїхав о ${shownClock}`, mod: '' } : waitOf(row.shownMins);
                   const liveLine = row.live ? `${row.live.state === 'passed' ? `проїхав о ${shownClock}` : liveStateText(row.live)} · ${liveSourceText(row.live)}` : '';
                   const warningLine = row.warning ? `⚠ ${liveWarningText(row.warning, displayNameForStopKey(row.warning.stopId, stopsCatalog))}` : '';
                   const canRide = rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins);
@@ -871,6 +956,9 @@ const StopBoard: React.FC = () => {
                     .join(', ');
                   return (
                     <React.Fragment key={`${row.tripId}-${depMins}-${i}`}>
+                    {extraDepartures
+                      .filter((x) => x.shownMins <= row.shownMins && (i === 0 || x.shownMins > visibleDepartures[i - 1].shownMins))
+                      .map(renderExtra)}
                     <li>
                       <Link
                         className={`lt-board-card lt-long-press ${isNext ? 'lt-board-card--next' : ''}`}
@@ -880,7 +968,7 @@ const StopBoard: React.FC = () => {
                         {...(isReportableStopId(selectedStop) ? longPress(() => openActions('hold')) : {})}
                       >
                         <div className="lt-board-card__time" aria-hidden>
-                          <span className={`lt-board-card__clock ${moved ? `lt-board-card__clock--${row.live?.state}` : ''}`}>
+                          <span className={`lt-board-card__clock ${moved && !row.live?.stale ? `lt-board-card__clock--${row.live?.state}` : ''}`}>
                             {row.live?.state === 'passed' ? depClock : shownClock}
                             {moved ? <s className="lt-board-card__sched">{depClock}</s> : null}
                           </span>
@@ -898,8 +986,8 @@ const StopBoard: React.FC = () => {
                             {row.destination}
                           </span>
                           {row.live ? (
-                            <span className={`lt-board-card__live lt-board-card__live--${row.live.state}`}>
-                              <span className="lt-live-dot" aria-hidden />
+                            <span className={`lt-board-card__live lt-board-card__live--${liveMod}`}>
+                              <span className={`lt-live-dot ${row.live.stale ? 'lt-live-dot--stale' : ''}`} aria-hidden />
                               {row.live.state === 'passed' ? liveSourceText(row.live) : liveLine}
                             </span>
                           ) : null}
@@ -924,7 +1012,9 @@ const StopBoard: React.FC = () => {
                     </React.Fragment>
                   );
                 })}
+                {extraDepartures.filter((x) => !visibleDepartures.length || x.shownMins > visibleDepartures[visibleDepartures.length - 1].shownMins).map(renderExtra)}
               </ul>
+              {showRiderAbout ? riderAbout : null}
               {rideEntry.allowed && travelDayOffsetDays === 0 ? (
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
               ) : null}

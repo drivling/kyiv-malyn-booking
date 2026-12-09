@@ -1,10 +1,12 @@
-import type { ArrivalReportKind, TransportLive } from '@/types';
+import type { ArrivalReportKind, TransportLive, TransportLiveExtra } from '@/types';
 
 /**
  * Живе табло (Docs/transport-rides-roadmap.md, «Живий шар», «UX живого рейсу»): що показати для одного рейсу на одній
  * зупинці з відповіді `GET /transport/live`. Поправка діє лише на свій `tripId` і лише на зупинках, де час рейсу за
  * розкладом не раніший за зупинку, на якій автобус бачили востаннє (раніші він уже проїхав). Сама зупинка
- * позначки — «проїхав о …». Чистий модуль: «зараз» і доба приходять параметрами.
+ * позначки — «проїхав о …»; з GPS «Маячка» (фаза 5) — кожна зупинка з `passed`. GPS-дані, старші за
+ * `STALE_AFTER_MIN`, — «за GPS N хв тому» з порожньою крапкою. Рейси поза графіком (`extra`) — окремі картки
+ * (`liveExtrasAt`). Чистий модуль: «зараз» і доба приходять параметрами.
  */
 
 export type LiveState = 'passed' | 'late' | 'ontime' | 'early';
@@ -20,7 +22,12 @@ export interface LiveAt {
   /** скільки хвилин тому автобус бачили востаннє */
   agoMin: number;
   source: TransportLive['trips'][number]['source'];
+  /** GPS-дані вже не свіжі: порожня крапка, час звичайним кольором */
+  stale: boolean;
 }
+
+/** GPS «Маячка» старіший за стільки хвилин — уже не «наживо» */
+export const STALE_AFTER_MIN = 2;
 
 export interface LiveWarningAt {
   stopId: string;
@@ -61,15 +68,73 @@ export function liveAt(
   const trip = live?.trips.find((t) => t.tripId === opts.tripId && t.serviceDate === opts.serviceDate);
   if (!trip) return null;
   const scheduledMins = Math.round(opts.scheduledMins);
-  const fromLast = dayDiff(scheduledMins, hhmmToMins(trip.lastStopScheduled));
-  if (!Number.isFinite(fromLast) || fromLast < 0) return null;
   const agoMin = agoOf(trip.lastSeenAt, opts.nowMs);
   const delayMin = Math.round(trip.delaySec / 60);
+  const stale = isStale(trip, agoMin);
+  // GPS бачив, як автобус проїхав саме цю зупинку
+  const passedHere = trip.passed?.find((x) => x.stopId === opts.stopId);
+  if (passedHere) return { state: 'passed', scheduledMins, shownMins: kyivMinsOf(passedHere.at), delayMin, agoMin, source: trip.source, stale };
+  const fromLast = dayDiff(scheduledMins, hhmmToMins(trip.lastStopScheduled));
+  if (!Number.isFinite(fromLast) || fromLast < 0) return null;
   if (opts.stopId === trip.lastStopId && fromLast === 0) {
-    return { state: 'passed', scheduledMins, shownMins: kyivMinsOf(trip.lastStopAt), delayMin, agoMin, source: trip.source };
+    return { state: 'passed', scheduledMins, shownMins: kyivMinsOf(trip.lastStopAt), delayMin, agoMin, source: trip.source, stale };
   }
   const state: LiveState = Math.abs(delayMin) <= ONTIME_MIN ? 'ontime' : delayMin > 0 ? 'late' : 'early';
-  return { state, scheduledMins, shownMins: state === 'ontime' ? scheduledMins : scheduledMins + delayMin, delayMin, agoMin, source: trip.source };
+  return { state, scheduledMins, shownMins: state === 'ontime' ? scheduledMins : scheduledMins + delayMin, delayMin, agoMin, source: trip.source, stale };
+}
+
+/** GPS-дані не свіжі (сервер сказав `recent` або вже минуло `STALE_AFTER_MIN`); позначки — завжди «N хв тому» без цього */
+function isStale(x: { source: string; freshness?: 'live' | 'recent' }, agoMin: number): boolean {
+  return x.source === 'rider' && (x.freshness === 'recent' || agoMin >= STALE_AFTER_MIN);
+}
+
+/** Рейс поза графіком на одній зупинці */
+export interface LiveExtraAt {
+  id: string;
+  routeId: string;
+  direction: TransportLiveExtra['direction'];
+  /** кінець лінії, якою автобус їде */
+  toStopId: string | null;
+  /** розрахунковий час на цій зупинці, хв від півночі за Києвом */
+  shownMins: number;
+  agoMin: number;
+  stale: boolean;
+  riders: number;
+}
+
+/**
+ * Рейси поза графіком, що ще під'їдуть до зупинки `stopId`: вона серед `ahead` і не є кінцем лінії (на своїй кінцевій
+ * рейс не «відправляється»). Відфільтрувати за часом і маршрутом — справа табло.
+ */
+export function liveExtrasAt(live: TransportLive | null, opts: { stopId: string; nowMs: number }): LiveExtraAt[] {
+  const out: LiveExtraAt[] = [];
+  for (const x of live?.extra ?? []) {
+    if (x.toStopId === opts.stopId) continue;
+    const here = x.ahead.find((a) => a.stopId === opts.stopId);
+    if (!here) continue;
+    const agoMin = agoOf(x.lastSeenAt, opts.nowMs);
+    out.push({
+      id: x.id,
+      routeId: x.routeId,
+      direction: x.direction,
+      toStopId: x.toStopId,
+      shownMins: kyivMinsOf(here.at),
+      agoMin,
+      stale: isStale(x, agoMin),
+      riders: x.riders,
+    });
+  }
+  return out;
+}
+
+/** «поза графіком · за GPS пасажира щойно» */
+export function liveExtraText(x: { agoMin: number }): string {
+  return `поза графіком · ${liveSourceText({ agoMin: x.agoMin, source: 'rider' })}`;
+}
+
+/** Чи є на табло хоч щось від GPS пасажирів — тоді під картками пояснення й запрошення */
+export function hasRiderData(rows: Array<{ live: LiveAt | null }>, extras: LiveExtraAt[]): boolean {
+  return extras.length > 0 || rows.some((r) => r.live?.source === 'rider');
 }
 
 /** Попередження «автобуса не було» для рейсу на цій зупинці й далі за маршрутом */
@@ -128,12 +193,13 @@ export function liveHint(kind: ArrivalReportKind, live: string | undefined, dela
 export function liveTripNote(
   live: TransportLive | null,
   opts: { tripId: string; serviceDate: string; nowMs: number }
-): { state: Exclude<LiveState, 'passed'>; delayMin: number; agoMin: number; source: LiveAt['source']; lastStopId: string } | null {
+): { state: Exclude<LiveState, 'passed'>; delayMin: number; agoMin: number; source: LiveAt['source']; lastStopId: string; stale: boolean } | null {
   const trip = live?.trips.find((t) => t.tripId === opts.tripId && t.serviceDate === opts.serviceDate);
   if (!trip) return null;
   const delayMin = Math.round(trip.delaySec / 60);
   const state = Math.abs(delayMin) <= ONTIME_MIN ? 'ontime' : delayMin > 0 ? 'late' : 'early';
-  return { state, delayMin, agoMin: agoOf(trip.lastSeenAt, opts.nowMs), source: trip.source, lastStopId: trip.lastStopId };
+  const agoMin = agoOf(trip.lastSeenAt, opts.nowMs);
+  return { state, delayMin, agoMin, source: trip.source, lastStopId: trip.lastStopId, stale: isStale(trip, agoMin) };
 }
 
 /** Попередження «автобуса не було» рейсу загалом (для нотатки над стрічкою зупинок) */

@@ -44,8 +44,10 @@ import {
   runSourceWatch,
   type SourceWatchDeps,
 } from '../transport-source-watch';
-import { arrivalLiveStatusFor, transportLive } from '../transport-live';
+import { arrivalLiveStatusFor, mergeLive, transportLive } from '../transport-live';
 import { createLiveSettings, liveSettingDef, validLiveValue, type LiveSettings } from '../transport-live-settings';
+import { createRidersLive, type RidersLive } from '../rides/public-live';
+import { createRidesSettings } from '../rides/settings';
 
 export function createTransportRouter(deps: {
   prisma: PrismaClient;
@@ -58,6 +60,8 @@ export function createTransportRouter(deps: {
   lvivGtfsSync?: LvivGtfsSync;
   /** Що показувати на живому табло (transport-live-settings.ts); не задано — свій екземпляр */
   liveSettings?: LiveSettings;
+  /** «Маячок», фаза 5: поїздки на публічному табло (rides/public-live.ts); немає — свій, з власним кешем налаштувань */
+  ridersLive?: RidersLive;
 }): Router {
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
@@ -83,6 +87,8 @@ export function createTransportRouter(deps: {
   const gtfs = createGtfsFeedProvider(prisma);
   const lvivGtfsSync = deps.lvivGtfsSync ?? createLvivGtfsSync(prisma, defaultLvivGtfsSyncDeps(async () => false));
   const liveSettings = deps.liveSettings ?? createLiveSettings(prisma);
+  const ridersLive =
+    deps.ridersLive ?? createRidersLive({ prisma, settings: createRidesSettings(prisma), loadDataset: (cityCode) => loadTransportDataset(prisma, cityCode) });
 
   /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
   const openDataHeaders = (revision: string) => ({
@@ -703,15 +709,24 @@ export function createTransportRouter(deps: {
 
   /**
    * Публічний: живе табло міста (src/transport-live.ts) — поправка часу рейсів і попередження «автобуса не було» з
-   * позначок пасажирів за київську добу. Що показувати, вирішують галочки в адмінці; вимкнено — порожні списки.
-   * `extra` — місце для рейсів поза графіком із поїздок «Маячка» (фаза 5).
+   * позначок пасажирів за київську добу, а з фази 5 «Маячка» — ще й із GPS пасажирів (`source: 'rider'`) і рейси поза
+   * графіком (`extra`). Що показувати, вирішують галочки в адмінці («Факт прибуття» — позначки, «Поїздки» — GPS);
+   * вимкнено — порожні списки. Збій поїздок табло позначок не ламає.
    */
   r.get('/transport/live', async (req, res) => {
     try {
       const city = await cityFor(req, res, req.query.city);
       if (!city) return;
+      const at = now();
       const cfg = (await liveSettings.get(city.cityCode)).arrivals;
-      const live = await transportLive(prisma, city.cityCode, now(), cfg);
+      const [base, riders] = await Promise.all([
+        transportLive(prisma, city.cityCode, at, cfg),
+        ridersLive.forCity(city.cityCode, at).catch((e) => {
+          console.error('[GET /transport/live] поїздки:', e instanceof Error ? e.message : e);
+          return null;
+        }),
+      ]);
+      const live = riders ? { ...base, ...mergeLive(base, riders.view, riders), ridesOpen: riders.open } : base;
       res.set(cacheFor(city, { 'Cache-Control': 'public, max-age=15' }));
       res.json(live);
     } catch (e) {

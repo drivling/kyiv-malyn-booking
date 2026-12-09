@@ -13,7 +13,9 @@ function normalizeLive(raw: Partial<TransportLive> | null | undefined): Transpor
     asOf: typeof raw?.asOf === 'string' ? raw.asOf : new Date().toISOString(),
     trips: Array.isArray(raw?.trips) ? raw.trips : [],
     warnings: Array.isArray(raw?.warnings) ? raw.warnings : [],
-    extra: [],
+    // рейс поза графіком без списку зупинок попереду табло показати не може
+    extra: Array.isArray(raw?.extra) ? raw.extra.filter((x) => x && typeof x.id === 'string' && Array.isArray(x.ahead)) : [],
+    ridesOpen: raw?.ridesOpen === true,
   };
 }
 

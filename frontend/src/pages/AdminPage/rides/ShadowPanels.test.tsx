@@ -30,7 +30,7 @@ describe('Зараз на лінії — у тіні', () => {
           rides: {
             trips: [{ serviceDate: '2026-12-08', tripId: '9-03', routeId: '9', delaySec: 250, lastStopId: 'st_a', lastStopScheduled: '08:14', lastSeenAt: '2026-12-08T06:23:30.000Z', freshness: 'live', source: 'rider', rideIds: [1, 2], riders: 2 }],
             held: [{ rideId: 3, routeId: '9', serviceDate: '2026-12-08', tripId: '9-03', delaySec: 900, lastSeenAt: ASOF, freshness: 'live', reason: 'conflict', other: { rideId: 1 }, gapM: 820 }],
-            extra: [{ rideIds: [4], routeId: '9', direction: 'back', variantId: null, lastStopId: 'st_b', lastStopAt: '2026-12-08T06:18:00.000Z', lastSeenAt: '2026-12-08T06:20:00.000Z', freshness: 'recent', stopsWithDwell: 1, riders: 1, shown: false }],
+            extra: [{ rideIds: [4], routeId: '9', direction: 'back', variantId: null, lastStopId: 'st_b', lastStopAt: '2026-12-08T06:18:00.000Z', lastSeenAt: '2026-12-08T06:20:00.000Z', freshness: 'recent', stopsWithDwell: 1, riders: 1, seenBefore: true, shown: false }],
           },
           reports: {
             trips: [{ serviceDate: '2026-12-08', tripId: '9-03', routeId: '9', delaySec: 180, lastStopId: 'st_b', lastStopScheduled: '08:16', lastStopAt: ASOF, lastSeenAt: ASOF, source: 'report' }],
@@ -50,9 +50,10 @@ describe('Зараз на лінії — у тіні', () => {
     expect(row).toHaveTextContent('Базар · щойно');
     expect(screen.getByText('Позначки зсувають табло')).toBeInTheDocument();
     expect(screen.getByText('«Не було» — не на табло')).toBeInTheDocument();
-    expect(screen.getByText('Поїздки — лише тут')).toBeInTheDocument();
-    expect(screen.getByText(/після двох зупинок або двох пасажирів/)).toBeInTheDocument();
-    expect(screen.getByText(/від «Вокзал» о 08:18 · 4 хв тому/)).toBeInTheDocument();
+    expect(screen.getByText('Час за GPS — лише тут')).toBeInTheDocument();
+    expect(screen.getByText('Поза графіком — лише тут')).toBeInTheDocument();
+    expect(screen.getByText(/після двох зупинок, двох пасажирів або якщо такий рейс уже бачили/)).toBeInTheDocument();
+    expect(screen.getByText(/від «Вокзал» о 08:18 · 4 хв тому/)).toHaveTextContent('такий рейс уже бачили в цей тип дня');
     expect(screen.getByText('ще не показали б')).toBeInTheDocument();
     expect(screen.getByText(/Поїздка № 3: № 9, рейс 9-03 \+15 хв — розходиться з поїздкою № 1 на 820 м/)).toBeInTheDocument();
     expect(screen.getByText(/рейс 9-07: на зупинці «Базар» о 12:10 не було · 10 хв тому · чекали 15 хв/)).toBeInTheDocument();

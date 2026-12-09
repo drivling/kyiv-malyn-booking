@@ -4,10 +4,13 @@ exports.reportWindow = reportWindow;
 exports.arrivalLiveStatus = arrivalLiveStatus;
 exports.headwayMin = headwayMin;
 exports.arrivalLiveStatusFor = arrivalLiveStatusFor;
+exports.extraId = extraId;
+exports.mergeLive = mergeLive;
 exports.reportAt = reportAt;
 exports.liveFromReports = liveFromReports;
 exports.liveServiceDates = liveServiceDates;
 exports.transportLive = transportLive;
+const node_crypto_1 = require("node:crypto");
 const config_1 = require("./rides/config");
 const estimate_1 = require("./rides/estimate");
 const service_calendar_1 = require("./service-calendar");
@@ -64,6 +67,73 @@ async function arrivalLiveStatusFor(prisma, row, cityCode, cfg = config_1.DEFAUL
         console.error('❌ transport-live: статус позначки не визначено:', e instanceof Error ? e.message : e);
         return null;
     }
+}
+/**
+ * Секрет ключів карток поза графіком — свій у кожного процесу. Номери поїздок ідуть підряд, тож простий хеш
+ * перебрати легко; після перезапуску ключ картки зміниться, а це лише ключ React-елемента.
+ */
+const EXTRA_ID_KEY = (0, node_crypto_1.randomBytes)(32);
+/** Ключ картки рейсу поза графіком: HMAC номерів поїздок, щоб номери не виходили назовні */
+function extraId(rideIds) {
+    return (0, node_crypto_1.createHmac)('sha256', EXTRA_ID_KEY).update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
+}
+/**
+ * Позначки + поїздки → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS). Попередження
+ * «автобуса не було» знімає будь-яка GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише
+ * той, що пройшов поріг (`shown`) і має зупинки попереду. Номерів поїздок у відповіді немає.
+ */
+function mergeLive(reports, riders, opts) {
+    const byKey = new Map(reports.trips.map((t) => [tripKey(t), t]));
+    const gps = new Set();
+    if (riders && opts.delays) {
+        for (const t of riders.trips) {
+            if (!t.lastStopId || !t.lastStopScheduled || !t.lastStopAt || t.freshness === 'stale')
+                continue;
+            const key = tripKey(t);
+            gps.add(key);
+            const report = byKey.get(key);
+            if (report && report.lastSeenAt > t.lastSeenAt)
+                continue;
+            byKey.set(key, {
+                serviceDate: t.serviceDate,
+                tripId: t.tripId,
+                routeId: t.routeId,
+                delaySec: t.delaySec,
+                lastStopId: t.lastStopId,
+                lastStopScheduled: t.lastStopScheduled,
+                lastStopAt: t.lastStopAt,
+                lastSeenAt: t.lastSeenAt,
+                source: 'rider',
+                freshness: t.freshness,
+                riders: t.riders,
+                passed: t.passed,
+            });
+        }
+    }
+    const extra = riders && opts.extra
+        ? riders.extra
+            .filter((x) => x.shown && x.ahead.length && x.freshness !== 'stale')
+            .map((x) => ({
+            id: extraId(x.rideIds),
+            routeId: x.routeId,
+            direction: x.direction,
+            variantId: x.variantId,
+            lastStopId: x.lastStopId,
+            lastStopAt: x.lastStopAt,
+            lastSeenAt: x.lastSeenAt,
+            freshness: x.freshness,
+            riders: x.riders,
+            toStopId: x.toStopId,
+            ahead: x.ahead,
+            source: 'rider',
+        }))
+        : [];
+    const byTrip = (a, b) => a.serviceDate.localeCompare(b.serviceDate) || a.tripId.localeCompare(b.tripId);
+    return {
+        trips: [...byKey.values()].sort(byTrip),
+        warnings: reports.warnings.filter((w) => !gps.has(tripKey(w))),
+        extra,
+    };
 }
 /**
  * Мить позначки: «Автобус тут» — фактичний час на зупинці; «не було» — коли людина натиснула (не коли позначка дійшла).
@@ -147,7 +217,7 @@ function liveServiceDates(now) {
 }
 /** Живий стан міста з позначок (вимкнено обидва — нічого не читаємо) */
 async function transportLive(prisma, cityCode, now, opts) {
-    const empty = { asOf: now.toISOString(), trips: [], warnings: [], extra: [] };
+    const empty = { asOf: now.toISOString(), trips: [], warnings: [], extra: [], ridesOpen: false };
     if (!opts.delay && !opts.missed)
         return empty;
     const rows = await prisma.transportArrivalReport.findMany({

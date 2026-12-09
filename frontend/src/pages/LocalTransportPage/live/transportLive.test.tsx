@@ -15,7 +15,7 @@ import type { TransportLive } from '@/types';
 import { invalidateTransportDatasetCache } from '../dataset/useTransportDataset';
 import { LocalTransportPage } from '../LocalTransportPage';
 import { LocalTransportStopBoardPage } from '../LocalTransportStopBoardPage';
-import { liveAt, liveHint, liveSourceText, liveStateText, liveWarningAt, liveWarningText } from './transportLive';
+import { hasRiderData, liveAt, liveExtrasAt, liveExtraText, liveHint, liveSourceText, liveStateText, liveWarningAt, liveWarningText } from './transportLive';
 
 vi.mock('../RouteMap', () => ({ RouteMap: () => <div data-testid="route-map" /> }));
 
@@ -67,6 +67,7 @@ const LATE: TransportLive = {
   ],
   warnings: [],
   extra: [],
+  ridesOpen: false,
 };
 
 const MISSED: TransportLive = {
@@ -74,6 +75,7 @@ const MISSED: TransportLive = {
   trips: [],
   warnings: [{ serviceDate: '2026-10-09', tripId: 't1', routeId: '2', stopId: 'st_a', scheduledTime: '08:30', at: '2026-10-09T05:35:00.000Z', waitedMin: 20, source: 'report' }],
   extra: [],
+  ridesOpen: false,
 };
 
 let liveAnswer: TransportLive = LATE;
@@ -240,5 +242,158 @@ describe('route page with live data', () => {
     liveAnswer = MISSED;
     renderAt(`/transport/route/2?stop=st_b&dir=there&time=08%3A34&d=${TODAY}&h=08%3A00`);
     expect(await screen.findByText(/⚠ на «Базар» о 08:30 автобуса не дочекались/, undefined, { timeout: 5000 })).toBeInTheDocument();
+  });
+});
+
+// ── «Маячок», фаза 5: GPS пасажирів на табло ──
+
+/** t1 за GPS: «Базар» проїхав о 08:35 (запізнення 5 хв), дані щойно */
+const RIDER: TransportLive = {
+  asOf: NOW.toISOString(),
+  trips: [
+    {
+      serviceDate: '2026-10-09',
+      tripId: 't1',
+      routeId: '2',
+      delaySec: 300,
+      lastStopId: 'st_a',
+      lastStopScheduled: '08:30',
+      lastStopAt: '2026-10-09T05:35:00.000Z',
+      lastSeenAt: '2026-10-09T05:37:45.000Z',
+      source: 'rider',
+      freshness: 'live',
+      riders: 1,
+      passed: [{ stopId: 'st_a', at: '2026-10-09T05:35:00.000Z' }],
+    },
+  ],
+  warnings: [],
+  extra: [],
+  ridesOpen: false,
+};
+
+/** Автобус №2 поза графіком: «Базар» о 08:36, далі «Вокзал» ≈ 08:41 і кінцева «Лікарня» ≈ 08:46 */
+const EXTRA: TransportLive = {
+  asOf: NOW.toISOString(),
+  trips: [],
+  warnings: [],
+  extra: [
+    {
+      id: 'abc123def456',
+      routeId: '2',
+      direction: 'there',
+      variantId: null,
+      lastStopId: 'st_a',
+      lastStopAt: '2026-10-09T05:36:00.000Z',
+      lastSeenAt: '2026-10-09T05:37:45.000Z',
+      freshness: 'live',
+      riders: 1,
+      toStopId: 'st_c',
+      ahead: [
+        { stopId: 'st_b', at: '2026-10-09T05:41:00.000Z' },
+        { stopId: 'st_c', at: '2026-10-09T05:46:00.000Z' },
+      ],
+      source: 'rider',
+    },
+  ],
+  ridesOpen: false,
+};
+
+describe('«Маячок»: GPS пасажирів — helpers', () => {
+  const nowMs = NOW.getTime();
+  const base = { tripId: 't1', serviceDate: '2026-10-09', nowMs };
+
+  it('a stop the GPS saw the bus pass is «passed» at that moment; the next stops are shifted; fresh data is not stale', () => {
+    expect(liveAt(RIDER, { ...base, stopId: 'st_a', scheduledMins: 8 * 60 + 30 })).toMatchObject({ state: 'passed', shownMins: 8 * 60 + 35, source: 'rider', stale: false });
+    expect(liveAt(RIDER, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })).toMatchObject({ state: 'late', shownMins: 8 * 60 + 39, agoMin: 0, stale: false });
+  });
+
+  it('GPS older than 2 minutes (or `recent` from the server) is stale; a report never is', () => {
+    const old = { ...RIDER, trips: [{ ...RIDER.trips[0], lastSeenAt: '2026-10-09T05:32:00.000Z' }] };
+    expect(liveAt(old, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })).toMatchObject({ stale: true, agoMin: 6 });
+    const recent = { ...RIDER, trips: [{ ...RIDER.trips[0], freshness: 'recent' as const }] };
+    expect(liveAt(recent, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })?.stale).toBe(true);
+    expect(liveAt(LATE, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })?.stale).toBe(false);
+  });
+
+  it('an unscheduled bus is a card on the stops ahead, never at its own terminus; text says so', () => {
+    expect(liveExtrasAt(EXTRA, { stopId: 'st_b', nowMs })).toEqual([
+      { id: 'abc123def456', routeId: '2', direction: 'there', toStopId: 'st_c', shownMins: 8 * 60 + 41, agoMin: 0, stale: false, riders: 1 },
+    ]);
+    expect(liveExtrasAt(EXTRA, { stopId: 'st_c', nowMs })).toEqual([]);
+    expect(liveExtrasAt(EXTRA, { stopId: 'st_a', nowMs })).toEqual([]);
+    expect(liveExtrasAt(null, { stopId: 'st_b', nowMs })).toEqual([]);
+    expect(liveExtraText({ agoMin: 0 })).toBe('поза графіком · за GPS пасажира щойно');
+    expect(liveExtraText({ agoMin: 4 })).toBe('поза графіком · за GPS пасажира 4 хв тому');
+  });
+
+  it('hasRiderData: a GPS card or an extra card — yes; reports only — no', () => {
+    const rider = liveAt(RIDER, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 });
+    const report = liveAt(LATE, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 });
+    expect(hasRiderData([{ live: rider }], [])).toBe(true);
+    expect(hasRiderData([{ live: report }, { live: null }], [])).toBe(false);
+    expect(hasRiderData([], liveExtrasAt(EXTRA, { stopId: 'st_b', nowMs }))).toBe(true);
+  });
+});
+
+describe('«Маячок»: GPS пасажирів на табло', () => {
+  const ABOUT = /Час із позначкою «за GPS» уточнює пасажир із «Маячком» у цьому автобусі\./;
+
+  it('a GPS card: new time, a live dot, «за GPS пасажира щойно»; under the cards — where the time comes from', async () => {
+    liveAnswer = RIDER;
+    renderAt(`/transport/stop/st_b?d=${TODAY}`);
+    const card = await screen.findByRole('link', { name: /Маршрут 2, за розкладом 08:34, очікується 08:39/ }, { timeout: 5000 });
+    expect(card).toHaveAccessibleName(/запізнюється на 5 хв · за GPS пасажира щойно/);
+    expect(card.querySelector('.lt-live-dot')).not.toHaveClass('lt-live-dot--stale');
+    expect(card.querySelector('.lt-board-card__clock')).toHaveClass('lt-board-card__clock--late');
+    expect(screen.getByText(ABOUT)).toBeInTheDocument();
+    // участь не відкрита всім — номер не просимо
+    expect(screen.queryByText(/Залиште номер на табло/)).not.toBeInTheDocument();
+  });
+
+  it('stale GPS: hollow dot, time in the normal colour, «за GPS пасажира 6 хв тому»', async () => {
+    liveAnswer = { ...RIDER, trips: [{ ...RIDER.trips[0], lastSeenAt: '2026-10-09T05:32:00.000Z', freshness: 'recent' }] };
+    renderAt(`/transport/stop/st_b?d=${TODAY}`);
+    const card = await screen.findByRole('link', { name: /Маршрут 2, за розкладом 08:34, очікується 08:39/ }, { timeout: 5000 });
+    expect(card).toHaveAccessibleName(/за GPS пасажира 6 хв тому/);
+    expect(card.querySelector('.lt-live-dot')).toHaveClass('lt-live-dot--stale');
+    expect(card.querySelector('.lt-board-card__clock')).not.toHaveClass('lt-board-card__clock--late');
+  });
+
+  it('an unscheduled bus gets its own «≈» card among the trips by time; open participation invites to leave a phone', async () => {
+    liveAnswer = { ...EXTRA, ridesOpen: true };
+    // «з якого часу» — явно: без `h` табло бере годинник браузера, а в CI він в UTC
+    renderAt(`/transport/stop/st_b?d=${TODAY}&h=08%3A38`);
+    const extra = await screen.findByRole('link', { name: /Маршрут 2, поза графіком, очікується приблизно о 08:41, Лікарня, поза графіком · за GPS пасажира щойно/ }, { timeout: 5000 });
+    expect(extra).toHaveTextContent('≈ 08:41');
+    expect(extra).toHaveTextContent('через 3 хв');
+    expect(extra.querySelector('s')).toBeNull();
+    expect(extra.getAttribute('href')).toBe(`/transport/route/2?stop=st_b&dir=there&d=${encodeURIComponent(TODAY)}`);
+    // поза графіком — без «⋯»: позначати в розкладі нічого
+    expect(within(extra.closest('li')!).queryByRole('button')).toBeNull();
+    const cards = screen.getAllByRole('link', { name: /^Маршрут 2/ });
+    expect(cards[0]).toBe(extra);
+    expect(cards[1]).toHaveAccessibleName(/відправлення 08:42/);
+    expect(screen.getByText(ABOUT)).toHaveTextContent('Хочете так само? Залиште номер на табло');
+  });
+
+  it('the unscheduled bus is not a departure at its own terminus; reports alone get no GPS note', async () => {
+    liveAnswer = EXTRA;
+    renderAt(`/transport/stop/st_c?d=${TODAY}&h=08%3A00`);
+    await screen.findByRole('heading', { level: 1 }, { timeout: 5000 });
+    await waitFor(() => expect(liveCalls).toBeGreaterThan(0));
+    expect(screen.queryByText(/поза графіком/)).not.toBeInTheDocument();
+
+    liveAnswer = LATE;
+    renderAt(`/transport/stop/st_b?d=${TODAY}`);
+    await screen.findAllByRole('link', { name: /очікується 08:40/ }, { timeout: 5000 });
+    expect(screen.queryByText(ABOUT)).not.toBeInTheDocument();
+  });
+
+  it('route page: the stop the GPS saw is «проїхав о …», the chip shows the GPS time', async () => {
+    liveAnswer = RIDER;
+    renderAt(`/transport/route/2?stop=st_b&dir=there&time=08%3A34&d=${TODAY}&h=08%3A00`);
+    const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
+    await within(strip).findByRole('button', { name: /08:39, за розкладом 08:34, запізнюється на 5 хв, за GPS пасажира щойно/ });
+    expect(await screen.findByLabelText('проїхав о 08:35, за розкладом 08:30')).toBeInTheDocument();
   });
 });

@@ -36,7 +36,7 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `transport_scheme_open` | міні-схема (посилання на сторінку схеми) | `source: planner \| route \| board` |
 | `transport_line_filter` | чіп лінії під назвою зупинки на табло | `stop`, `line`, `on` |
 | `transport_full_day` | «Весь день» / «Показати весь день» на табло | `stop`, `on` |
-| `transport_board_card_click` | картка відправлення на табло | `route_id`, `dir` |
+| `transport_board_card_click` | картка відправлення на табло | `route_id`, `dir`; `extra: true` — картка рейсу поза графіком за GPS пасажирів («Маячок», фаза 5) |
 | `transport_scheme_route` | чіп або лінія маршруту на сторінці схеми | `route_id`, `on` |
 | `transport_scheme_stop` | зупинка на схемі → табло | `stop` |
 | `transport_sticker_open` | табло відкрито з QR наклейки на зупинці (раз за сесію на наклейку; не стара вкладка, яку браузер перезавантажив чи відновив на вже знайомій паспорту зупинці; скан, який сервер потім відсіяв як стрибок між зупинками, подію вже надіслав) | `stop`, `side: a \| b \| s` |

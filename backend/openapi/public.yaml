@@ -345,13 +345,16 @@ paths:
     get:
       tags: [transport]
       operationId: getTransportLive
-      summary: Живе табло — поправка часу рейсів і попередження «автобуса не було»
+      summary: Живе табло — поправка часу рейсів, попередження «автобуса не було», рейси поза графіком
       description: |
-        Стан за київську добу (до 04:00 — ще й рейси вчорашньої доби), з позначок пасажирів «Факт прибуття». Поправка
-        стосується лише рейсу `tripId` і лише зупинок, де його час за розкладом не раніший за `lastStopScheduled`; табло
-        застосовує її до свого розрахунку часу. Позначка, надто далека від графіка (найпевніше інший автобус), рейс не
-        зсуває. Що показувати, вирішує власник сайту; вимкнено — порожні списки. `extra` — рейси поза графіком
-        (заготовка для GPS-поїздок пасажирів), поки завжди порожній. Кеш 15 с.
+        Стан за київську добу (до 04:00 — ще й рейси вчорашньої доби) з двох джерел: позначок пасажирів «Факт прибуття»
+        (`source: report`) і GPS телефонів пасажирів, що їдуть із «Маячком» (`source: rider`). На рейс одна поправка —
+        свіжіша. Поправка стосується лише рейсу `tripId` і лише зупинок, де його час за розкладом не раніший за
+        `lastStopScheduled`; табло застосовує її до свого розрахунку часу, а на зупинках із `passed` пише, коли автобус
+        там проїхав. Позначка, надто далека від графіка (найпевніше інший автобус), рейс не зсуває. `extra` — рейси, яких
+        немає в розкладі, за GPS пасажирів: від останньої пройденої зупинки, з розрахунковим часом на наступних
+        (`ahead`). Що показувати, вирішує власник сайту; вимкнено — порожні списки. Номерів поїздок і координат у
+        відповіді немає. Кеш 15 с.
       parameters:
         - $ref: '#/components/parameters/City'
       responses:
@@ -1077,7 +1080,7 @@ components:
 
     TransportLive:
       type: object
-      required: [asOf, trips, warnings, extra]
+      required: [asOf, trips, warnings, extra, ridesOpen]
       properties:
         asOf: { type: string, format: date-time }
         trips:
@@ -1095,6 +1098,12 @@ components:
               lastStopAt: { type: string, format: date-time, description: Коли автобус був на цій зупинці }
               lastSeenAt: { type: string, format: date-time }
               source: { type: string, enum: [report, rider] }
+              freshness: { type: string, enum: [live, recent], description: 'Лише GPS: live — дані свіжі, recent — «за GPS N хв тому»' }
+              riders: { type: integer, minimum: 1, description: Лише GPS — скільки пасажирів у цьому автобусі }
+              passed:
+                type: array
+                description: Лише GPS — пройдені зупинки з миттю проїзду, у порядку руху
+                items: { $ref: '#/components/schemas/LiveStopAt' }
         warnings:
           type: array
           items:
@@ -1111,8 +1120,32 @@ components:
               source: { type: string, enum: [report, rider] }
         extra:
           type: array
-          maxItems: 0
-          items: {}
+          items:
+            type: object
+            required: [id, routeId, direction, variantId, lastStopId, lastStopAt, lastSeenAt, freshness, riders, toStopId, ahead, source]
+            properties:
+              id: { type: string, description: Ключ картки, поки ті самі пасажири в автобусі }
+              routeId: { type: string }
+              direction: { type: string, enum: [there, back] }
+              variantId: { type: [string, 'null'], description: Варіант шляху маршруту }
+              lastStopId: { $ref: '#/components/schemas/StopId' }
+              lastStopAt: { type: string, format: date-time, description: Коли автобус був на останній пройденій зупинці }
+              lastSeenAt: { type: string, format: date-time }
+              freshness: { type: string, enum: [live, recent] }
+              riders: { type: integer, minimum: 1 }
+              toStopId: { type: [string, 'null'], description: Кінець лінії, якою автобус їде }
+              ahead:
+                type: array
+                description: Наступні зупинки з розрахунковим часом
+                items: { $ref: '#/components/schemas/LiveStopAt' }
+              source: { type: string, enum: [rider] }
+        ridesOpen: { type: boolean, description: Участь у «Маячку» відкрита кожному, хто лишив номер на сайті }
+    LiveStopAt:
+      type: object
+      required: [stopId, at]
+      properties:
+        stopId: { $ref: '#/components/schemas/StopId' }
+        at: { type: string, format: date-time }
 
     TripPoint:
       type: object

@@ -1406,6 +1406,12 @@ export interface TransportLive {
     lastStopAt: string;
     lastSeenAt: string;
     source: TransportLiveSource;
+    /** лише GPS «Маячка»: `live` — дані свіжі, `recent` — «за GPS N хв тому» */
+    freshness?: 'live' | 'recent';
+    /** лише GPS: скільки пасажирів у цьому автобусі */
+    riders?: number;
+    /** лише GPS: пройдені зупинки з миттю проїзду — «проїхав о …» на кожній */
+    passed?: TransportLiveStopAt[];
   }[];
   warnings: {
     serviceDate: string;
@@ -1417,7 +1423,33 @@ export interface TransportLive {
     waitedMin: number | null;
     source: TransportLiveSource;
   }[];
-  extra: unknown[];
+  /** рейси поза графіком за GPS пасажирів (фаза 5 «Маячка») */
+  extra: TransportLiveExtra[];
+  /** участь у «Маячку» відкрита кожному, хто лишив номер на сайті */
+  ridesOpen: boolean;
+}
+
+/** Зупинка й мить на ній, ISO */
+export interface TransportLiveStopAt {
+  stopId: string;
+  at: string;
+}
+
+/** Рейс поза графіком за GPS пасажирів: від останньої пройденої зупинки до кінця лінії */
+export interface TransportLiveExtra {
+  id: string;
+  routeId: string;
+  direction: 'there' | 'back';
+  variantId: string | null;
+  lastStopId: string;
+  lastStopAt: string;
+  lastSeenAt: string;
+  freshness: 'live' | 'recent';
+  riders: number;
+  toStopId: string | null;
+  /** наступні зупинки з розрахунковим часом */
+  ahead: TransportLiveStopAt[];
+  source: 'rider';
 }
 
 /** Рядок налаштування живого табло (форма `SettingRowData` адмінського `SettingRow`) */
@@ -2193,12 +2225,20 @@ export interface RideSettingsView {
     cities: string[];
     session: { sendEverySec: number; maxRideSec: number; maxFixes: number; lateBatchSec: number };
     reward: RideRewardSetting;
+    /** фаза 5: час рейсів за GPS пасажирів — на публічному табло */
+    publicDelays?: boolean;
+    /** фаза 5: рейси поза графіком — на публічному табло */
+    publicUnscheduled?: boolean;
+    unscheduledConfidence?: RideUnscheduledConfidence;
   };
   defaults: RideSettingsView['config'];
   updatedAt: string | null;
 }
 
 export type RidePayoutStatus = 'due' | 'paid' | 'cancelled';
+
+/** Коли показувати рейс поза графіком: ніколи / після двох зупинок, двох пасажирів чи вже баченого рейсу / одразу */
+export type RideUnscheduledConfidence = 'off' | 'two_stops' | 'immediate';
 
 /** Адмінка «Маячка»: бали й виплати міста (backend rides/rewards.ts `rewardsOverview`) */
 export interface AdminRideRewards {
@@ -2275,6 +2315,8 @@ export interface AdminLiveExtra {
   freshness: RideFreshness;
   stopsWithDwell: number;
   riders: number;
+  /** такий самий рейс уже бачили в цей тип дня (знахідки графіка; фаза 5) */
+  seenBefore?: boolean;
   /** показали б людям за порогом упевненості */
   shown: boolean;
 }

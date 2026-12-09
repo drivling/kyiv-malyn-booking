@@ -627,6 +627,71 @@ test.describe('transport', () => {
       await expect(card).toContainText('запізнюється на 6 хв · за словами пасажира 2 хв тому');
       await expect(card.locator('s')).toHaveText('08:34');
     });
+
+    test('«Маячок»: GPS пасажира зсуває свій рейс, автобус поза графіком — окрема картка «≈»; під картками — звідки час', async ({ page }) => {
+      await page.clock.setFixedTime(new Date('2026-09-16T05:36:00Z')); // 08:36 за Києвом
+      await page.route(
+        (url) => /\/transport\/live$/.test(url.pathname),
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              asOf: '2026-09-16T05:36:00.000Z',
+              // рейс 08:30 за GPS проїхав «Базар» о 08:35 — запізнюється на 5 хв
+              trips: [
+                {
+                  serviceDate: '2026-09-16',
+                  tripId: 't1',
+                  routeId: '2',
+                  delaySec: 300,
+                  lastStopId: 'st_a',
+                  lastStopScheduled: '08:30',
+                  lastStopAt: '2026-09-16T05:35:00.000Z',
+                  lastSeenAt: '2026-09-16T05:35:45.000Z',
+                  source: 'rider',
+                  freshness: 'live',
+                  riders: 1,
+                  passed: [{ stopId: 'st_a', at: '2026-09-16T05:35:00.000Z' }],
+                },
+              ],
+              warnings: [],
+              // ще один №2, якого немає в розкладі: «Вокзал» ≈ 08:41, кінцева «Лікарня» ≈ 08:46
+              extra: [
+                {
+                  id: 'abc123def456',
+                  routeId: '2',
+                  direction: 'there',
+                  variantId: null,
+                  lastStopId: 'st_a',
+                  lastStopAt: '2026-09-16T05:36:00.000Z',
+                  lastSeenAt: '2026-09-16T05:36:00.000Z',
+                  freshness: 'live',
+                  riders: 1,
+                  toStopId: 'st_c',
+                  ahead: [
+                    { stopId: 'st_b', at: '2026-09-16T05:41:00.000Z' },
+                    { stopId: 'st_c', at: '2026-09-16T05:46:00.000Z' },
+                  ],
+                  source: 'rider',
+                },
+              ],
+              ridesOpen: false,
+            }),
+          })
+      );
+      await page.goto('/transport/stop/st_b?d=16.09.26');
+      const gps = page.getByRole('link', { name: /Маршрут 2, за розкладом 08:34, очікується 08:39/ });
+      await expect(gps).toContainText('запізнюється на 5 хв · за GPS пасажира щойно');
+      const extra = page.getByRole('link', { name: /Маршрут 2, поза графіком, очікується приблизно о 08:41, Лікарня/ });
+      await expect(extra).toContainText('≈ 08:41');
+      await expect(extra).toContainText('поза графіком · за GPS пасажира щойно');
+      await expect(page.getByText('Час із позначкою «за GPS» уточнює пасажир із «Маячком» у цьому автобусі.')).toBeVisible();
+      // на кінцевій лінії рейс поза графіком не «відправляється»
+      await page.goto('/transport/stop/st_c?d=16.09.26');
+      await expect(page.getByRole('heading', { level: 1 })).toContainText('Лікарня');
+      await expect(page.getByText(/поза графіком/)).toHaveCount(0);
+    });
   });
 });
 

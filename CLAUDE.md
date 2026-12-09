@@ -864,7 +864,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`backend/src/passenger-gift.ts`, `GIFT_NUMBERS` = Malyn and Korosten, copy in `gift/passengerGift.ts`; routes
   `POST /transport/passenger-gift`, `/later`, `/phone`), keeps `PassengerGift` (never deleted) plus people events
   `gift_offer` / `gift_later` / `gift_phone`, and tells the owner in the admin chat (first offer, phone).
-- «Маячок» (passenger rides with GPS; **phases 1, 2а, 2б, 3, 4а and 4б built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin — for the owner and tester phones only, switched off by default** — plan of
+- «Маячок» (passenger rides with GPS; **phases 1–5 built: the pure core, the ride server, the ride screen, the admin section, the admin-only («у тіні») live layer, accuracy and timetable-findings reports, points / limits / payouts with their screens and admin, and the public board from rides behind two switches — for the owner and tester phones only, everything switched off by default** — plan of
   plans and recovery file `Docs/transport-rides-roadmap.md`, read it first): Malyn buses have no trackers, so a passenger with a phone on file
   says on the stop board «I'm boarding this bus», shares browser GPS for the ride (page open, screen on) and the
   server corrects that trip's time on the following stops; points for 3+ stops, at most 2 rewarded rides a day.
@@ -974,6 +974,21 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   (`#rewards`, `AdminPage/rides/RidesRewardsPanel.tsx`: payouts «Поповнено» / «Скасувати», people «Відключити», rides
   «Анулювати»). The participation rules and the privacy text for rides are the owner's, written with lawyers (2026-12-08);
   phase 4б does not change `/about`, and the consent screen links nowhere until those texts exist.
+  Phase 5 — rides on the public board (`GET /transport/live`), both switches off by default (`transport.rides`
+  `publicDelays`, `publicUnscheduled`, `unscheduledConfidence`; admin «Поїздки» → «Показ на табло», turning on the GPS time
+  asks for confirmation with the 30-day accuracy verdict): `rides/public-live.ts` (`createRidersLive`, one instance per app
+  in `createApp`, shared by the public and the admin route) reads rides only when rides are on, the city is in `cities`
+  and a switch is on, caches a city for 10 s, and lifts the `two_stops` threshold by «the same unscheduled trip was seen on
+  this day type» (`seenBeforeOf` in `rides/findings.ts`, findings of 56 days cached 30 min, asked only for an extra below
+  the threshold; a failed load counts as «not seen» for 5 min); `mergeLive` (`transport-live.ts`, pure) gives one correction per trip — the fresher, GPS on a tie — and
+  any GPS correction of a trip drops its «автобуса не було». A GPS trip carries `freshness`, `riders` and `passed` (every
+  stop of the last leg the phone saw, not interpolated, with its moment — the page writes «проїхав о …» on each); an unscheduled bus is `extra` (`id` = HMAC with
+  a per-process key, never ride ids; `toStopId`, `ahead` = times at the next stops up to the end of the line from our
+  segment times via the nearest plan trip of that chain that reaches the end, past a short turn's end by distance); the answer also has `ridesOpen` (`access: 'phone'`). The page (`live/transportLive.ts`): GPS older than 2 min is
+  stale (hollow dot, normal colour, «за GPS пасажира N хв тому»); `liveExtrasAt` → a «≈ 14:22 · поза графіком» card among
+  the trips by time, never at its own terminus and without «⋯»; under the cards, when GPS data is on the board, a note on
+  where the time comes from plus an invitation («⋯ → Я їду цим» to allowed browsers; «залиште номер» only with
+  `ridesOpen` and no phone left). Not in phase 5: a bus marker on the map, extra trips on the route page.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

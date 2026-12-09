@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { apiClient } from '@/api/client';
-import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView } from '@/types';
+import type { AdminRideDetail, AdminRideRow, RideRewardSetting, RideSettingsView, RideUnscheduledConfidence } from '@/types';
 import { routeNo } from '@/utils/routeNames';
 import { ChipGroup, EmptyState, StatusPill } from '../kit';
 import { durationText, kyivClock, kyivStamp, legBindingText, parseTesters, ridePart, ridePasses, rideStatus, rewardStatusText, ruleInt, showPhone } from './ridesText';
@@ -9,6 +9,7 @@ import { RidesAccuracyPanel } from './RidesAccuracyPanel';
 import { RidesFindingsPanel } from './RidesFindingsPanel';
 import { RidesLivePanel } from './RidesLivePanel';
 import { RidesRewardsPanel, type RideSettingsHandle, type RideSettingsPatch } from './RidesRewardsPanel';
+import { THRESHOLD_LABEL, verdict } from './shadowText';
 import './RidesSection.css';
 
 const RideTrackMap = lazy(() => import('./RideTrackMap'));
@@ -140,6 +141,8 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
+  /** «Показати на табло» чекає звіт точності й підтвердження — другий клік за цей час нічого не робить */
+  const checking = useRef(false);
 
   // нове значення з сервера переписує поля одразу, у тому самому рендері (похідний стан, без мигання порожніх полів) —
   // але лише ті поля, чиє значення на сервері справді змінилось: збереження іншого блоку не стирає те, що тут набрано
@@ -191,6 +194,44 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
     void save((current) => ({ reward: { ...stored(current), ...r.reward } }), 'Правила балів збережено');
   };
 
+  /**
+   * Фаза 5: час рейсів за GPS — людям. Доки звіт точності за 30 днів не каже «краще за розклад», вмикаємо лише після
+   * підтвердження з його висновком (звіт не завантажився — так і кажемо).
+   */
+  const setPublicDelays = async (on: boolean) => {
+    if (checking.current) return;
+    if (on) {
+      checking.current = true;
+      setBusy(true);
+      try {
+        let said = 'звіт точності не завантажився';
+        let better = false;
+        try {
+          const report = await apiClient.getRideAccuracy(city, 30);
+          better = report.ride.better === true;
+          said = `звіт точності за 30 днів: ${verdict(report.ride).label}`;
+        } catch {
+          /* скажемо, що звіту немає */
+        }
+        const ask = better
+          ? `Показати людям на табло час рейсів за GPS пасажирів (${said})?`
+          : `Показати людям на табло час рейсів за GPS пасажирів? Увага: ${said}.`;
+        if (!window.confirm(ask)) {
+          setBusy(false);
+          return;
+        }
+      } finally {
+        checking.current = false;
+      }
+    }
+    void save({ publicDelays: on }, on ? 'Час за GPS — на табло' : 'Час за GPS прибрано з табло');
+  };
+
+  const setPublicUnscheduled = (on: boolean) => {
+    if (on && !window.confirm('Показувати людям автобуси, яких немає в розкладі, окремими картками «поза графіком»?')) return;
+    void save({ publicUnscheduled: on }, on ? 'Рейси поза графіком — на табло' : 'Рейси поза графіком прибрано з табло');
+  };
+
   const setAccess = (access: 'testers' | 'phone') => {
     if (access === 'phone' && !window.confirm('Відкрити Маячок усім, хто лишив номер на сайті? Кнопку «Я їду цим» побачать не лише тестувальники.')) return;
     void save({ access }, access === 'phone' ? 'Доступ: усі, хто лишив номер' : 'Доступ: лише тестові номери');
@@ -199,6 +240,9 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
   if (!view) return settings.error ? <p className="admin-rides-error" role="alert">{settings.error}</p> : <p className="admin-rides-dim">Завантаження налаштувань…</p>;
   const { config } = view;
   const here = config.cities.includes(city);
+  /** поїздки потрапляють на табло лише ввімкнені й у місті зі списку (`createRidersLive.forCity`) */
+  const onBoard = config.enabled && here;
+  const boardTone = (on: boolean | undefined) => (on ? (onBoard ? 'ok' : 'warn') : 'off');
 
   return (
     <section className="admin-rides-settings" aria-label="Налаштування поїздок">
@@ -258,6 +302,48 @@ function RideSettingsBlock({ city, settings }: { city: string; settings: ReturnT
           </button>
         </fieldset>
       ) : null}
+      <fieldset className="admin-rides-rules admin-rides-public">
+        <legend>Показ на табло — для всіх, хто дивиться табло й сторінку маршруту</legend>
+        {(config.publicDelays || config.publicUnscheduled) && !onBoard ? (
+          <p className="admin-rides-error" role="note">
+            Табло поки нічого з поїздок не покаже: {config.enabled ? `міста ${city} немає серед міст поїздок` : 'поїздки вимкнено'}.
+          </p>
+        ) : null}
+        <div className="admin-rides-settings-row">
+          <StatusPill tone={boardTone(config.publicDelays)}>{config.publicDelays ? 'Час за GPS — на табло' : 'Час за GPS — лише в адмінці'}</StatusPill>
+          <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => void setPublicDelays(!config.publicDelays)}>
+            {config.publicDelays ? 'Прибрати з табло' : 'Показати на табло'}
+          </button>
+        </div>
+        <p className="admin-rides-dim">
+          Рейс, до якого поїздку впевнено привʼязано, отримує новий час на наступних зупинках («за GPS пасажира»), а пройдені зупинки —
+          «проїхав о …». Вмикайте, коли «Точність» нижче каже «краще за розклад».
+        </p>
+        <div className="admin-rides-settings-row">
+          <StatusPill tone={boardTone(config.publicUnscheduled)}>{config.publicUnscheduled ? 'Поза графіком — на табло' : 'Поза графіком — лише в адмінці'}</StatusPill>
+          <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => setPublicUnscheduled(!config.publicUnscheduled)}>
+            {config.publicUnscheduled ? 'Прибрати з табло' : 'Показати на табло'}
+          </button>
+          <label className="admin-rides-inline">
+            Коли показувати:{' '}
+            <select
+              value={config.unscheduledConfidence ?? 'two_stops'}
+              disabled={busy}
+              onChange={(e) => void save({ unscheduledConfidence: e.target.value as RideUnscheduledConfidence }, `Поріг: ${THRESHOLD_LABEL[e.target.value as RideUnscheduledConfidence]}`)}
+            >
+              {(Object.keys(THRESHOLD_LABEL) as RideUnscheduledConfidence[]).map((k) => (
+                <option key={k} value={k}>
+                  {THRESHOLD_LABEL[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <p className="admin-rides-dim">
+          Автобус, якого немає в розкладі, зʼявляється окремою карткою «≈ … · поза графіком» на зупинках попереду до кінця лінії й зникає за 15 хв
+          без GPS. Помилка тут дорожча: можна показати автобус, якого немає, тому типовий поріг обережний.
+        </p>
+      </fieldset>
       <div className="admin-rides-settings-row">
         {saved ? <span className="admin-rides-ok" role="status">{saved}</span> : null}
         {error ? <span className="admin-rides-error" role="alert">{error}</span> : null}

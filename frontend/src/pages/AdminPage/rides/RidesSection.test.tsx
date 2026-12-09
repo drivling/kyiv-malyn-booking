@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
+import { fireEvent, renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { RidesSection } from './RidesSection';
@@ -57,6 +57,8 @@ const row = (patch: Record<string, unknown> = {}) => ({
 let puts: Array<{ value: Record<string, unknown> }> = [];
 let listCalls: URL[] = [];
 let posts: Array<{ path: string; body: Record<string, unknown> }> = [];
+/** останній запис налаштувань */
+const last = () => puts[puts.length - 1];
 
 beforeEach(() => {
   puts = [];
@@ -78,7 +80,16 @@ beforeEach(() => {
       puts.push(body);
       return HttpResponse.json(
         settingsView(
-          { enabled: body.value.enabled ?? false, testers: body.value.testers ?? config.testers, blocked: body.value.blocked ?? [], access: body.value.access ?? 'testers', reward: { ...reward, ...(body.value.reward as object) } },
+          {
+            enabled: body.value.enabled ?? false,
+            testers: body.value.testers ?? config.testers,
+            blocked: body.value.blocked ?? [],
+            access: body.value.access ?? 'testers',
+            reward: { ...reward, ...(body.value.reward as object) },
+            publicDelays: body.value.publicDelays ?? false,
+            publicUnscheduled: body.value.publicUnscheduled ?? false,
+            unscheduledConfidence: body.value.unscheduledConfidence ?? 'two_stops',
+          },
           body.value,
         ),
       );
@@ -260,6 +271,53 @@ describe('RidesSection', () => {
     await user.click(screen.getByRole('button', { name: 'Зберегти список' }));
     // другий запис будується з відповіді на перший: відключений номер не загубився
     await waitFor(() => expect(puts[1]?.value).toMatchObject({ blocked: ['380671112233'], testers: ['380931234567', '380509998877'] }));
+    confirm.mockRestore();
+  });
+
+  it('показ на табло: час за GPS — лише після підтвердження з висновком звіту точності; поза графіком і поріг — поверх збереженого', async () => {
+    const stats = { n: 25, maeSec: 90, p90Sec: 200, biasSec: 10 };
+    let accuracyAsked = 0;
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/rides/accuracy`, ({ request }) => {
+        accuracyAsked += 1;
+        expect(new URL(request.url).searchParams.get('days')).toBe('30');
+        const table = { rows: [], total: { bucket: 'all', model: stats, schedule: { ...stats, maeSec: 60 } }, better: false };
+        return HttpResponse.json({ cityCode: 'Malyn', days: 30, truncated: false, rides: 4, legs: 4, ride: table, reports: table, agreement: { ...stats, pairs: [] } });
+      }),
+    );
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
+    renderSection();
+    const block = await screen.findByRole('group', { name: /Показ на табло/ });
+    expect(within(block).getByText('Час за GPS — лише в адмінці')).toBeInTheDocument();
+    expect(within(block).getByText('Поза графіком — лише в адмінці')).toBeInTheDocument();
+    const [delays, extra] = within(block).getAllByRole('button', { name: 'Показати на табло' });
+
+    // подвійний клік, поки вантажиться звіт, — одне питання й один звіт
+    fireEvent.click(delays);
+    fireEvent.click(delays);
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(accuracyAsked).toBe(1);
+    expect(confirm.mock.calls[0][0]).toMatch(/Увага: звіт точності за 30 днів: не краще за розклад/);
+    expect(puts).toEqual([]);
+    await waitFor(() => expect(delays).toBeEnabled());
+    await user.click(delays);
+    expect(await within(block).findByText('Час за GPS — на табло')).toBeInTheDocument();
+    expect(accuracyAsked).toBe(2);
+    expect(last()).toEqual({ value: { match: { offLineM: 70 }, publicDelays: true } });
+    // перемикач увімкнено, а самі поїздки — ні: табло нічого не покаже, і блок так і каже
+    expect(within(block).getByRole('note')).toHaveTextContent('Табло поки нічого з поїздок не покаже: поїздки вимкнено.');
+
+    await user.click(extra);
+    expect(await within(block).findByText('Поза графіком — на табло')).toBeInTheDocument();
+    expect(last()?.value).toMatchObject({ publicDelays: true, publicUnscheduled: true });
+    await user.selectOptions(within(block).getByRole('combobox'), 'immediate');
+    await waitFor(() => expect(last()?.value).toMatchObject({ unscheduledConfidence: 'immediate', publicUnscheduled: true, match: { offLineM: 70 } }));
+    // прибрати з табло — без питань
+    const asked = confirm.mock.calls.length;
+    await user.click(within(block).getAllByRole('button', { name: 'Прибрати з табло' })[0]);
+    await waitFor(() => expect(last()?.value).toMatchObject({ publicDelays: false }));
+    expect(confirm).toHaveBeenCalledTimes(asked);
     confirm.mockRestore();
   });
 
