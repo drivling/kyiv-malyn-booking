@@ -244,7 +244,11 @@ describe('RidesSection', () => {
   });
 
   it('строк «Схоже, ви вийшли»: пишеться в сесію поверх збереженої; поза межами — помилка; 0 — без питання', async () => {
-    const withHold = (session: Record<string, unknown>, value: Record<string, unknown>) => settingsView({ session: { ...config.session, alightHoldSec: 30, ...session } }, value);
+    // типове значення сервера навмисно інше, ніж записане, — підказка має брати саме його
+    const withHold = (session: Record<string, unknown>, value: Record<string, unknown>) => ({
+      ...settingsView({ session: { ...config.session, alightHoldSec: 30, ...session } }, value),
+      defaults: { ...config, session: { ...config.session, alightHoldSec: 40 } },
+    });
     server.use(
       http.get(`${TEST_API_URL}/admin/transport/rides/settings`, () => HttpResponse.json(withHold({}, { session: { maxRideSec: 7200 } }))),
       http.put(`${TEST_API_URL}/admin/transport/rides/settings`, async ({ request }) => {
@@ -257,6 +261,8 @@ describe('RidesSection', () => {
     renderSection();
     const field = await screen.findByRole('textbox', { name: /Скільки секунд чекати відповіді/ });
     expect(field).toHaveValue('30');
+    // типове значення під полем — від сервера (`defaults`), не вписане в код
+    expect(screen.getByText(/раз на 15 с, тож менший строк діє як ≈ 15 с; якщо вкладку закрили — до хвилини\. Типово 40 с\./)).toBeInTheDocument();
     await user.clear(field);
     await user.type(field, '901');
     await user.click(screen.getByRole('button', { name: 'Зберегти строк' }));

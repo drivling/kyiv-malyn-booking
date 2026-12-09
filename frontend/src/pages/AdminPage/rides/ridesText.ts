@@ -171,7 +171,6 @@ export function budgetText(budget: { used: number; limit: number | null }): stri
   return budget.limit === null ? `${budget.used} балів, без межі` : `${budget.used} з ${budget.limit} балів`;
 }
 
-/** Поле правил: ціле в межах; порожнє — `null`, якщо межа необовʼязкова; інакше — `undefined` (помилка) */
 /** Межі строку «Схоже, ви вийшли», с — ті самі, що на сервері (backend rides/config.ts `SESSION_LIMITS.alightHoldSec`) */
 export const ALIGHT_HOLD_MAX_SEC = 900;
 
@@ -189,6 +188,20 @@ export function alightHoldSaved(sec: number): string {
   return sec ? `Питання «Схоже, ви вийшли»: ${sec} с` : 'Без питання: вихід завершує поїздку одразу';
 }
 
+/**
+ * Що сказати під полем строку: сервер перевіряє строк лише з новим пакетом точок (раз на `sendEverySec`; закрита вкладка —
+ * сторож раз на хвилину), тож поїздка закінчується з першою перевіркою після строку; типове значення — з того, що віддав сервер.
+ */
+export function alightHoldHint(session: { sendEverySec?: number } | undefined, defaults: { alightHoldSec?: number } | undefined): string {
+  const every = session?.sendEverySec;
+  const check = every
+    ? `Поїздка закінчується з першим пакетом точок після строку — телефон шле їх раз на ${every} с, тож менший строк діє як ≈ ${every} с; якщо вкладку закрили — до хвилини.`
+    : 'Поїздка закінчується з першим пакетом точок після строку; якщо вкладку закрили — до хвилини.';
+  const def = defaults?.alightHoldSec;
+  return typeof def === 'number' ? `${check} Типово ${def} с.` : check;
+}
+
+/** Поле правил: ціле в межах; порожнє — `null`, якщо межа необовʼязкова; інакше — `undefined` (помилка) */
 export function ruleInt(raw: string, min: number, max: number, nullable = false): number | null | undefined {
   const t = raw.trim();
   if (!t) return nullable ? null : undefined;
