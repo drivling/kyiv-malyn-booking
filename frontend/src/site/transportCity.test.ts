@@ -32,4 +32,13 @@ describe('transportCity', () => {
     expect(p.sourceLinks).toEqual([]);
     expect(p.hasScheme).toBe(false);
   });
+
+  it('живий час із трекерів (Docs/korosten-live-roadmap.md, фаза 2): джерело є лише в Коростеня — набір ради, CC BY', () => {
+    expect(transportProfile('Korosten').liveSource).toEqual({
+      href: 'https://data.gov.ua/dataset/e8e28884-1158-4a01-b975-04f2b4e167e7',
+      label: 'Коростенська міська рада на data.gov.ua, CC BY',
+    });
+    expect(transportProfile('Malyn').liveSource).toBeNull();
+    expect(transportProfile('Lviv').liveSource).toBeNull();
+  });
 });

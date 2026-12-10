@@ -1015,9 +1015,16 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   place is chosen by the schedule pace (`chainPace`). States `trip` / `ambiguous` / `conflict` / `unscheduled` / `standing` /
   `off_line` / `unknown_route`. `trackers/accuracy.ts` replays recorded points (runs depend only on past points) against
   «schedule only» with the rides' `accuracyTable`, plus the share of buses that came more than a minute earlier than shown.
-  Phase 1 is admin-only: `GET /admin/transport/trackers/live?city=` / `…/accuracy?city=&days=` (`trackers/store.ts`), section
-  «Графік транспорту» → «Живий час за трекерами» (`AdminPage/trackers/`; plates only there). The public board (`source:
-  'vehicle'`) waits for the owner's decisions listed in the roadmap.
+  Admin: `GET /admin/transport/trackers/live?city=` / `…/accuracy?city=&days=` (`trackers/store.ts`), section
+  «Графік транспорту» → «Живий час за трекерами» (`AdminPage/trackers/`; plates only there). Phase 2 — the public board:
+  `GET /transport/live` takes trackers as a third source (`source: 'vehicle'`, `mergeLive`: the fresher correction wins, a
+  rider beats a tracker on a tie, any GPS correction removes «автобуса не було»; `fadeFrom` / `fadeSec` / `passed` ride
+  along and the page fades the delay per stop — `fadedDelaySec` in `live/transportLive.ts`, «за GPS автобуса», stale after
+  7 min), only behind the per-city switch `trackers.delay` in `transport.live.<city>` (off by default; switched in that
+  admin section, which asks with the list of routes) and **only for routes whose 7-day accuracy report says «better»**
+  (owner, 2026-12-10; `forBoard` / `boardVerdict`, verdict cached 1 h, a failed report = nothing from trackers for 5 min).
+  The board note under the cards names the source (`liveSource` in `site-hosts.mjs`, the council's CC BY set); no plates,
+  vehicle ids or extras from trackers reach people.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

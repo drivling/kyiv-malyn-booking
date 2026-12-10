@@ -1,14 +1,16 @@
 /**
- * Живий час за трекерами, фаза 1 (Docs/korosten-live-roadmap.md): розділ «Живий час за трекерами». API — MSW.
+ * Живий час за трекерами, фази 1–2 (Docs/korosten-live-roadmap.md): розділ «Живий час за трекерами» з перемикачем
+ * показу на табло. API — MSW.
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { renderWithProviders, screen, within } from '@/test/utils';
+import userEvent from '@testing-library/user-event';
+import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
-import type { RideAccuracyTable } from '@/types';
+import type { RideAccuracyTable, TrackerBoard } from '@/types';
 import { TrackersSection } from './TrackersSection';
-import { delayRangeText, earlierPairText, earlierText, maePairText, pctText, routeVerdict, shareText, tripText } from './trackersText';
+import { boardConfirmText, boardRoutesText, delayRangeText, earlierPairText, earlierText, maePairText, onBoardNow, pctText, routeVerdict, shareText, tripText } from './trackersText';
 
 const NAMES = new Map([['st_1002', 'Залізничний вокзал']]);
 const stopName = (id: string) => NAMES.get(id) ?? id;
@@ -41,7 +43,40 @@ const vehicle = {
   conflictWith: null,
 };
 
+const BOARD: TrackerBoard = {
+  enabled: false,
+  at: ASOF,
+  days: 7,
+  shown: ['4'],
+  routes: [
+    { routeId: '6', better: false, pairs: 3270 },
+    { routeId: '4', better: true, pairs: 651 },
+    { routeId: '2b', better: null, pairs: 8 },
+  ],
+  failed: false,
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('trackersText', () => {
+  it('показ на табло: які маршрути йдуть, які ні, чий час зараз на табло, питання перед показом', () => {
+    const no = (id: string) => id.toUpperCase();
+    expect(boardRoutesText(BOARD, no)).toEqual({ shown: '№ 4', hidden: '№ 2B (замало пар), № 6 (не краще)' });
+    expect(boardRoutesText({ routes: [], failed: false }, no).shown).toBe('— (жоден маршрут ще не «краще»)');
+    expect(boardRoutesText({ routes: [], failed: true }, no).shown).toMatch(/не порахувався/);
+    const bus = { state: 'trip' as const, freshness: 'live' as const, routeId: '4' };
+    expect(onBoardNow(bus, { ...BOARD, enabled: true })).toBe(true);
+    expect(onBoardNow(bus, BOARD)).toBe(false);
+    expect(onBoardNow({ ...bus, routeId: '6' }, { ...BOARD, enabled: true })).toBe(false);
+    expect(onBoardNow({ ...bus, freshness: 'stale' as never }, { ...BOARD, enabled: true })).toBe(false);
+    expect(onBoardNow({ ...bus, state: 'ambiguous' }, { ...BOARD, enabled: true })).toBe(false);
+    const ask = boardConfirmText(BOARD, no);
+    expect(ask).toMatch(/за 7 діб каже «краще»: № 4\./);
+    expect(ask).toMatch(/Не підуть: № 2B \(замало пар\), № 6 \(не краще\)\./);
+  });
+
   it('частки, зсув, «раніше за показане», рейс і висновок маршруту', () => {
     expect(shareText(3, 12)).toBe('3 з 12 (25 %)');
     expect(shareText(0, 0)).toBe('—');
@@ -74,11 +109,12 @@ describe('Живий час за трекерами', () => {
           cityCode: 'Korosten',
           asOf: ASOF,
           revision: 'r1',
-          trips: [{ serviceDate: '2026-12-10', tripId: '4-106', routeId: '4', delaySec: 190, lastStopId: 'st_1002', lastStopScheduled: '08:31', lastStopAt: '2026-12-10T06:34:00.000Z', lastSeenAt: '2026-12-10T06:36:00.000Z', freshness: 'live', source: 'vehicle' }],
+          trips: [{ serviceDate: '2026-12-10', tripId: '4-106', routeId: '4', delaySec: 190, lastStopId: 'st_1002', lastStopScheduled: '08:31', lastStopAt: '2026-12-10T06:34:00.000Z', lastSeenAt: '2026-12-10T06:36:00.000Z', freshness: 'live', fadeFrom: '08:33', fadeSec: 1800, passed: [], source: 'vehicle' }],
           vehicles: [
             { ...vehicle, vehicleId: 'imei-1', plate: 'AM 0001 AA', state: 'trip', chainKey: 'there', direction: 'there', serviceDate: '2026-12-10', tripId: '4-106', tripDeparture: '08:20', delaySec: 190, cost: 3, lastStopId: 'st_1002', lastStopAt: '2026-12-10T06:34:00.000Z', lastSeenAt: '2026-12-10T06:36:00.000Z', freshness: 'live', movingPoints: 3 },
             { ...vehicle, vehicleId: 'imei-2', plate: '', routeNo: '12', routeId: null, state: 'unknown_route', lastPointAt: '2026-12-10T06:20:00.000Z' },
           ],
+          board: BOARD,
         });
       }),
       http.get(`${TEST_API_URL}/admin/transport/trackers/accuracy`, ({ request }) => {
@@ -137,7 +173,9 @@ describe('Живий час за трекерами', () => {
 
   it('трекери нічого не надіслали — порожній стан; звіт без точок руху — теж', async () => {
     server.use(
-      http.get(`${TEST_API_URL}/admin/transport/trackers/live`, () => HttpResponse.json({ cityCode: 'Malyn', asOf: ASOF, revision: null, trips: [], vehicles: [] })),
+      http.get(`${TEST_API_URL}/admin/transport/trackers/live`, () =>
+        HttpResponse.json({ cityCode: 'Malyn', asOf: ASOF, revision: null, trips: [], vehicles: [], board: { ...BOARD, shown: [], routes: [] } }),
+      ),
       http.get(`${TEST_API_URL}/admin/transport/trackers/accuracy`, () =>
         HttpResponse.json({
           cityCode: 'Malyn',
@@ -161,5 +199,49 @@ describe('Живий час за трекерами', () => {
     renderWithProviders(<TrackersSection city="Malyn" stopName={stopName} />);
     expect(await screen.findByText('За останні півтори години трекери нічого не надіслали.')).toBeInTheDocument();
     expect(await screen.findByText('Точок руху автобусів за цей період немає — порівнювати ні з чим.')).toBeInTheDocument();
+    expect(screen.getByText(/каже «краще» \(перевіряється щогодини\): — \(жоден маршрут ще не «краще»\)/)).toBeInTheDocument();
+  });
+
+  it('«Показати на табло»: питає з переліком маршрутів, пише `trackers.delay`, рядок автобуса — «на табло»', async () => {
+    let enabled = false;
+    const saved: unknown[] = [];
+    server.use(
+      http.get(`${TEST_API_URL}/admin/transport/trackers/live`, () =>
+        HttpResponse.json({
+          cityCode: 'Korosten',
+          asOf: ASOF,
+          revision: 'r1',
+          trips: [],
+          vehicles: [{ ...vehicle, vehicleId: 'imei-1', plate: 'AM 0001 AA', state: 'trip', tripId: '4-106', serviceDate: '2026-12-10', tripDeparture: '08:20', delaySec: 190, freshness: 'live', lastSeenAt: ASOF }],
+          board: { ...BOARD, enabled },
+        }),
+      ),
+      http.put(`${TEST_API_URL}/admin/transport/live/settings`, async ({ request }) => {
+        const body = (await request.json()) as { key: string; value: boolean };
+        saved.push({ ...body, city: new URL(request.url).searchParams.get('city') });
+        enabled = body.value;
+        return HttpResponse.json({ key: body.key, value: body.value });
+      }),
+      http.get(`${TEST_API_URL}/admin/transport/trackers/accuracy`, () => HttpResponse.json({ error: 'skip' }, { status: 500 })),
+    );
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    renderWithProviders(<TrackersSection city="Korosten" stopName={stopName} />);
+    expect(await screen.findByText('Час за трекерами — лише в адмінці')).toBeInTheDocument();
+    expect(screen.getByText(/Не йдуть: № 2b \(замало пар\), № 6 \(не краще\)\./)).toBeInTheDocument();
+    const show = screen.getByRole('button', { name: 'Показати на табло' });
+    // відмовився — нічого не записано
+    await userEvent.click(show);
+    expect(saved).toEqual([]);
+    await userEvent.click(show);
+    expect(confirm.mock.calls[1][0]).toMatch(/каже «краще»: № 4\./);
+    await waitFor(() => expect(saved).toEqual([{ key: 'trackers.delay', value: true, city: 'Korosten' }]));
+    expect(await screen.findByText('Час за трекерами — на табло')).toBeInTheDocument();
+    const [, row] = within(screen.getByRole('table', { name: 'Автобуси з трекерами' })).getAllByRole('row');
+    expect(row).toHaveTextContent('на рейсі · на табло');
+    // прибрати — без питань
+    await userEvent.click(screen.getByRole('button', { name: 'Прибрати з табло' }));
+    await waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1]).toEqual({ key: 'trackers.delay', value: false, city: 'Korosten' });
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 });

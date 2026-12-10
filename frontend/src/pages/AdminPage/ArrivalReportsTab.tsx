@@ -139,7 +139,12 @@ const LiveBoardSettings: React.FC<{
         {error}
       </p>
     ) : null}
-    {items ? items.map((s) => <SettingRow key={s.key} s={s} busy={busy === s.key} onSave={(v) => onSave(s, v)} />) : !error ? <p className="arrival-tab-note">Завантаження…</p> : null}
+    {/* трекери автобусів мають свій перемикач — «Графік транспорту» → «Живий час за трекерами» */}
+    {items
+      ? items.filter((s) => s.key.startsWith('arrivals.')).map((s) => <SettingRow key={s.key} s={s} busy={busy === s.key} onSave={(v) => onSave(s, v)} />)
+      : !error
+        ? <p className="arrival-tab-note">Завантаження…</p>
+        : null}
   </div>
 );
 

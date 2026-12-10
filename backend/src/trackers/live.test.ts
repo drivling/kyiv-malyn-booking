@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { kyiv, malynDataset, planOf, pointAt } from '../rides/testkit';
-import { buildRidePlan, findPlanTrip, planLines, tripTimeAt, type PlanTrip, type RidePlan } from '../rides/plan';
+import { buildRidePlan, findPlanTrip, planLines, tripTimeAt, tripTimeAtStop, type PlanTrip, type RidePlan } from '../rides/plan';
 import { trackerAccuracy } from './accuracy';
 import { DEFAULT_TRACKER, fadedDelaySec, routeResolver, trackerNow, trackersLive, type TrackerPoint } from './live';
 import { plansAt } from './store';
@@ -67,6 +67,19 @@ describe('trackers/live — автобус із трекером через ро
     const sched = tripTimeAt(plan, trip(plan, '11-09'), 0);
     expect(new Date(t.lastStopAt).getTime()).toBeGreaterThan(sched);
     expect(new Date(t.lastStopAt).getTime()).toBeLessThanOrEqual(kyiv(`${DATE} 09:40`));
+    // згасання вперед: час рейсу за розкладом у місці виміру (остання точка руху 09:40 − 4 хв запізнення) і стала
+    expect(t.fadeSec).toBe(DEFAULT_TRACKER.fadeSec);
+    const [h, m] = t.fadeFrom.split(':').map(Number);
+    expect(Math.abs(h * 60 + m - (9 * 60 + 36))).toBeLessThanOrEqual(1);
+    // пройдені зупинки: за порядком, остання — та сама, що `lastStop`, кожна близько розкладу + 4 хв
+    expect(t.passed.length).toBeGreaterThan(2);
+    expect(t.passed[t.passed.length - 1]).toEqual({ stopId: t.lastStopId, at: t.lastStopAt });
+    const times = t.passed.map((p) => new Date(p.at).getTime());
+    expect([...times].sort((a, b) => a - b)).toEqual(times);
+    for (const p of t.passed) {
+      const at = tripTimeAtStop(plan, trip(plan, '11-09'), p.stopId)!;
+      expect(Math.abs(new Date(p.at).getTime() - at - 240_000)).toBeLessThanOrEqual(120_000);
+    }
   });
 
   it('номер маршруту з фіду — за номером для показу («11/1») так само, як за id', () => {

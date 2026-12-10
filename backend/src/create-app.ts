@@ -45,6 +45,7 @@ import { createRidersLive } from './rides/public-live';
 import { loadTransportDataset } from './local-transport';
 import type { SourceWatchDeps } from './transport-source-watch';
 import type { LvivGtfsSync } from './lviv-gtfs-sync';
+import type { TrackersLive } from './trackers/store';
 import { requestTiming } from './middleware/request-timing';
 import { materializeTelegramUserSession } from './telegram-user-session';
 import { isAdminRequest, resolveAdminPassword, setAdminPassword } from './middleware/require-admin';
@@ -81,6 +82,8 @@ export type CreateAppDeps = {
   sourceWatch?: Partial<SourceWatchDeps>;
   /** Автооновлення транспорту Львова з GTFS (lviv-gtfs-sync.ts): той самий обʼєкт, що й у таймера index.ts; тести підміняють */
   lvivGtfsSync?: LvivGtfsSync;
+  /** Живий час за трекерами автобусів (trackers/store.ts); не задано — роутер транспорту створить свій. Тести підміняють */
+  trackersLive?: TrackersLive;
   /** Годинник «Факту прибуття» (arrival-reports.ts): вікна прийому, доба рейсу, відсів повторів. Не задано — `new Date()`; тести фіксують час */
   now?: () => Date;
   /** Секрет POST /people/events (routes/people.ts); не задано — PEOPLE_INGEST_SECRET. Тести підставляють свій */
@@ -210,6 +213,7 @@ app.use(
     ridersLive,
     sourceWatch: { notify: sendAdminAlertHtml, ...deps.sourceWatch },
     ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
+    ...(deps.trackersLive ? { trackersLive: deps.trackersLive } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   }),
 );

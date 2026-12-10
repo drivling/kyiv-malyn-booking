@@ -1410,8 +1410,8 @@ export interface ArrivalReportResult {
   live?: 'shown' | 'other_bus' | 'off';
 }
 
-/** Звідки живі дані: позначка пасажира «Факт прибуття» чи GPS-поїздка «Маячка» */
-export type TransportLiveSource = 'report' | 'rider';
+/** Звідки живі дані: позначка пасажира «Факт прибуття», GPS-поїздка «Маячка» чи GPS-трекер самого автобуса */
+export type TransportLiveSource = 'report' | 'rider' | 'vehicle';
 
 /** GET /transport/live — поправка часу рейсів і попередження «автобуса не було» (backend/src/transport-live.ts) */
 export interface TransportLive {
@@ -1434,6 +1434,12 @@ export interface TransportLive {
     riders?: number;
     /** лише GPS: пройдені зупинки з миттю проїзду — «проїхав о …» на кожній */
     passed?: TransportLiveStopAt[];
+    /**
+     * лише трекер: поправка вперед згасає — на зупинці, до якої від місця виміру (`fadeFrom`, час рейсу там за
+     * розкладом, HH:MM) за розкладом t секунд, зсув × e^(−t / fadeSec)
+     */
+    fadeFrom?: string;
+    fadeSec?: number;
   }[];
   warnings: {
     serviceDate: string;
@@ -1476,7 +1482,7 @@ export interface TransportLiveExtra {
 
 /** Рядок налаштування живого табло (форма `SettingRowData` адмінського `SettingRow`) */
 export interface TransportLiveSettingView {
-  key: 'arrivals.delay' | 'arrivals.missed' | 'arrivals.ttlMin';
+  key: 'arrivals.delay' | 'arrivals.missed' | 'arrivals.ttlMin' | 'trackers.delay';
   kind: 'int' | 'bool';
   label: string;
   help: string;
@@ -2440,7 +2446,32 @@ export interface TrackerTrip {
   lastStopAt: string;
   lastSeenAt: string;
   freshness: 'live' | 'recent';
+  /** час рейсу за розкладом у місці виміру зсуву, HH:MM, і стала згасання поправки вперед, с */
+  fadeFrom: string;
+  fadeSec: number;
+  passed: TransportLiveStopAt[];
   source: 'vehicle';
+}
+
+/** Вердикт звіту точності для одного маршруту: чи йде він на табло */
+export interface TrackerBoardRoute {
+  routeId: string;
+  /** прогноз точніший за розклад; null — пар замало */
+  better: boolean | null;
+  pairs: number;
+}
+
+/** Показ часу з трекерів на табло міста: перемикач `trackers.delay` і маршрути, які пускає звіт за 7 діб */
+export interface TrackerBoard {
+  enabled: boolean;
+  /** коли пораховано вердикт, ISO */
+  at: string;
+  days: number;
+  /** id маршрутів, які йдуть на табло */
+  shown: string[];
+  routes: TrackerBoardRoute[];
+  /** звіт не порахувався — на табло нічого з трекерів */
+  failed: boolean;
 }
 
 /** GET /admin/transport/trackers/live */
@@ -2450,6 +2481,7 @@ export interface AdminTrackersLive {
   revision: string | null;
   trips: TrackerTrip[];
   vehicles: AdminTrackerVehicle[];
+  board: TrackerBoard;
 }
 
 export interface TrackerDelayStats {

@@ -6,7 +6,22 @@ import { ChipGroup, EmptyState, StatTile, StatTiles, StatusPill } from '../kit';
 import { AccuracyTableView } from '../rides/RidesAccuracyPanel';
 import { kyivClock } from '../rides/ridesText';
 import { FRESHNESS_LABEL, agoText, delayText, statsText } from '../rides/shadowText';
-import { STATE_LABEL, STATE_TONE, byRouteNo, delayRangeText, earlierPairText, earlierText, maePairText, pctText, routeVerdict, shareText, tripText } from './trackersText';
+import {
+  STATE_LABEL,
+  STATE_TONE,
+  boardConfirmText,
+  boardRoutesText,
+  byRouteNo,
+  delayRangeText,
+  earlierPairText,
+  earlierText,
+  maePairText,
+  onBoardNow,
+  pctText,
+  routeVerdict,
+  shareText,
+  tripText,
+} from './trackersText';
 import '../rides/RidesSection.css';
 
 /** як часто «Зараз на лінії» питає сервер, поки вкладка видима, мс (трекер шле раз на ~5 хв) */
@@ -23,11 +38,13 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
 
 /**
  * «Зараз на лінії» за трекерами: кожен автобус фіду — що з ним (на рейсі, поза графіком, стоїть, не на лінії), рейс,
- * зсув від розкладу, остання проїхана зупинка. Людям поки не показується (фаза 2 — перемикачем після звіту точності).
+ * зсув від розкладу, остання проїхана зупинка. Над ним — «Показ на табло» (фаза 2): перемикач `trackers.delay` міста й
+ * маршрути, які пускає звіт точності за 7 діб; вмикання питає підтвердження з цим списком.
  */
 const TrackersLivePanel: React.FC<{ city: string; stopName: (stopId: string) => string }> = ({ city, stopName }) => {
   const [view, setView] = useState<AdminTrackersLive | null>(null);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const aliveRef = useRef<() => boolean>(() => false);
 
   const load = useCallback(
@@ -60,25 +77,60 @@ const TrackersLivePanel: React.FC<{ city: string; stopName: (stopId: string) => 
 
   const vehicles = view?.vehicles ?? [];
   const count = (pred: (v: AdminTrackersLive['vehicles'][number]) => boolean) => vehicles.filter(pred).length;
+  const board = view?.board ?? null;
+  const boardRoutes = board ? boardRoutesText(board, routeNo) : null;
+  const boardTrips = view && board ? view.trips.filter((t) => board.shown.includes(t.routeId)).length : 0;
+
+  /** Показати людям / прибрати: вмикання — лише після підтвердження зі списком маршрутів, які підуть на табло */
+  const setBoard = async (on: boolean) => {
+    if (!board) return;
+    if (on && !window.confirm(boardConfirmText(board, routeNo))) return;
+    setBusy(true);
+    try {
+      await apiClient.setTransportLiveSetting('trackers.delay', on, city);
+      await load(aliveRef.current);
+    } catch (e) {
+      setError(message(e, 'Не вдалося зберегти'));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <section className="admin-rides-block" aria-label="Автобуси зараз">
       <div className="admin-rides-detail-head">
-        <h3>Зараз на лінії — у тіні</h3>
+        <h3>Зараз на лінії</h3>
         <button type="button" className="admin-rides-btn" onClick={() => void load(aliveRef.current)}>
           Оновити
         </button>
       </div>
       <p className="admin-rides-dim">
-        Автобуси з GPS-трекером із фіду ради: точка раз на ~5 хв. Рейс привʼязуємо там, де автобус рушив, зсув від розкладу — в останній точці руху. На
-        табло це поки не йде.
+        Автобуси з GPS-трекером із фіду ради: точка раз на ~5 хв. Рейс привʼязуємо там, де автобус рушив, зсув від розкладу — в останній точці руху.
       </p>
       {error ? <p className="admin-rides-error" role="alert">{error}</p> : null}
       {!view && !error ? <p className="admin-rides-dim">Завантаження…</p> : null}
+      {board && boardRoutes ? (
+        <fieldset className="admin-rides-rules admin-rides-public">
+          <legend>Показ на табло — для всіх, хто дивиться табло й сторінку маршруту</legend>
+          <div className="admin-rides-settings-row">
+            <StatusPill tone={board.enabled ? (board.shown.length ? 'ok' : 'warn') : 'off'}>
+              {board.enabled ? 'Час за трекерами — на табло' : 'Час за трекерами — лише в адмінці'}
+            </StatusPill>
+            <button type="button" className="admin-rides-btn" disabled={busy} onClick={() => void setBoard(!board.enabled)}>
+              {board.enabled ? 'Прибрати з табло' : 'Показати на табло'}
+            </button>
+          </div>
+          <p className="admin-rides-dim">
+            На табло — лише маршрути, де звіт точності за {board.days} діб каже «краще» (перевіряється щогодини): {boardRoutes.shown}.
+            {boardRoutes.hidden ? ` Не йдуть: ${boardRoutes.hidden}.` : ''} Підпис на картці — «за GPS автобуса»; поправка вперед згасає за 30 хв розкладу;
+            держномерів люди не бачать.
+          </p>
+        </fieldset>
+      ) : null}
       {view ? (
         <StatTiles label="Автобуси за станом">
           <StatTile label="У фіді за 1,5 год" value={vehicles.length} />
-          <StatTile label="На рейсі" value={count((v) => v.state === 'trip')} sub={`на табло пішло б: ${view.trips.length}`} />
+          <StatTile label="На рейсі" value={count((v) => v.state === 'trip')} sub={`${board?.enabled ? 'на табло' : 'на табло пішло б'}: ${boardTrips}`} />
           <StatTile label="Поза графіком" value={count((v) => v.state === 'unscheduled')} tone={count((v) => v.state === 'unscheduled') ? 'warn' : 'default'} />
           <StatTile label="Стоять / не на лінії" value={count((v) => v.state === 'standing' || v.state === 'off_line')} />
         </StatTiles>
@@ -103,8 +155,9 @@ const TrackersLivePanel: React.FC<{ city: string; stopName: (stopId: string) => 
                 <tr key={v.vehicleId}>
                   <td>{v.routeId ? `№ ${routeNo(v.routeId)}` : `«${v.routeNo}» у фіді`}</td>
                   <td className="admin-rides-num">{v.plate || v.vehicleId}</td>
-                  <td>
+                  <td className="admin-rides-wrap">
                     <StatusPill tone={STATE_TONE[v.state]}>{STATE_LABEL[v.state]}</StatusPill>
+                    {board && onBoardNow(v, board) ? <span className="admin-rides-dim"> · на табло</span> : null}
                   </td>
                   <td className="admin-rides-num">{tripText(v)}</td>
                   <td className="admin-rides-wrap">
@@ -229,8 +282,8 @@ const TrackersAccuracyPanel: React.FC<{ city: string }> = ({ city }) => {
 
 /**
  * «Живий час за трекерами» (`/admin/route-schedule/trackers?city=`, Docs/korosten-live-roadmap.md): автобуси з
- * трекерами з фіду ради (Коростень) через той самий розрахунок, що й «Маячок». Фаза 1 — лише адмінка: хто зараз на
- * якому рейсі й наскільки прогноз точніший за розклад.
+ * трекерами з фіду ради (Коростень) через той самий розрахунок, що й «Маячок»: хто зараз на якому рейсі, наскільки
+ * прогноз точніший за розклад і перемикач показу людям (фаза 2).
  */
 export const TrackersSection: React.FC<{ city: string; stopName: (stopId: string) => string }> = ({ city, stopName }) => (
   <div className="admin-rides">

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TRACKERS_DATASET_TTL_MS = exports.TRACKERS_LIVE_TTL_MS = void 0;
+exports.BOARD_VERDICT_FAIL_TTL_MS = exports.BOARD_VERDICT_TTL_MS = exports.BOARD_VERDICT_DAYS = exports.TRACKERS_DATASET_TTL_MS = exports.TRACKERS_LIVE_TTL_MS = void 0;
+exports.boardVerdictOf = boardVerdictOf;
 exports.plansAt = plansAt;
 exports.createTrackersLive = createTrackersLive;
 const kyiv_time_1 = require("../kyiv-time");
@@ -10,6 +11,16 @@ const accuracy_1 = require("./accuracy");
 const live_1 = require("./live");
 exports.TRACKERS_LIVE_TTL_MS = 15000;
 exports.TRACKERS_DATASET_TTL_MS = 5 * 60000;
+/** за скільки діб звіт точності вирішує, які маршрути йдуть на табло */
+exports.BOARD_VERDICT_DAYS = 7;
+exports.BOARD_VERDICT_TTL_MS = 60 * 60000;
+/** звіт не порахувався — стільки на табло нічого з трекерів, перш ніж спробувати знову */
+exports.BOARD_VERDICT_FAIL_TTL_MS = 5 * 60000;
+/** Звіт точності → вердикт табло (чиста) */
+function boardVerdictOf(report, at, days = exports.BOARD_VERDICT_DAYS) {
+    const routes = report.routes.map((r) => ({ routeId: r.routeId, better: r.table.better, pairs: r.table.total.model.n }));
+    return { at: at.toISOString(), days, shown: routes.filter((r) => r.better === true).map((r) => r.routeId), routes, failed: false };
+}
 /** Значення з кешу, поки воно не старше `maxAge` (і годинник не пішов назад); збій не кешується */
 function cached(map, key, at, maxAge, load) {
     const hit = map.get(key);
@@ -38,9 +49,12 @@ function createTrackersLive(deps) {
     const ttl = deps.ttlMs ?? exports.TRACKERS_LIVE_TTL_MS;
     const datasetTtl = deps.datasetTtlMs ?? exports.TRACKERS_DATASET_TTL_MS;
     const datasets = new Map();
+    const verdictTtl = deps.verdictTtlMs ?? exports.BOARD_VERDICT_TTL_MS;
+    const verdictFailTtl = deps.verdictFailTtlMs ?? exports.BOARD_VERDICT_FAIL_TTL_MS;
     const views = new Map();
+    const verdicts = new Map();
     const dataset = (cityCode, at) => cached(datasets, cityCode, at, datasetTtl, () => deps.loadDataset(cityCode));
-    return {
+    const api = {
         forCity(cityCode, now) {
             const at = now.getTime();
             return cached(views, cityCode, at, ttl, async () => {
@@ -100,5 +114,29 @@ function createTrackersLive(deps) {
                 revision: data.revision ?? null,
             };
         },
+        boardVerdict(cityCode, now) {
+            const at = now.getTime();
+            const hit = verdicts.get(cityCode);
+            if (hit && at >= hit.at && at - hit.at <= hit.maxAge)
+                return hit.value;
+            // збій кешується коротше: callback спрацює пізніше, коли `entry` вже в мапі
+            const value = api.accuracy(cityCode, exports.BOARD_VERDICT_DAYS, now).then((report) => boardVerdictOf(report, now), (e) => {
+                console.error('❌ trackers: звіт точності для табло не порахувався:', e instanceof Error ? e.message : e);
+                entry.maxAge = verdictFailTtl;
+                return { at: now.toISOString(), days: exports.BOARD_VERDICT_DAYS, shown: [], routes: [], failed: true };
+            });
+            const entry = { at, maxAge: verdictTtl, value };
+            verdicts.set(cityCode, entry);
+            return entry.value;
+        },
+        async forBoard(cityCode, now) {
+            const verdict = await api.boardVerdict(cityCode, now);
+            if (!verdict.shown.length)
+                return [];
+            const shown = new Set(verdict.shown);
+            const view = await api.forCity(cityCode, now);
+            return view.trips.filter((t) => shown.has(t.routeId));
+        },
     };
+    return api;
 }

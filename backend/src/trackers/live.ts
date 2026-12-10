@@ -24,7 +24,8 @@ import { kyivClock, minsToHhmm } from '../kyiv-time';
 import { bindLeg, type LegBinding } from '../rides/bind';
 import { DEFAULT_BIND, type RideBindConfig, type RideEstimateConfig } from '../rides/config';
 import { clampDelaySec, delayAt, freshnessOf, type Freshness } from '../rides/estimate';
-import { chainStops, findPlanTrip, planLines, tripSecAt, tripTimeAtStop, type PlanTrip, type RidePlan } from '../rides/plan';
+import type { StopAt } from '../rides/live';
+import { chainStops, findPlanTrip, planLines, tripSecAt, tripTimeAt, tripTimeAtStop, type PlanTrip, type RidePlan } from '../rides/plan';
 import { GPS_OFF_LINE_M, normalizeRouteNo, projectAllOnChain, toXY } from '../transport-gps-times';
 
 export interface TrackerPoint {
@@ -335,8 +336,32 @@ export function trackerNow(plan: RidePlan, points: TrackerPoint[], cfg: TrackerC
 }
 
 /**
- * Остання зупинка рейсу, яку автобус уже проїхав, і мить проїзду: між двома точками пробігу — за відстанню, а якщо
- * зупинка раніше за попередню точку — розклад зупинки плюс виміряний зсув.
+ * Зупинки рейсу, які автобус проїхав за цим пробігом (до останньої точки руху включно), з миттю проїзду — між двома
+ * сусідніми точками пробігу за відстанню. Зупинок, раніших за початок пробігу, трекер не бачив — їх тут немає.
+ */
+export function passedStopsOf(plan: RidePlan, ev: TrackerEval): Array<{ stopId: string; at: number }> {
+  if (ev.chain === null || !ev.trip || !ev.run || !ev.lastMoving) return [];
+  const trip = ev.trip;
+  const upTo = ev.lastMoving.i;
+  const pts = ev.run.points.filter((p) => p.i <= upTo);
+  const out: Array<{ stopId: string; at: number }> = [];
+  let k = 0;
+  for (const st of chainStops(plan, ev.chain)) {
+    if (st.index < trip.from || st.index > trip.to) continue;
+    // пара точок, між якими зупинка (стоячи автобус може «відступити» на кілька метрів — тож шукаємо, а не рахуємо)
+    while (k + 1 < pts.length && pts[k + 1].s < st.s) k += 1;
+    if (k + 1 >= pts.length) break;
+    const a = pts[k];
+    const b = pts[k + 1];
+    if (st.s <= a.s || st.s > b.s || b.s <= a.s) continue;
+    out.push({ stopId: st.stopId, at: Math.round(a.t + ((st.s - a.s) / (b.s - a.s)) * (b.t - a.t)) });
+  }
+  return out;
+}
+
+/**
+ * Остання зупинка рейсу, яку автобус уже проїхав, і мить проїзду: між двома точками пробігу — за відстанню
+ * (`passedStopsOf`), а якщо зупинка раніша за початок пробігу — розклад зупинки плюс виміряний зсув.
  */
 export function lastStopOf(plan: RidePlan, ev: TrackerEval): { stopId: string; at: number; scheduledAt: number } | null {
   if (ev.chain === null || !ev.trip || !ev.lastMoving || ev.delaySec === null) return null;
@@ -350,10 +375,9 @@ export function lastStopOf(plan: RidePlan, ev: TrackerEval): { stopId: string; a
   if (!found) return null;
   const scheduledAt = tripTimeAtStop(plan, trip, found.stopId);
   if (scheduledAt === null) return null;
-  const prev = ev.beforeMoving;
-  let at = scheduledAt + ev.delaySec * 1000;
-  if (prev && prev.s <= found.s && lm.s > prev.s) at = prev.t + ((found.s - prev.s) / (lm.s - prev.s)) * (lm.t - prev.t);
-  return { stopId: found.stopId, at: Math.round(at), scheduledAt };
+  const stopId = found.stopId;
+  const seen = passedStopsOf(plan, ev).find((p) => p.stopId === stopId);
+  return { stopId, at: seen ? seen.at : Math.round(scheduledAt + ev.delaySec * 1000), scheduledAt };
 }
 
 /** Автобус у живому шарі (адмінка): стан, рейс, зсув; без держномера — його додає читання з бази */
@@ -398,6 +422,14 @@ export interface TrackerTripView {
   lastStopAt: string;
   lastSeenAt: string;
   freshness: Exclude<Freshness, 'stale'>;
+  /**
+   * Згасання поправки вперед (`fadedDelaySec`): час рейсу за розкладом у місці виміру зсуву (HH:MM) і стала, с. Табло
+   * на зупинці, до якої від цього місця за розкладом t секунд, показує зсув × e^(−t / fadeSec); 0 — без згасання
+   */
+  fadeFrom: string;
+  fadeSec: number;
+  /** зупинки рейсу, проїхані за цим пробігом, з миттю проїзду (між точками трекера — за відстанню) */
+  passed: StopAt[];
   source: 'vehicle';
 }
 
@@ -491,7 +523,9 @@ export function trackersLive(input: TrackersLiveInput): TrackerLiveView {
     const v = row.view;
     if (!row.plan || !row.ev || v.freshness === null || v.freshness === 'stale') continue;
     const stop = lastStopOf(row.plan, row.ev);
-    if (!stop || v.delaySec === null || !v.lastSeenAt || !v.routeId || !v.tripId || !v.serviceDate) continue;
+    const trip = row.ev.trip;
+    const measured = row.ev.lastMoving;
+    if (!stop || !trip || !measured || v.delaySec === null || !v.lastSeenAt || !v.routeId || !v.tripId || !v.serviceDate) continue;
     trips.push({
       serviceDate: v.serviceDate,
       tripId: v.tripId,
@@ -502,6 +536,9 @@ export function trackersLive(input: TrackersLiveInput): TrackerLiveView {
       lastStopAt: new Date(stop.at).toISOString(),
       lastSeenAt: v.lastSeenAt,
       freshness: v.freshness,
+      fadeFrom: hhmm(tripTimeAt(row.plan, trip, measured.s)),
+      fadeSec: cfg.fadeSec,
+      passed: passedStopsOf(row.plan, row.ev).map((p) => ({ stopId: p.stopId, at: new Date(p.at).toISOString() })),
       source: 'vehicle',
     });
   }
