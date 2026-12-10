@@ -825,31 +825,35 @@ const StopBoard: React.FC = () => {
                   date={searchDate}
                   time={searchTime}
                   onChange={handleDateTimeChange}
+                  timeTrailing={
+                    <>
+                      <button
+                        type="button"
+                        className="lt-chip"
+                        aria-pressed={showFullDay}
+                        disabled={!selectedStop}
+                        onClick={() => {
+                          gaTrackEvent('transport_full_day', { stop: selectedStop, on: !showFullDay });
+                          setShowFullDay(!showFullDay);
+                        }}
+                        title="Усі відправлення з 00:00, а не лише з обраного часу"
+                      >
+                        Весь день
+                      </button>
+                      <button
+                        type="button"
+                        className="lt-chip"
+                        onClick={findNearest}
+                        disabled={geoLoading}
+                        aria-busy={geoLoading}
+                        aria-label="Знайти найближчі зупинки за геолокацією"
+                        title="Найближчі зупинки за вашою геолокацією"
+                      >
+                        {geoLoading ? 'Шукаємо…' : 'Поруч зі мною'}
+                      </button>
+                    </>
+                  }
                 />
-                <button
-                  type="button"
-                  className="lt-chip"
-                  aria-pressed={showFullDay}
-                  disabled={!selectedStop}
-                  onClick={() => {
-                    gaTrackEvent('transport_full_day', { stop: selectedStop, on: !showFullDay });
-                    setShowFullDay(!showFullDay);
-                  }}
-                  title="Усі відправлення з 00:00, а не лише з обраного часу"
-                >
-                  Весь день
-                </button>
-                <button
-                  type="button"
-                  className="lt-chip"
-                  onClick={findNearest}
-                  disabled={geoLoading}
-                  aria-busy={geoLoading}
-                  aria-label="Знайти найближчі зупинки за геолокацією"
-                  title="Найближчі зупинки за вашою геолокацією"
-                >
-                  {geoLoading ? 'Шукаємо…' : 'Поруч зі мною'}
-                </button>
               </div>
                 {/* Live-region завжди в DOM: скрінрідер озвучує помилку геолокації */}
                 <p className="lt-geo-error" role="status" aria-live="polite">
@@ -884,8 +888,8 @@ const StopBoard: React.FC = () => {
           ) : visibleDepartures.length === 0 && !showFullDay ? (
             <section className="lt-stop-board" aria-label="Відправлення">
               <p className="lt-stop-board-meta">{boardMeta}</p>
-              <p className="lt-empty">
-                Після {searchTime} на цій зупинці{lineFilter ? ` маршрут №${routeNo(lineFilter)}` : ''} в розкладі не має відправлень.
+              <p className="lt-stop-board-none">
+                Після {searchTime} на цій зупинці{lineFilter ? ` маршрут №${routeNo(lineFilter)}` : ''} в розкладі немає відправлень.
               </p>
               <button type="button" className="lt-btn lt-stop-board-show-all" onClick={() => {
                   gaTrackEvent('transport_full_day', { stop: selectedStop, on: true });

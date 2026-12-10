@@ -56,6 +56,14 @@ export function tomorrowDateUrl(now: Date = new Date()): string {
   return formatDateUrl(d);
 }
 
+/** Наступний день після `DD.MM.YY`; невалідне → ''. */
+export function nextDateUrl(dateUrl: string): string {
+  const d = parseDateUrl(dateUrl);
+  if (!d) return '';
+  d.setDate(d.getDate() + 1);
+  return formatDateUrl(d);
+}
+
 /** Поточний локальний час `HH:MM` — ініціалізатор поля «Час». */
 export function nowClock(now: Date = new Date()): string {
   return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;

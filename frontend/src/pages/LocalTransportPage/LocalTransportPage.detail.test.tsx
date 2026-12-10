@@ -256,7 +256,7 @@ describe('LocalTransportPage route page: the pair comes from the URL', () => {
     await openRoute('/transport/route/2?stop=st_a&to=st_b&d=01.03.26&h=08%3A00&time=10%3A55');
     expect(selectedRow()).toHaveTextContent('10:55');
     const chips = screen.getByRole('group', { name: 'Дата і час' });
-    expect(within(chips).getByRole('button', { name: '01.03.26 о 08:00' })).toBeInTheDocument();
+    expect(within(chips).getByLabelText('Час')).toHaveValue('08:00');
     await user.click(within(chips).getByRole('button', { name: 'Завтра' }));
     await waitFor(() =>
       expect(location()).toBe(`/transport/route/2?stop=st_a&to=st_b&d=${tomorrowDateUrl()}&h=08%3A00`)
