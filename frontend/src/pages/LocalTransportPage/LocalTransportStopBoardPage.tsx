@@ -24,6 +24,7 @@ import { serviceDayForDate } from './journey/buildTimetable';
 import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
 import {
   hasRiderData,
+  hasVehicleData,
   liveAt,
   liveExtrasAt,
   liveExtraText,
@@ -557,6 +558,7 @@ const StopBoard: React.FC = () => {
 
   /** Пояснення під картками: на табло є час від GPS пасажирів */
   const showRiderAbout = hasRiderData(visibleDepartures, extraDepartures);
+  const showVehicleAbout = hasVehicleData(visibleDepartures);
 
   /** Підсвітка: у режимі «з часу» — перший рядок; у «весь день» — перший ≥ часу. */
   const highlightIndex = useMemo(() => {
@@ -753,6 +755,26 @@ const StopBoard: React.FC = () => {
       <span className="lt-live-dot" aria-hidden />
       <span>
         Час із позначкою «за GPS» уточнює пасажир із «Маячком» у цьому автобусі.{riderInvite}
+      </span>
+    </p>
+  );
+  /** Пояснення під картками, коли на табло є час із трекерів автобусів: звідки він (CC BY — з назвою джерела) і чому далі менший */
+  const vehicleAbout = (
+    <p className="lt-live-about">
+      <span className="lt-live-dot" aria-hidden />
+      <span>
+        Час «за GPS автобуса» — від трекера в самому автобусі
+        {profile.liveSource ? (
+          <>
+            {' '}
+            (дані:{' '}
+            <a href={profile.liveSource.href} target="_blank" rel="noopener noreferrer">
+              {profile.liveSource.label}
+            </a>
+            )
+          </>
+        ) : null}
+        . На дальших зупинках поправка менша: автобус часто наздоганяє розклад.
       </span>
     </p>
   );
@@ -1014,6 +1036,7 @@ const StopBoard: React.FC = () => {
                 })}
                 {extraDepartures.filter((x) => !visibleDepartures.length || x.shownMins > visibleDepartures[visibleDepartures.length - 1].shownMins).map(renderExtra)}
               </ul>
+              {showVehicleAbout ? vehicleAbout : null}
               {showRiderAbout ? riderAbout : null}
               {rideEntry.allowed && travelDayOffsetDays === 0 ? (
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />

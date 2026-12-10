@@ -53,6 +53,11 @@ export const SITES = {
       { href: 'https://data.gov.ua/dataset/c8bfaca6-97d6-451a-9dbc-68d2b745ddd3', label: 'Зупинки: data.gov.ua (CC BY)' },
       { href: 'https://www.openstreetmap.org/copyright', label: 'Координати зупинок: © учасники OpenStreetMap' },
     ],
+    /**
+     * Живий час із GPS-трекерів автобусів (Docs/korosten-live-roadmap.md, фаза 2): набір ради «Реальний час» на
+     * data.gov.ua (CC BY). Табло називає джерело під картками лише тоді, коли на ньому є такий час
+     */
+    liveSource: { href: 'https://data.gov.ua/dataset/e8e28884-1158-4a01-b975-04f2b4e167e7', label: 'Коростенська міська рада на data.gov.ua, CC BY' },
     isPrimary: false,
     active: true,
     transport: true,

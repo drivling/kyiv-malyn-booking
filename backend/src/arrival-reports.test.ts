@@ -485,6 +485,7 @@ test('admin: налаштування живого табло — рядки д�
       ['arrivals.delay', false, null],
       ['arrivals.missed', false, null],
       ['arrivals.ttlMin', 90, null],
+      ['trackers.delay', false, null],
     ]
   );
   const on = await request(app).put('/admin/transport/live/settings').set('Authorization', auth).send({ key: 'arrivals.delay', value: true }).expect(200);

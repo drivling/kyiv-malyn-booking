@@ -31,6 +31,8 @@ export interface SiteConfig {
   cityNameUkLocative: string;
   /** Джерела даних міського транспорту для підвалу (лише міста без відкритих даних; site-hosts.mjs) */
   transportSources?: { href: string; label: string }[];
+  /** Звідки живий час із трекерів автобусів (табло пише під картками, коли такий час є; site-hosts.mjs) */
+  liveSource?: { href: string; label: string };
   isPrimary: boolean;
   /** Домен підключено і він обслуговує трафік (неактивні міста живуть на головному сайті) */
   active: boolean;

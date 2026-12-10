@@ -2,7 +2,7 @@
  * Живий час за трекерами (Docs/korosten-live-roadmap.md): тексти розділу «Живий час за трекерами» в «Графік
  * транспорту» — чисті функції.
  */
-import type { AdminTrackerVehicle, RideErrorStats, TrackerDelayStats, TrackerEarlierShare, TrackerRouteAccuracy, TrackerState } from '@/types';
+import type { AdminTrackerVehicle, RideErrorStats, TrackerBoard, TrackerDelayStats, TrackerEarlierShare, TrackerRouteAccuracy, TrackerState } from '@/types';
 import type { StatusTone } from '../kit';
 import { secText, signedSecText } from '../rides/shadowText';
 
@@ -75,4 +75,32 @@ export function tripText(v: Pick<AdminTrackerVehicle, 'tripDeparture' | 'directi
 export function routeVerdict(r: Pick<TrackerRouteAccuracy, 'table'>): { tone: StatusTone; label: string } {
   if (r.table.better === null) return { tone: 'off', label: 'замало пар' };
   return r.table.better ? { tone: 'ok', label: 'краще' } : { tone: 'warn', label: 'не краще' };
+}
+
+/**
+ * Які маршрути табло показує з трекерів і які ні, за вердиктом звіту: «№ 1, № 3» і «№ 6 (не краще), № 2-Б (замало
+ * пар)». `routeNo` — номер для показу.
+ */
+export function boardRoutesText(board: Pick<TrackerBoard, 'routes' | 'failed'>, routeNo: (id: string) => string): { shown: string; hidden: string } {
+  if (board.failed) return { shown: '— (звіт точності не порахувався, спробуємо за 5 хв)', hidden: '' };
+  const routes = [...board.routes].sort((a, b) => byRouteNo(a.routeId, b.routeId));
+  const shown = routes.filter((r) => r.better === true).map((r) => `№ ${routeNo(r.routeId)}`);
+  const hidden = routes.filter((r) => r.better !== true).map((r) => `№ ${routeNo(r.routeId)} (${r.better === null ? 'замало пар' : 'не краще'})`);
+  return { shown: shown.length ? shown.join(', ') : '— (жоден маршрут ще не «краще»)', hidden: hidden.join(', ') };
+}
+
+/** Рядок автобуса в таблиці: чи його час зараз на табло */
+export function onBoardNow(v: Pick<AdminTrackerVehicle, 'state' | 'freshness' | 'routeId'>, board: Pick<TrackerBoard, 'enabled' | 'shown'>): boolean {
+  return board.enabled && v.state === 'trip' && (v.freshness === 'live' || v.freshness === 'recent') && v.routeId !== null && board.shown.includes(v.routeId);
+}
+
+/** Питання перед показом людям: що каже звіт за 7 діб і які маршрути підуть на табло */
+export function boardConfirmText(board: Pick<TrackerBoard, 'routes' | 'failed' | 'days'>, routeNo: (id: string) => string): string {
+  const r = boardRoutesText(board, routeNo);
+  return (
+    `Показати людям на табло й сторінках маршрутів час рейсів за GPS-трекерами автобусів («за GPS автобуса»)?\n\n` +
+    `Підуть маршрути, де звіт точності за ${board.days} діб каже «краще»: ${r.shown}.` +
+    (r.hidden ? `\nНе підуть: ${r.hidden}.` : '') +
+    `\n\nСписок перевіряється щогодини: маршрут зʼявиться чи зникне сам.`
+  );
 }

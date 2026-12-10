@@ -5,13 +5,14 @@ import type { Prisma, PrismaClient } from '@prisma/client';
  * `SiteSetting` з ключем `transport.live.<cityCode>`, значення `{ "<ключ>": значення }` лише для зміненого. Власник
  * міняє галочками в адмінці «Факт прибуття» (`GET` / `PUT /admin/transport/live/settings?city=`); кожен контейнер
  * читає через короткий кеш, тож зміна доходить до всіх за пів хвилини. Типово все вимкнено.
- * Сюди ж ляжуть перемикачі «Маячка» фази 5 (поправка часу з GPS, рейси поза графіком).
+ * Перемикачі «Маячка» (поправка з GPS пасажирів, рейси поза графіком) живуть у `transport.rides`; тут — позначки
+ * пасажирів і трекери автобусів (Docs/korosten-live-roadmap.md, фаза 2).
  */
 
 export const LIVE_SETTING_PREFIX = 'transport.live.';
 export const LIVE_SETTING_TTL_MS = 30_000;
 
-export type LiveSettingKey = 'arrivals.delay' | 'arrivals.missed' | 'arrivals.ttlMin';
+export type LiveSettingKey = 'arrivals.delay' | 'arrivals.missed' | 'arrivals.ttlMin' | 'trackers.delay';
 
 export interface LiveSettingDef {
   key: LiveSettingKey;
@@ -52,6 +53,16 @@ export const LIVE_SETTINGS: readonly LiveSettingDef[] = [
     max: 240,
     default: 90,
   },
+  {
+    key: 'trackers.delay',
+    kind: 'bool',
+    label: 'Час із GPS-трекерів автобусів — на табло',
+    help:
+      'Автобус із трекером у фіді міської ради зсуває час свого рейсу на наступних зупинках, з підписом «за GPS автобуса»; ' +
+      'на дальших зупинках поправка менша (згасає за 30 хв). Лише маршрути, де звіт точності за 7 діб каже «краще», — ' +
+      'список перевіряється щогодини. Діє в місті, де автобуси є у фіді (Коростень).',
+    default: false,
+  },
 ];
 
 export interface LiveSettingView {
@@ -72,6 +83,7 @@ export interface LiveSettingView {
 
 export interface LiveConfig {
   arrivals: { delay: boolean; missed: boolean; ttlMin: number };
+  trackers: { delay: boolean };
 }
 
 export const liveSettingDef = (key: unknown): LiveSettingDef | undefined => LIVE_SETTINGS.find((d) => d.key === key);
@@ -93,6 +105,7 @@ export function liveConfigOf(stored: Record<string, unknown>): LiveConfig {
       missed: get('arrivals.missed') as boolean,
       ttlMin: get('arrivals.ttlMin') as number,
     },
+    trackers: { delay: get('trackers.delay') as boolean },
   };
 }
 

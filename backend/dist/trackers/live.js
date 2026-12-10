@@ -8,6 +8,7 @@ exports.routeResolver = routeResolver;
 exports.planRuns = planRuns;
 exports.evalAt = evalAt;
 exports.trackerNow = trackerNow;
+exports.passedStopsOf = passedStopsOf;
 exports.lastStopOf = lastStopOf;
 exports.trackersLive = trackersLive;
 const kyiv_time_1 = require("../kyiv-time");
@@ -249,8 +250,36 @@ function trackerNow(plan, points, cfg = exports.DEFAULT_TRACKER) {
     return evalAt(plan, current, latest.i, cfg) ?? { ...EMPTY, state: 'standing' };
 }
 /**
- * Остання зупинка рейсу, яку автобус уже проїхав, і мить проїзду: між двома точками пробігу — за відстанню, а якщо
- * зупинка раніше за попередню точку — розклад зупинки плюс виміряний зсув.
+ * Зупинки рейсу, які автобус проїхав за цим пробігом (до останньої точки руху включно), з миттю проїзду — між двома
+ * сусідніми точками пробігу за відстанню. Зупинок, раніших за початок пробігу, трекер не бачив — їх тут немає.
+ */
+function passedStopsOf(plan, ev) {
+    if (ev.chain === null || !ev.trip || !ev.run || !ev.lastMoving)
+        return [];
+    const trip = ev.trip;
+    const upTo = ev.lastMoving.i;
+    const pts = ev.run.points.filter((p) => p.i <= upTo);
+    const out = [];
+    let k = 0;
+    for (const st of (0, plan_1.chainStops)(plan, ev.chain)) {
+        if (st.index < trip.from || st.index > trip.to)
+            continue;
+        // пара точок, між якими зупинка (стоячи автобус може «відступити» на кілька метрів — тож шукаємо, а не рахуємо)
+        while (k + 1 < pts.length && pts[k + 1].s < st.s)
+            k += 1;
+        if (k + 1 >= pts.length)
+            break;
+        const a = pts[k];
+        const b = pts[k + 1];
+        if (st.s <= a.s || st.s > b.s || b.s <= a.s)
+            continue;
+        out.push({ stopId: st.stopId, at: Math.round(a.t + ((st.s - a.s) / (b.s - a.s)) * (b.t - a.t)) });
+    }
+    return out;
+}
+/**
+ * Остання зупинка рейсу, яку автобус уже проїхав, і мить проїзду: між двома точками пробігу — за відстанню
+ * (`passedStopsOf`), а якщо зупинка раніша за початок пробігу — розклад зупинки плюс виміряний зсув.
  */
 function lastStopOf(plan, ev) {
     if (ev.chain === null || !ev.trip || !ev.lastMoving || ev.delaySec === null)
@@ -269,11 +298,9 @@ function lastStopOf(plan, ev) {
     const scheduledAt = (0, plan_1.tripTimeAtStop)(plan, trip, found.stopId);
     if (scheduledAt === null)
         return null;
-    const prev = ev.beforeMoving;
-    let at = scheduledAt + ev.delaySec * 1000;
-    if (prev && prev.s <= found.s && lm.s > prev.s)
-        at = prev.t + ((found.s - prev.s) / (lm.s - prev.s)) * (lm.t - prev.t);
-    return { stopId: found.stopId, at: Math.round(at), scheduledAt };
+    const stopId = found.stopId;
+    const seen = passedStopsOf(plan, ev).find((p) => p.stopId === stopId);
+    return { stopId, at: seen ? seen.at : Math.round(scheduledAt + ev.delaySec * 1000), scheduledAt };
 }
 const iso = (ms) => (ms === null || ms === undefined ? null : new Date(ms).toISOString());
 const hhmm = (ms) => (0, kyiv_time_1.minsToHhmm)((0, kyiv_time_1.kyivClock)(new Date(ms)).mins);
@@ -351,7 +378,9 @@ function trackersLive(input) {
         if (!row.plan || !row.ev || v.freshness === null || v.freshness === 'stale')
             continue;
         const stop = lastStopOf(row.plan, row.ev);
-        if (!stop || v.delaySec === null || !v.lastSeenAt || !v.routeId || !v.tripId || !v.serviceDate)
+        const trip = row.ev.trip;
+        const measured = row.ev.lastMoving;
+        if (!stop || !trip || !measured || v.delaySec === null || !v.lastSeenAt || !v.routeId || !v.tripId || !v.serviceDate)
             continue;
         trips.push({
             serviceDate: v.serviceDate,
@@ -363,6 +392,9 @@ function trackersLive(input) {
             lastStopAt: new Date(stop.at).toISOString(),
             lastSeenAt: v.lastSeenAt,
             freshness: v.freshness,
+            fadeFrom: hhmm((0, plan_1.tripTimeAt)(row.plan, trip, measured.s)),
+            fadeSec: cfg.fadeSec,
+            passed: passedStopsOf(row.plan, row.ev).map((p) => ({ stopId: p.stopId, at: new Date(p.at).toISOString() })),
             source: 'vehicle',
         });
     }

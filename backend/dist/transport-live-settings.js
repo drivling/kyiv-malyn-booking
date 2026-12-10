@@ -9,7 +9,8 @@ exports.createLiveSettings = createLiveSettings;
  * `SiteSetting` з ключем `transport.live.<cityCode>`, значення `{ "<ключ>": значення }` лише для зміненого. Власник
  * міняє галочками в адмінці «Факт прибуття» (`GET` / `PUT /admin/transport/live/settings?city=`); кожен контейнер
  * читає через короткий кеш, тож зміна доходить до всіх за пів хвилини. Типово все вимкнено.
- * Сюди ж ляжуть перемикачі «Маячка» фази 5 (поправка часу з GPS, рейси поза графіком).
+ * Перемикачі «Маячка» (поправка з GPS пасажирів, рейси поза графіком) живуть у `transport.rides`; тут — позначки
+ * пасажирів і трекери автобусів (Docs/korosten-live-roadmap.md, фаза 2).
  */
 exports.LIVE_SETTING_PREFIX = 'transport.live.';
 exports.LIVE_SETTING_TTL_MS = 30000;
@@ -40,6 +41,15 @@ exports.LIVE_SETTINGS = [
         max: 240,
         default: 90,
     },
+    {
+        key: 'trackers.delay',
+        kind: 'bool',
+        label: 'Час із GPS-трекерів автобусів — на табло',
+        help: 'Автобус із трекером у фіді міської ради зсуває час свого рейсу на наступних зупинках, з підписом «за GPS автобуса»; ' +
+            'на дальших зупинках поправка менша (згасає за 30 хв). Лише маршрути, де звіт точності за 7 діб каже «краще», — ' +
+            'список перевіряється щогодини. Діє в місті, де автобуси є у фіді (Коростень).',
+        default: false,
+    },
 ];
 const liveSettingDef = (key) => exports.LIVE_SETTINGS.find((d) => d.key === key);
 exports.liveSettingDef = liveSettingDef;
@@ -60,6 +70,7 @@ function liveConfigOf(stored) {
             missed: get('arrivals.missed'),
             ttlMin: get('arrivals.ttlMin'),
         },
+        trackers: { delay: get('trackers.delay') },
     };
 }
 function createLiveSettings(prisma, opts = {}) {

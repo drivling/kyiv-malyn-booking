@@ -131,6 +131,8 @@ export interface TransportProfile {
   quickNodes: readonly TransportQuickNode[];
   /** Джерела даних у підвалі сторінок міста без відкритих даних (розклад, координати); [] — нема */
   sourceLinks: readonly { href: string; label: string }[];
+  /** Звідки живий час із трекерів автобусів (CC BY — табло називає джерело під картками); null — трекерів немає */
+  liveSource: { href: string; label: string } | null;
   /** Центр карти, поки датасет не дав свого (meta.center) */
   center: [number, number] | null;
   /**
@@ -162,6 +164,7 @@ const MALYN_PROFILE: TransportProfile = {
   hasOpenData: true,
   quickNodes: [],
   sourceLinks: [],
+  liveSource: null,
   center: [50.768, 29.242],
   hasScheme: true,
   hasStopArticles: true,
@@ -208,6 +211,7 @@ export function transportProfile(city: string = siteTransportCity()): TransportP
     hasOpenData: false,
     quickNodes: CITY_QUICK_NODES[city] ?? [],
     sourceLinks: citySources(city),
+    liveSource: Object.values(SITES).find((s) => s.cityCode === city)?.liveSource ?? null,
     center: CITY_CENTERS[city] ?? null,
     hasScheme: CITIES_WITH_SCHEME.has(city),
     hasStopArticles: CITIES_WITH_STOP_ARTICLES.has(city),
