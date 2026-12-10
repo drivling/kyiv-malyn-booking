@@ -52,6 +52,11 @@ export interface TrackerConfig {
   standBackM: number;
   /** скільки хвилин точок автобуса бере живий шар (пробіг має бути видно від початку) */
   windowMin: number;
+  /**
+   * Згасання поправки вперед, с: зсув, виміряний зараз, на місці, до якого за розкладом ще `ahead` секунд, — зсув ×
+   * e^(−ahead / fadeSec); 0 — без згасання (зсув до кінця рейсу, як у «Маячка»)
+   */
+  fadeSec: number;
   bind: RideBindConfig;
   estimate: RideEstimateConfig;
 }
@@ -65,11 +70,23 @@ export const DEFAULT_TRACKER: TrackerConfig = {
   maxKmh: 70,
   standBackM: 60,
   windowMin: 90,
+  // рішення власника 2026-12-10 (Docs/korosten-live-roadmap.md): автобус, що запізнюється, часто наздоганяє розклад —
+  // зсув до кінця рейсу частіше показує автобус пізніше, ніж він приходить (19 % проти 13 % у розкладу)
+  fadeSec: 1800,
   bind: DEFAULT_BIND,
   // −8 хв: вікно привʼязки пускає випередження до 8 хв (як у позначок, transport-live.ts) — межа оцінки не має його
   // зрізати; трекер шле раз на ~5 хв, тож «наживо» — до 7 хв, далі «N хв тому» до 15
   estimate: { delayMinSec: -480, delayMaxSec: 1800, liveSec: 420, recentSec: 900 },
 };
+
+/**
+ * Зсув для місця, до якого автобусові за розкладом ще `aheadSec`: згасає з часом, бо запізнення автобус частково
+ * наздоганяє, а раннім він стоїть на зупинках (Docs/korosten-live-roadmap.md, «Як переносити зсув уперед»)
+ */
+export function fadedDelaySec(delaySec: number, aheadSec: number, fadeSec: number): number {
+  if (!(fadeSec > 0)) return delaySec;
+  return delaySec * Math.exp(-Math.max(0, aheadSec) / fadeSec);
+}
 
 /** Точка пробігу: місце на лінії ланцюжка, мить і чи прийшов автобус сюди рухом (а не стояв) */
 export interface RunPoint {

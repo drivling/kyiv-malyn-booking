@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { kyiv, malynDataset, planOf, pointAt } from '../rides/testkit';
 import { buildRidePlan, findPlanTrip, planLines, tripTimeAt, type PlanTrip, type RidePlan } from '../rides/plan';
 import { trackerAccuracy } from './accuracy';
-import { DEFAULT_TRACKER, routeResolver, trackerNow, trackersLive, type TrackerPoint } from './live';
+import { DEFAULT_TRACKER, fadedDelaySec, routeResolver, trackerNow, trackersLive, type TrackerPoint } from './live';
 import { plansAt } from './store';
 
 const DATE = '2026-12-08';
@@ -138,15 +138,28 @@ describe('trackers/accuracy — звіт точності з записаних 
   const dataset = malynDataset();
   const planFor = (routeId: string, serviceDate: string) => buildRidePlan(dataset, { routeId, at: kyiv(`${serviceDate} 12:00`) });
 
-  it('стале запізнення: прогноз із поправкою точний, «лише розклад» — ні; частки «раніше за показане»', () => {
+  /** Автобус на рейсах 11-05…11-13 «туди» зі сталим запізненням 3 хв, точка раз на 5 хв */
+  const steadyLate = () => {
     const plan = planFor('11', DATE)!;
-    const ids = ['11-05', '11-07', '11-09', '11-11', '11-13'];
-    const points = ids.flatMap((id) => {
+    return ['11-05', '11-07', '11-09', '11-11', '11-13'].flatMap((id) => {
       const t = trip(plan, id);
       const end = tripTimeAt(plan, t, planLines(plan)[t.chain].at[t.to]);
       return track(plan, id, { delaySec: 180, from: t.departMs - 5 * 60_000, to: end + 180_000 });
     });
-    const report = trackerAccuracy({ planFor, routeIdOf, points });
+  };
+
+  it('згасання поправки: за 30 хв розкладу вперед — e^−1, назад не росте, 0 — без згасання', () => {
+    expect(DEFAULT_TRACKER.fadeSec).toBe(1800);
+    expect(fadedDelaySec(300, 0, 1800)).toBe(300);
+    expect(fadedDelaySec(300, 1800, 1800)).toBeCloseTo(300 / Math.E, 6);
+    expect(fadedDelaySec(-120, 900, 1800)).toBeCloseTo(-120 * Math.exp(-0.5), 6);
+    expect(fadedDelaySec(300, -60, 1800)).toBe(300);
+    expect(fadedDelaySec(300, 3600, 0)).toBe(300);
+  });
+
+  it('стале запізнення без згасання: прогноз із поправкою точний, «лише розклад» — ні; частки «раніше за показане»', () => {
+    const points = steadyLate();
+    const report = trackerAccuracy({ planFor, routeIdOf, points, cfg: { ...DEFAULT_TRACKER, fadeSec: 0 } });
     expect(report.vehicles).toBe(1);
     expect(report.vehicleDays).toBe(1);
     expect(report.states.trip).toBeGreaterThan(10);
@@ -159,6 +172,17 @@ describe('trackers/accuracy — звіт точності з записаних 
     expect(report.table.better).toBe(true);
     expect(report.earlier).toEqual({ model: 0, schedule: 0 });
     expect(report.routes.map((r) => r.routeId)).toEqual(['11']);
+  });
+
+  it('стале запізнення зі згасанням (типово): прогноз трохи раніший за факт, але все одно кращий за розклад', () => {
+    const report = trackerAccuracy({ planFor, routeIdOf, points: steadyLate() });
+    const { model, schedule } = report.table.total;
+    // зсув згасає, а автобус так і їде на 3 хв пізніше: прогноз помиляється лише в бік «раніше» і менше, ніж розклад
+    expect(model.biasSec!).toBeGreaterThan(0);
+    expect(model.maeSec!).toBeLessThan(schedule.maeSec!);
+    expect(model.maeSec!).toBeGreaterThan(10);
+    expect(report.table.better).toBe(true);
+    expect(report.earlier).toEqual({ model: 0, schedule: 0 });
   });
 
   it('невідомий номер маршруту — у списку, точки не рахуються', () => {

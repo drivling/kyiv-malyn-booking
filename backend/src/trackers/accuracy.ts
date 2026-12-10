@@ -5,7 +5,8 @@
  *
  * Для кожної точки руху автобуса рахуємо те, що живий шар показав би в ту мить (`evalAt` — пробіги будуються лише з
  * минулих точок, тож пробіги цілого дня, обрізані до миті, ті самі, що бачив би живий шар). Якщо автобус привʼязано
- * до рейсу (`trip`), прогноз на кожне пізніше місце того самого пробігу = розклад там + зсув, виміряний зараз; факт —
+ * до рейсу (`trip`), прогноз на кожне пізніше місце того самого пробігу = розклад там + зсув, виміряний зараз, що
+ * згасає з горизонтом (`fadedDelaySec`, `cfg.fadeSec` — та сама модель, яку побачать люди); факт —
  * мить, коли автобус там справді був. Поруч — «лише розклад» для тих самих пар. Горизонт — хвилини розкладу між
  * місцем виміру й місцем прогнозу.
  *
@@ -21,7 +22,7 @@
 import { kyivClock } from '../kyiv-time';
 import { accuracyTable, type AccuracyTable, type Sample } from '../rides/accuracy';
 import { planLines, tripTimeAt, type RidePlan } from '../rides/plan';
-import { DEFAULT_TRACKER, evalAt, planRuns, type TrackerConfig, type TrackerPoint } from './live';
+import { DEFAULT_TRACKER, evalAt, fadedDelaySec, planRuns, type TrackerConfig, type TrackerPoint } from './live';
 
 export interface DelayStats {
   n: number;
@@ -155,9 +156,10 @@ export function trackerAccuracy(input: TrackerAccuracyInput): TrackerAccuracyRep
         for (const p of ev.run.points) {
           if (!p.moving || p.i <= from.i || p.s <= from.s || p.s > end) continue;
           const sched = tripTimeAt(plan, trip, p.s);
+          const horizonSec = (sched - schedFrom) / 1000;
           a.samples.push({
-            horizonSec: Math.round((sched - schedFrom) / 1000),
-            errorSec: Math.round((p.t - (sched + ev.delaySec * 1000)) / 1000),
+            horizonSec: Math.round(horizonSec),
+            errorSec: Math.round((p.t - (sched + fadedDelaySec(ev.delaySec, horizonSec, cfg.fadeSec) * 1000)) / 1000),
             scheduleErrorSec: Math.round((p.t - sched) / 1000),
           });
         }

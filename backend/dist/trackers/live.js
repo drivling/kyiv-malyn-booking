@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_TRACKER = void 0;
+exports.fadedDelaySec = fadedDelaySec;
 exports.chainPace = chainPace;
 exports.chainRuns = chainRuns;
 exports.routeResolver = routeResolver;
@@ -24,11 +25,23 @@ exports.DEFAULT_TRACKER = {
     maxKmh: 70,
     standBackM: 60,
     windowMin: 90,
+    // рішення власника 2026-12-10 (Docs/korosten-live-roadmap.md): автобус, що запізнюється, часто наздоганяє розклад —
+    // зсув до кінця рейсу частіше показує автобус пізніше, ніж він приходить (19 % проти 13 % у розкладу)
+    fadeSec: 1800,
     bind: config_1.DEFAULT_BIND,
     // −8 хв: вікно привʼязки пускає випередження до 8 хв (як у позначок, transport-live.ts) — межа оцінки не має його
     // зрізати; трекер шле раз на ~5 хв, тож «наживо» — до 7 хв, далі «N хв тому» до 15
     estimate: { delayMinSec: -480, delayMaxSec: 1800, liveSec: 420, recentSec: 900 },
 };
+/**
+ * Зсув для місця, до якого автобусові за розкладом ще `aheadSec`: згасає з часом, бо запізнення автобус частково
+ * наздоганяє, а раннім він стоїть на зупинках (Docs/korosten-live-roadmap.md, «Як переносити зсув уперед»)
+ */
+function fadedDelaySec(delaySec, aheadSec, fadeSec) {
+    if (!(fadeSec > 0))
+        return delaySec;
+    return delaySec * Math.exp(-Math.max(0, aheadSec) / fadeSec);
+}
 /** Крок пробігу від місця `fromS` точки `a` до місця `toS` точки `b`; null — це не продовження пробігу */
 function stepKind(a, fromS, b, toS, lat0, cfg) {
     const sec = (b.at - a.at) / 1000;

@@ -1010,7 +1010,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   first): the council's GPS feed (`transport-gps.ts`, a new point per bus every ~5 min) goes through the same calculation
   as «Маячок» — `backend/src/trackers/live.ts` (pure): a «run» = a bus's points moving forward along one chain of its route
   (feed route number → id by `routeResolver`), the trip is bound at the run's first moving point (`bindLeg`), the delay is
-  measured at the last moving point, fresh up to 7 min (`live`) / 15 min (`recent`); where the line passes a point twice the
+  measured at the last moving point and fades ahead — × e^(−t/30 min) for a place t schedule minutes further (`fadedDelaySec`,
+  `fadeSec`; owner's decision 2026-12-10, unlike the rides' delay kept to the trip's end), fresh up to 7 min (`live`) / 15 min (`recent`); where the line passes a point twice the
   place is chosen by the schedule pace (`chainPace`). States `trip` / `ambiguous` / `conflict` / `unscheduled` / `standing` /
   `off_line` / `unknown_route`. `trackers/accuracy.ts` replays recorded points (runs depend only on past points) against
   «schedule only» with the rides' `accuracyTable`, plus the share of buses that came more than a minute earlier than shown.
