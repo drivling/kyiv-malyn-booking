@@ -115,13 +115,16 @@ function parseRunTimesDays(raw) {
     const n = Number(raw);
     return Number.isInteger(n) && n >= 1 && n <= exports.RUN_TIMES_DAYS_MAX ? n : null;
 }
-/** Точки міста від `since` для розрахунку часу в дорозі — без держномерів */
+/**
+ * Точки міста від `since` для розрахунку часу в дорозі — без держномерів. `createdAt` — коли сервер записав точку
+ * (опитування фіду): звіт точності трекерів рахує, що раніше табло про неї не знало.
+ */
 async function listGpsPointsSince(prisma, opts) {
     return prisma.transportVehiclePosition.findMany({
         where: { cityCode: opts.cityCode, source: exports.GPS_SOURCE_FEED, at: { gte: opts.since } },
         orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
         take: 300000,
-        select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true },
+        select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true, createdAt: true },
     });
 }
 exports.GPS_EXPORT_LIMIT = 100000;

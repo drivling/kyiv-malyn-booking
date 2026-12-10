@@ -49,6 +49,7 @@ import { arrivalLiveStatusFor, mergeLive, transportLive } from '../transport-liv
 import { createLiveSettings, liveSettingDef, validLiveValue, type LiveSettings } from '../transport-live-settings';
 import { createRidersLive, type RidersLive } from '../rides/public-live';
 import { createRidesSettings } from '../rides/settings';
+import { createTrackersLive, type TrackersLive } from '../trackers/store';
 
 export function createTransportRouter(deps: {
   prisma: PrismaClient;
@@ -63,6 +64,8 @@ export function createTransportRouter(deps: {
   liveSettings?: LiveSettings;
   /** «Маячок», фаза 5: поїздки на публічному табло (rides/public-live.ts); немає — свій, з власним кешем налаштувань */
   ridersLive?: RidersLive;
+  /** Живий час за трекерами автобусів (trackers/store.ts); немає — свій */
+  trackersLive?: TrackersLive;
 }): Router {
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
@@ -90,6 +93,7 @@ export function createTransportRouter(deps: {
   const liveSettings = deps.liveSettings ?? createLiveSettings(prisma);
   const ridersLive =
     deps.ridersLive ?? createRidersLive({ prisma, settings: createRidesSettings(prisma), loadDataset: (cityCode) => loadTransportDataset(prisma, cityCode) });
+  const trackersLive = deps.trackersLive ?? createTrackersLive({ prisma, loadDataset: (cityCode) => loadTransportDataset(prisma, cityCode) });
 
   /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
   const openDataHeaders = (revision: string) => ({
@@ -579,6 +583,40 @@ export function createTransportRouter(deps: {
     }
   });
 
+  /**
+   * Адмін: живий час за трекерами (src/trackers/, Docs/korosten-live-roadmap.md) — що з кожним автобусом фіду зараз
+   * (рейс, зсув від розкладу, остання зупинка, держномер), які рейси табло показало б і `board`: чи ввімкнено показ
+   * людям (`trackers.delay`) і які маршрути звіт за 7 діб пускає на табло. Лише читає.
+   */
+  r.get('/admin/transport/trackers/live', requireAdmin, async (req, res) => {
+    try {
+      const cityCode = adminCity(res, req.query.city);
+      if (!cityCode) return;
+      const at = now();
+      const [view, cfg, verdict] = await Promise.all([trackersLive.forCity(cityCode, at), liveSettings.get(cityCode), trackersLive.boardVerdict(cityCode, at)]);
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, asOf: at.toISOString(), ...view, board: { enabled: cfg.trackers.delay, ...verdict } });
+    } catch (e) {
+      console.error('[GET /admin/transport/trackers/live]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load trackers' });
+    }
+  });
+
+  /** Адмін: точність живого часу за трекерами на записаних точках — `?city=&days=` (1–30, типово 7) */
+  r.get('/admin/transport/trackers/accuracy', requireAdmin, async (req, res) => {
+    try {
+      const cityCode = adminCity(res, req.query.city);
+      if (!cityCode) return;
+      const days = parseRunTimesDays(req.query.days);
+      if (!days) return res.status(400).json({ error: `days: ціле від 1 до ${RUN_TIMES_DAYS_MAX}` });
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, ...(await trackersLive.accuracy(cityCode, days, now())) });
+    } catch (e) {
+      console.error('[GET /admin/transport/trackers/accuracy]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to build tracker accuracy' });
+    }
+  });
+
   /** Адмін: зовнішні джерела розкладу (сторінка ради, data.gov.ua) і їхній останній побачений стан */
   r.get('/admin/transport/sources', requireAdmin, async (_req, res) => {
     try {
@@ -717,24 +755,35 @@ export function createTransportRouter(deps: {
 
   /**
    * Публічний: живе табло міста (src/transport-live.ts) — поправка часу рейсів і попередження «автобуса не було» з
-   * позначок пасажирів за київську добу, а з фази 5 «Маячка» — ще й із GPS пасажирів (`source: 'rider'`) і рейси поза
-   * графіком (`extra`). Що показувати, вирішують галочки в адмінці («Факт прибуття» — позначки, «Поїздки» — GPS);
-   * вимкнено — порожні списки. Збій поїздок табло позначок не ламає.
+   * позначок пасажирів за київську добу, з фази 5 «Маячка» — ще й із GPS пасажирів (`source: 'rider'`) і рейси поза
+   * графіком (`extra`), а з трекерів автобусів (Docs/korosten-live-roadmap.md, фаза 2) — `source: 'vehicle'`. Що
+   * показувати, вирішують галочки в адмінці («Факт прибуття» — позначки, «Поїздки» — GPS пасажирів, «Живий час за
+   * трекерами» — трекери); вимкнено — порожні списки. Збій поїздок чи трекерів табло позначок не ламає.
    */
   r.get('/transport/live', async (req, res) => {
     try {
       const city = await cityFor(req, res, req.query.city);
       if (!city) return;
       const at = now();
-      const cfg = (await liveSettings.get(city.cityCode)).arrivals;
-      const [base, riders] = await Promise.all([
-        transportLive(prisma, city.cityCode, at, cfg),
+      const cfg = await liveSettings.get(city.cityCode);
+      const [base, riders, vehicles] = await Promise.all([
+        transportLive(prisma, city.cityCode, at, cfg.arrivals),
         ridersLive.forCity(city.cityCode, at).catch((e) => {
           console.error('[GET /transport/live] поїздки:', e instanceof Error ? e.message : e);
           return null;
         }),
+        cfg.trackers.delay
+          ? trackersLive.forBoard(city.cityCode, at).catch((e) => {
+              console.error('[GET /transport/live] трекери:', e instanceof Error ? e.message : e);
+              return [];
+            })
+          : [],
       ]);
-      const live = riders ? { ...base, ...mergeLive(base, riders.view, riders), ridesOpen: riders.open } : base;
+      const live = {
+        ...base,
+        ...mergeLive(base, riders?.view ?? null, { delays: riders?.delays ?? false, extra: riders?.extra ?? false }, vehicles),
+        ridesOpen: riders?.open ?? false,
+      };
       res.set(cacheFor(city, { 'Cache-Control': 'public, max-age=15' }));
       res.json(live);
     } catch (e) {

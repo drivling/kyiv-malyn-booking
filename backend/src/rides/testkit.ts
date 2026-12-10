@@ -53,7 +53,8 @@ export function scheduledAt(plan: RidePlan, tripId: string, stopId: string, serv
   return at;
 }
 
-function pointAt(line: ChainLine, s: number): { lat: number; lng: number } {
+/** Точка лінії на відстані `s` від її початку (тести трекерів теж) */
+export function pointAt(line: ChainLine, s: number): { lat: number; lng: number } {
   const total = line.at[line.at.length - 1];
   const x = Math.max(0, Math.min(total, s));
   let i = 1;

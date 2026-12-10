@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AGREEMENT_PAIRS_MAX = exports.ACCURACY_MIN_SAMPLES = exports.HORIZON_BUCKETS = exports.HORIZON_EDGES_MIN = void 0;
 exports.horizonBucket = horizonBucket;
 exports.errorStats = errorStats;
+exports.accuracyTable = accuracyTable;
 exports.accuracyReport = accuracyReport;
 /**
  * «Маячок», фаза 3 (Docs/transport-rides-roadmap.md): звіт точності з завершених поїздок. Публічний показ поправки
@@ -51,7 +52,8 @@ function errorStats(errors) {
         biasSec: Math.round(list.reduce((s, v) => s + v, 0) / list.length),
     };
 }
-function table(samples) {
+/** Таблиця точності за кошиками горизонту; її ж бере звіт трекерів (trackers/accuracy.ts) */
+function accuracyTable(samples) {
     const row = (bucket, list) => ({
         bucket,
         model: errorStats(list.map((s) => s.errorSec)),
@@ -130,8 +132,8 @@ function accuracyReport(rides, reports, opts = {}) {
     return {
         rides: rides.length,
         legs: legs.length,
-        ride: table(rideSamples),
-        reports: table(reportSamples),
+        ride: accuracyTable(rideSamples),
+        reports: accuracyTable(reportSamples),
         agreement: { ...errorStats(pairs.map((p) => p.diffSec)), pairs: pairs.slice(0, exports.AGREEMENT_PAIRS_MAX).map(({ at: _at, ...pair }) => pair) },
     };
 }

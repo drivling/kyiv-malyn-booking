@@ -150,16 +150,19 @@ export function parseRunTimesDays(raw: unknown): number | null {
   return Number.isInteger(n) && n >= 1 && n <= RUN_TIMES_DAYS_MAX ? n : null;
 }
 
-/** Точки міста від `since` для розрахунку часу в дорозі — без держномерів */
+/**
+ * Точки міста від `since` для розрахунку часу в дорозі — без держномерів. `createdAt` — коли сервер записав точку
+ * (опитування фіду): звіт точності трекерів рахує, що раніше табло про неї не знало.
+ */
 export async function listGpsPointsSince(
   prisma: PrismaClient,
   opts: { cityCode: string; since: Date },
-): Promise<Array<{ vehicleId: string; routeNo: string; at: Date; lat: number; lng: number; speed: number }>> {
+): Promise<Array<{ vehicleId: string; routeNo: string; at: Date; lat: number; lng: number; speed: number; createdAt: Date }>> {
   return prisma.transportVehiclePosition.findMany({
     where: { cityCode: opts.cityCode, source: GPS_SOURCE_FEED, at: { gte: opts.since } },
     orderBy: [{ vehicleId: 'asc' }, { at: 'asc' }],
     take: 300_000,
-    select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true },
+    select: { vehicleId: true, routeNo: true, at: true, lat: true, lng: true, speed: true, createdAt: true },
   });
 }
 

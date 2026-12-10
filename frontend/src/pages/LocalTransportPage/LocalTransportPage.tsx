@@ -45,7 +45,8 @@ import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { routeLine, routeTitle } from './routeLabel';
 import { formatDateUrl, nowClock, parseDateUrl, todayDateUrl } from './dateUrl';
 import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
-import { clockToMins, liveAt, liveSourceText, liveStateText, liveTripNote, liveTripWarning, liveWarningText } from './live/transportLive';
+import { clockToMins, hasVehicleTrips, liveAt, liveSourceText, liveStateText, liveTripNote, liveTripWarning, liveWarningText, passedText } from './live/transportLive';
+import { VehicleLiveAbout } from './live/VehicleLiveAbout';
 import { useTransportLive } from './live/useTransportLive';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
 import { haversineDistance } from './geo';
@@ -931,6 +932,8 @@ export const LocalTransportPage: React.FC = () => {
   const routeIsToday = (dateFromUrl ? searchDateKyivOffsetDays(dateFromUrl) : 0) === 0;
   const live = useTransportLive(siteTransportCity(), routeIsToday && !isPrerendering() && Boolean(detailRoute));
   const liveServiceDate = getKyivDateString();
+  /** На рейсах цього маршруту є час із трекерів автобусів — під відправленнями пояснення з джерелом даних */
+  const routeHasVehicleLive = detailRoute ? hasVehicleTrips(live, { routeId: detailRoute.id, serviceDate: liveServiceDate }) : false;
   // «зараз» для «N хв тому» — оновлюється щохвилини разом із nowTick
   const liveNowMs = useMemo(() => Date.now(), [nowTick]);
   /** Варіант шляху обраного рейсу; null — рейс іде основним ланцюжком напрямку */
@@ -1467,7 +1470,7 @@ export const LocalTransportPage: React.FC = () => {
                           // GPS «Маячка» вже не свіжий — час той самий, звичайним кольором, крапка порожня
                           const chipStale = chipLive?.stale ?? false;
                           const chipAria = chipLive
-                            ? `${chipMoved ? `${formatTime(chipLive.shownMins)}, за розкладом ${row.dep}` : row.dep}, ${chipLive.state === 'passed' ? `проїхав о ${formatTime(chipLive.shownMins)}` : liveStateText(chipLive)}, ${liveSourceText(chipLive)}`
+                            ? `${chipMoved ? `${formatTime(chipLive.shownMins)}, за розкладом ${row.dep}` : row.dep}, ${chipLive.state === 'passed' ? passedText(formatTime(chipLive.shownMins), chipLive.source, true) : liveStateText(chipLive)}, ${liveSourceText(chipLive)}`
                             : undefined;
                           return (
                             <button
@@ -1493,6 +1496,7 @@ export const LocalTransportPage: React.FC = () => {
                     ) : (
                       <p className="lt-empty lt-empty--inline">У цьому напрямку між обраними зупинками рейсів немає.</p>
                     )}
+                    {routeHasVehicleLive ? <VehicleLiveAbout source={profile.liveSource} /> : null}
                     {legend.length > 0 ? (
                       <ul className="lt-variant-legend" aria-label="Рейси іншим шляхом">
                         {legend.map((row) => (
@@ -1699,7 +1703,7 @@ export const LocalTransportPage: React.FC = () => {
                                     return (
                                       <span
                                         className={`lt-stop-time lt-stop-time--${stopLive.state === 'passed' ? (stopLive.shownMins > arrivalMins ? 'late' : 'early') : stopLive.state}`}
-                                        aria-label={`${stopLive.state === 'passed' ? 'проїхав о' : 'очікується о'} ${formatTime(stopLive.shownMins)}, за розкладом ${formatTime(arrivalMins)}`}
+                                        aria-label={`${stopLive.state === 'passed' ? passedText(formatTime(stopLive.shownMins), stopLive.source, true) : `очікується о ${formatTime(stopLive.shownMins)}`}, за розкладом ${formatTime(arrivalMins)}`}
                                       >
                                         {formatTime(stopLive.shownMins)}
                                         <s className="lt-stop-time-sched">{formatTime(arrivalMins)}</s>

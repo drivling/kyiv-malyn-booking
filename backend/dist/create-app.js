@@ -149,6 +149,7 @@ function createApp(deps) {
         ridersLive,
         sourceWatch: { notify: telegram_1.sendAdminAlertHtml, ...deps.sourceWatch },
         ...(deps.lvivGtfsSync ? { lvivGtfsSync: deps.lvivGtfsSync } : {}),
+        ...(deps.trackersLive ? { trackersLive: deps.trackersLive } : {}),
         ...(deps.now ? { now: deps.now } : {}),
     }));
     // «Маячок»: поїздки пасажирів із GPS телефона (rides/store.ts)

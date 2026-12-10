@@ -347,11 +347,12 @@ paths:
       operationId: getTransportLive
       summary: Живе табло — поправка часу рейсів, попередження «автобуса не було», рейси поза графіком
       description: |
-        Стан за київську добу (до 04:00 — ще й рейси вчорашньої доби) з двох джерел: позначок пасажирів «Факт прибуття»
-        (`source: report`) і GPS телефонів пасажирів, що їдуть із «Маячком» (`source: rider`). На рейс одна поправка —
-        свіжіша. Поправка стосується лише рейсу `tripId` і лише зупинок, де його час за розкладом не раніший за
-        `lastStopScheduled`; табло застосовує її до свого розрахунку часу, а на зупинках із `passed` пише, коли автобус
-        там проїхав. Позначка, надто далека від графіка (найпевніше інший автобус), рейс не зсуває. `extra` — рейси, яких
+        Стан за київську добу (до 04:00 — ще й рейси вчорашньої доби) з трьох джерел: позначок пасажирів «Факт прибуття»
+        (`source: report`), GPS телефонів пасажирів, що їдуть із «Маячком» (`source: rider`), і GPS-трекерів самих
+        автобусів там, де місто їх публікує (`source: vehicle`, Коростень). На рейс одна поправка — свіжіша. Поправка
+        стосується лише рейсу `tripId` і лише зупинок, де його час за розкладом не раніший за `lastStopScheduled`; табло
+        застосовує її до свого розрахунку часу, а на зупинках із `passed` пише, коли автобус там проїхав. Поправка
+        трекера вперед згасає: на зупинці, до якої від `fadeFrom` за розкладом t секунд, — `delaySec` × e^(−t / `fadeSec`). Позначка, надто далека від графіка (найпевніше інший автобус), рейс не зсуває. `extra` — рейси, яких
         немає в розкладі, за GPS пасажирів: від останньої пройденої зупинки, з розрахунковим часом на наступних
         (`ahead`). Що показувати, вирішує власник сайту; вимкнено — порожні списки. Номерів поїздок і координат у
         відповіді немає. Кеш 15 с.
@@ -1092,18 +1093,20 @@ components:
               serviceDate: { type: string, format: date, description: Київська доба рейсу за розкладом }
               tripId: { type: string }
               routeId: { type: string }
-              delaySec: { type: integer, minimum: -300, maximum: 1800, description: 'Запізнення рейсу, с (від''ємне — раніше)' }
+              delaySec: { type: integer, minimum: -480, maximum: 1800, description: 'Запізнення рейсу, с (від''ємне — раніше)' }
               lastStopId: { $ref: '#/components/schemas/StopId' }
               lastStopScheduled: { type: string, example: '12:00', description: Час рейсу на цій зупинці за розкладом }
               lastStopAt: { type: string, format: date-time, description: Коли автобус був на цій зупинці }
               lastSeenAt: { type: string, format: date-time }
-              source: { type: string, enum: [report, rider] }
+              source: { type: string, enum: [report, rider, vehicle] }
               freshness: { type: string, enum: [live, recent], description: 'Лише GPS: live — дані свіжі, recent — «за GPS N хв тому»' }
               riders: { type: integer, minimum: 1, description: Лише GPS — скільки пасажирів у цьому автобусі }
               passed:
                 type: array
-                description: Лише GPS — пройдені зупинки з миттю проїзду, у порядку руху
+                description: 'Лише GPS — пройдені зупинки з миттю проїзду, у порядку руху; у трекера (`source: vehicle`) мить приблизна — між двома точками, що приходять раз на ~5 хв'
                 items: { $ref: '#/components/schemas/LiveStopAt' }
+              fadeFrom: { type: string, example: '09:54', description: Лише трекер — час рейсу за розкладом у місці, де виміряно запізнення }
+              fadeSec: { type: integer, minimum: 0, description: 'Лише трекер — стала згасання поправки вперед, с (0 — без згасання)' }
         warnings:
           type: array
           items:

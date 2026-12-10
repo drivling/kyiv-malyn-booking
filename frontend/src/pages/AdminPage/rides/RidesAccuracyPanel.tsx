@@ -12,7 +12,8 @@ const PERIODS = [
 
 const message = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
-const AccuracyTableView: React.FC<{ title: string; hint: string; table: RideAccuracyTable }> = ({ title, hint, table }) => {
+/** Таблиця «прогноз проти розкладу» за кошиками горизонту; її ж показує розділ трекерів (trackers/TrackersSection) */
+export const AccuracyTableView: React.FC<{ title: string; hint: string; table: RideAccuracyTable }> = ({ title, hint, table }) => {
   const v = verdict(table);
   return (
     <div className="admin-rides-acc">

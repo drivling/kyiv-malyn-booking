@@ -78,11 +78,12 @@ function extraId(rideIds) {
     return (0, node_crypto_1.createHmac)('sha256', EXTRA_ID_KEY).update(`extra:${[...rideIds].sort((a, b) => a - b).join(',')}`).digest('hex').slice(0, 12);
 }
 /**
- * Позначки + поїздки → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS). Попередження
- * «автобуса не було» знімає будь-яка GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише
- * той, що пройшов поріг (`shown`) і має зупинки попереду. Номерів поїздок у відповіді немає.
+ * Позначки + поїздки + трекери → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS; GPS
+ * пасажира й трекер рівні — пасажир, його точка раз на 3 с). Попередження «автобуса не було» знімає будь-яка
+ * GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише той, що пройшов поріг (`shown`) і має
+ * зупинки попереду. Номерів поїздок і автобусів у відповіді немає.
  */
-function mergeLive(reports, riders, opts) {
+function mergeLive(reports, riders, opts, vehicles = []) {
     const byKey = new Map(reports.trips.map((t) => [tripKey(t), t]));
     const gps = new Set();
     if (riders && opts.delays) {
@@ -109,6 +110,28 @@ function mergeLive(reports, riders, opts) {
                 passed: t.passed,
             });
         }
+    }
+    for (const t of vehicles) {
+        const key = tripKey(t);
+        gps.add(key);
+        const cur = byKey.get(key);
+        if (cur && (cur.lastSeenAt > t.lastSeenAt || (cur.lastSeenAt === t.lastSeenAt && cur.source === 'rider')))
+            continue;
+        byKey.set(key, {
+            serviceDate: t.serviceDate,
+            tripId: t.tripId,
+            routeId: t.routeId,
+            delaySec: t.delaySec,
+            lastStopId: t.lastStopId,
+            lastStopScheduled: t.lastStopScheduled,
+            lastStopAt: t.lastStopAt,
+            lastSeenAt: t.lastSeenAt,
+            source: 'vehicle',
+            freshness: t.freshness,
+            passed: t.passed,
+            fadeFrom: t.fadeFrom,
+            fadeSec: t.fadeSec,
+        });
     }
     const extra = riders && opts.extra
         ? riders.extra

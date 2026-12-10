@@ -4,9 +4,12 @@ import type { ArrivalReportKind, TransportLive, TransportLiveExtra } from '@/typ
  * Живе табло (Docs/transport-rides-roadmap.md, «Живий шар», «UX живого рейсу»): що показати для одного рейсу на одній
  * зупинці з відповіді `GET /transport/live`. Поправка діє лише на свій `tripId` і лише на зупинках, де час рейсу за
  * розкладом не раніший за зупинку, на якій автобус бачили востаннє (раніші він уже проїхав). Сама зупинка
- * позначки — «проїхав о …»; з GPS «Маячка» (фаза 5) — кожна зупинка з `passed`. GPS-дані, старші за
- * `STALE_AFTER_MIN`, — «за GPS N хв тому» з порожньою крапкою. Рейси поза графіком (`extra`) — окремі картки
- * (`liveExtrasAt`). Чистий модуль: «зараз» і доба приходять параметрами.
+ * позначки — «проїхав о …»; з GPS «Маячка» (фаза 5) і трекера автобуса — кожна зупинка з `passed` (у трекера мить
+ * приблизна — між точками раз на ~5 хв, тож «проїхав ≈ …», `passedText`). GPS-дані, старші
+ * за `STALE_AFTER_MIN` (трекер — `VEHICLE_STALE_AFTER_MIN`), — «за GPS N хв тому» з порожньою крапкою. Поправка
+ * трекера (Docs/korosten-live-roadmap.md, фаза 2) на дальших зупинках менша: згасає з часом рейсу від місця виміру
+ * (`fadedDelaySec`). Рейси поза графіком (`extra`) — окремі картки (`liveExtrasAt`). Чистий модуль: «зараз» і доба
+ * приходять параметрами.
  */
 
 export type LiveState = 'passed' | 'late' | 'ontime' | 'early';
@@ -28,6 +31,8 @@ export interface LiveAt {
 
 /** GPS «Маячка» старіший за стільки хвилин — уже не «наживо» */
 export const STALE_AFTER_MIN = 2;
+/** Трекер автобуса шле точку раз на ~5 хв — «наживо» до стількох хвилин (сервер: `liveSec` трекерів) */
+export const VEHICLE_STALE_AFTER_MIN = 7;
 
 export interface LiveWarningAt {
   stopId: string;
@@ -57,6 +62,19 @@ export function kyivMinsOf(iso: string): number {
 
 const agoOf = (iso: string, nowMs: number): number => Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 60_000));
 
+type LiveTrip = TransportLive['trips'][number];
+
+/**
+ * Зсув рейсу на зупинці, де за розкладом він о `scheduledMins`, с: у трекера згасає з часом розкладу від місця виміру
+ * (зсув × e^(−t / fadeSec), як у звіті точності — backend `fadedDelaySec`); в інших джерел — той самий до кінця рейсу
+ */
+export function fadedDelaySec(trip: Pick<LiveTrip, 'delaySec' | 'fadeFrom' | 'fadeSec'>, scheduledMins: number): number {
+  if (!trip.fadeFrom || !trip.fadeSec || !(trip.fadeSec > 0)) return trip.delaySec;
+  const aheadMin = dayDiff(scheduledMins, hhmmToMins(trip.fadeFrom));
+  if (!Number.isFinite(aheadMin)) return trip.delaySec;
+  return trip.delaySec * Math.exp(-Math.max(0, aheadMin * 60) / trip.fadeSec);
+}
+
 /**
  * Живий стан рейсу `tripId` доби `serviceDate` на зупинці `stopId`, де за розкладом він о `scheduledMins`.
  * null — поправки немає або зупинка раніша за ту, де автобус бачили.
@@ -79,13 +97,20 @@ export function liveAt(
   if (opts.stopId === trip.lastStopId && fromLast === 0) {
     return { state: 'passed', scheduledMins, shownMins: kyivMinsOf(trip.lastStopAt), delayMin, agoMin, source: trip.source, stale };
   }
-  const state: LiveState = Math.abs(delayMin) <= ONTIME_MIN ? 'ontime' : delayMin > 0 ? 'late' : 'early';
-  return { state, scheduledMins, shownMins: state === 'ontime' ? scheduledMins : scheduledMins + delayMin, delayMin, agoMin, source: trip.source, stale };
+  // трекер: на дальших зупинках поправка менша (автобус часто наздоганяє розклад)
+  const hereMin = Math.round(fadedDelaySec(trip, scheduledMins) / 60);
+  const state: LiveState = Math.abs(hereMin) <= ONTIME_MIN ? 'ontime' : hereMin > 0 ? 'late' : 'early';
+  return { state, scheduledMins, shownMins: state === 'ontime' ? scheduledMins : scheduledMins + hereMin, delayMin: hereMin, agoMin, source: trip.source, stale };
 }
 
-/** GPS-дані не свіжі (сервер сказав `recent` або вже минуло `STALE_AFTER_MIN`); позначки — завжди «N хв тому» без цього */
+/**
+ * GPS-дані не свіжі (сервер сказав `recent` або вже минуло `STALE_AFTER_MIN`, у трекера — `VEHICLE_STALE_AFTER_MIN`);
+ * позначки — завжди «N хв тому» без цього
+ */
 function isStale(x: { source: string; freshness?: 'live' | 'recent' }, agoMin: number): boolean {
-  return x.source === 'rider' && (x.freshness === 'recent' || agoMin >= STALE_AFTER_MIN);
+  if (x.source === 'rider') return x.freshness === 'recent' || agoMin >= STALE_AFTER_MIN;
+  if (x.source === 'vehicle') return x.freshness === 'recent' || agoMin >= VEHICLE_STALE_AFTER_MIN;
+  return false;
 }
 
 /** Рейс поза графіком на одній зупинці */
@@ -137,6 +162,25 @@ export function hasRiderData(rows: Array<{ live: LiveAt | null }>, extras: LiveE
   return extras.length > 0 || rows.some((r) => r.live?.source === 'rider');
 }
 
+/** Чи є на табло час із трекерів автобусів — тоді під картками пояснення й джерело даних */
+export function hasVehicleData(rows: Array<{ live: LiveAt | null }>): boolean {
+  return rows.some((r) => r.live?.source === 'vehicle');
+}
+
+/** Чи є сьогодні час із трекерів на рейсах маршруту — тоді й сторінка маршруту називає джерело даних */
+export function hasVehicleTrips(live: TransportLive | null, opts: { routeId: string; serviceDate: string }): boolean {
+  return Boolean(live?.trips.some((t) => t.source === 'vehicle' && t.routeId === opts.routeId && t.serviceDate === opts.serviceDate));
+}
+
+/**
+ * «проїхав о 09:31»; за трекером автобуса — «проїхав ≈ 09:31»: мить між двома точками трекера (раз на ~5 хв) —
+ * оцінка, а не побачене. `spoken` — для aria-label, словами.
+ */
+export function passedText(clock: string, source: LiveAt['source'], spoken = false): string {
+  if (source !== 'vehicle') return `проїхав о ${clock}`;
+  return spoken ? `проїхав приблизно о ${clock}` : `проїхав ≈ ${clock}`;
+}
+
 /** Попередження «автобуса не було» для рейсу на цій зупинці й далі за маршрутом */
 export function liveWarningAt(
   live: TransportLive | null,
@@ -157,9 +201,9 @@ export function liveStateText(at: LiveAt): string {
   return 'автобус уже проїхав';
 }
 
-/** «за словами пасажира щойно» / «… 5 хв тому» */
+/** «за словами пасажира щойно» / «за GPS пасажира 5 хв тому» / «за GPS автобуса 3 хв тому» */
 export function liveSourceText(at: { agoMin: number; source?: string }): string {
-  const who = at.source === 'rider' ? 'за GPS пасажира' : 'за словами пасажира';
+  const who = at.source === 'rider' ? 'за GPS пасажира' : at.source === 'vehicle' ? 'за GPS автобуса' : 'за словами пасажира';
   return at.agoMin < 1 ? `${who} щойно` : `${who} ${at.agoMin} хв тому`;
 }
 

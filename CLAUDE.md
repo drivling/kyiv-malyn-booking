@@ -1006,6 +1006,32 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   the trips by time, never at its own terminus and without «⋯»; under the cards, when GPS data is on the board, a note on
   where the time comes from plus an invitation («⋯ → Я їду цим» to allowed browsers; «залиште номер» only with
   `ridesOpen` and no phone left). Not in phase 5: a bus marker on the map, extra trips on the route page.
+- **Live time from bus trackers** (Korosten; plan of plans and recovery file `Docs/korosten-live-roadmap.md`, read it
+  first): the council's GPS feed (`transport-gps.ts`, a new point per bus every ~5 min) goes through the same calculation
+  as «Маячок» — `backend/src/trackers/live.ts` (pure): a «run» = a bus's points moving forward along one chain of its route
+  (feed route number → id by `routeResolver`; a point closer than 30 s to the previous one is a repeat and is skipped —
+  `withoutRepeats`), the trip is bound at the run's first moving point (`bindLeg`), the delay is
+  measured at the last moving point (a bus that stands after it is late by at least «now − schedule there», except at the
+  trip's end; standing 15+ min = `standing`, not a trip — `evalThrough`) and fades ahead — × e^(−t/30 min) for a place t schedule minutes further (`fadedDelaySec`,
+  `fadeSec`; owner's decision 2026-12-10, unlike the rides' delay kept to the trip's end), fresh up to 7 min (`live`) / 15 min (`recent`); where the line passes a point twice the
+  place is chosen by the schedule pace (`chainPace`). States `trip` / `ambiguous` / `conflict` / `unscheduled` / `standing` /
+  `off_line` / `unknown_route`. `trackers/accuracy.ts` replays recorded points (runs depend only on past points) against
+  «schedule only» with the rides' `accuracyTable`, plus the share of buses that came more than a minute earlier than shown.
+  The report scores what a person sees: whole minutes and «up to a minute = the schedule» (`boardDelaySec`, must mirror the
+  page's `liveAt` / `ONTIME_MIN`), only facts later than the moment the server stored the measuring point (`createdAt` →
+  `knownAt`), never a point at the trip's end.
+  Admin: `GET /admin/transport/trackers/live?city=` / `…/accuracy?city=&days=` (`trackers/store.ts`), section
+  «Графік транспорту» → «Живий час за трекерами» (`AdminPage/trackers/`; plates only there). Phase 2 — the public board:
+  `GET /transport/live` takes trackers as a third source (`source: 'vehicle'`, `mergeLive`: the fresher correction wins, a
+  rider beats a tracker on a tie, any GPS correction removes «автобуса не було»; `fadeFrom` / `fadeSec` / `passed` ride
+  along and the page fades the delay per stop — `fadedDelaySec` in `live/transportLive.ts`, «за GPS автобуса», stale after
+  7 min), only behind the per-city switch `trackers.delay` in `transport.live.<city>` (off by default; switched in that
+  admin section, which asks with the list of routes) and **only for routes whose 7-day accuracy report says «better»**
+  (owner, 2026-12-10; `forBoard` / `boardVerdict`, verdict cached 1 h, a failed report = nothing from trackers for 5 min).
+  The note that names the source (`live/VehicleLiveAbout.tsx`, `liveSource` in `site-hosts.mjs`, the council's CC BY set)
+  is under the board cards and under the departures of the route page — wherever tracker time is shown; a stop passage from
+  a tracker is an estimate between two points, so it reads «проїхав ≈ …» (`passedText`). No plates, vehicle ids or extras
+  from trackers reach people.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

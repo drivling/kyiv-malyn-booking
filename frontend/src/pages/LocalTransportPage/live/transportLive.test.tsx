@@ -15,7 +15,21 @@ import type { TransportLive } from '@/types';
 import { invalidateTransportDatasetCache } from '../dataset/useTransportDataset';
 import { LocalTransportPage } from '../LocalTransportPage';
 import { LocalTransportStopBoardPage } from '../LocalTransportStopBoardPage';
-import { hasRiderData, liveAt, liveExtrasAt, liveExtraText, liveHint, liveSourceText, liveStateText, liveWarningAt, liveWarningText } from './transportLive';
+import {
+  fadedDelaySec,
+  hasRiderData,
+  hasVehicleData,
+  hasVehicleTrips,
+  liveAt,
+  liveExtrasAt,
+  liveExtraText,
+  liveHint,
+  liveSourceText,
+  liveStateText,
+  liveWarningAt,
+  liveWarningText,
+  passedText,
+} from './transportLive';
 
 vi.mock('../RouteMap', () => ({ RouteMap: () => <div data-testid="route-map" /> }));
 
@@ -335,6 +349,113 @@ describe('«Маячок»: GPS пасажирів — helpers', () => {
   });
 });
 
+/**
+ * Рейс t1 за трекером автобуса (Docs/korosten-live-roadmap.md, фаза 2): на «Базарі» о 08:36, запізнюється на 10 хв,
+ * виміряно там, де за розкладом 08:31; поправка вперед згасає за 30 хв
+ */
+const VEHICLE: TransportLive = {
+  asOf: NOW.toISOString(),
+  trips: [
+    {
+      serviceDate: '2026-10-09',
+      tripId: 't1',
+      routeId: '2',
+      delaySec: 600,
+      lastStopId: 'st_a',
+      lastStopScheduled: '08:30',
+      lastStopAt: '2026-10-09T05:36:00.000Z',
+      lastSeenAt: '2026-10-09T05:37:00.000Z',
+      freshness: 'live',
+      passed: [{ stopId: 'st_a', at: '2026-10-09T05:36:00.000Z' }],
+      fadeFrom: '08:31',
+      fadeSec: 1800,
+      source: 'vehicle',
+    },
+  ],
+  warnings: [],
+  extra: [],
+  ridesOpen: false,
+};
+
+describe('Трекер автобуса — helpers', () => {
+  const nowMs = NOW.getTime();
+  const base = { tripId: 't1', serviceDate: '2026-10-09', nowMs };
+
+  it('the delay fades ahead: 10 min measured at 08:31 → 9 min at 08:34, 8 min at 08:39; other sources do not fade', () => {
+    expect(liveAt(VEHICLE, { ...base, stopId: 'st_a', scheduledMins: 8 * 60 + 30 })).toMatchObject({ state: 'passed', shownMins: 8 * 60 + 36, source: 'vehicle' });
+    expect(liveAt(VEHICLE, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })).toMatchObject({ state: 'late', delayMin: 9, shownMins: 8 * 60 + 43, agoMin: 1, stale: false });
+    expect(liveAt(VEHICLE, { ...base, stopId: 'st_c', scheduledMins: 8 * 60 + 39 })).toMatchObject({ state: 'late', delayMin: 8, shownMins: 8 * 60 + 47 });
+    const flat = { ...VEHICLE, trips: [{ ...VEHICLE.trips[0], fadeSec: 0 }] };
+    expect(liveAt(flat, { ...base, stopId: 'st_c', scheduledMins: 8 * 60 + 39 })).toMatchObject({ delayMin: 10, shownMins: 8 * 60 + 49 });
+    expect(fadedDelaySec({ delaySec: 600 }, 8 * 60 + 39)).toBe(600);
+    // через північ: виміряно о 23:58, зупинка о 00:28 — 30 хв розкладу, лишається третина
+    expect(Math.round(fadedDelaySec({ delaySec: 600, fadeFrom: '23:58', fadeSec: 1800 }, 28))).toBe(221);
+    // місце позаду виміру — без підсилення
+    expect(fadedDelaySec({ delaySec: 600, fadeFrom: '08:31', fadeSec: 1800 }, 8 * 60 + 20)).toBe(600);
+  });
+
+  it('a tracker point comes every ~5 min: stale only after 7 minutes or `recent`; «за GPS автобуса»', () => {
+    const at = (lastSeenAt: string, freshness: 'live' | 'recent' = 'live') => ({ ...VEHICLE, trips: [{ ...VEHICLE.trips[0], lastSeenAt, freshness }] });
+    expect(liveAt(at('2026-10-09T05:32:00.000Z'), { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })).toMatchObject({ stale: false, agoMin: 6 });
+    expect(liveAt(at('2026-10-09T05:30:00.000Z'), { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })).toMatchObject({ stale: true, agoMin: 8 });
+    expect(liveAt(at('2026-10-09T05:37:00.000Z', 'recent'), { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 })?.stale).toBe(true);
+    expect(liveSourceText({ agoMin: 3, source: 'vehicle' })).toBe('за GPS автобуса 3 хв тому');
+    expect(liveSourceText({ agoMin: 0, source: 'vehicle' })).toBe('за GPS автобуса щойно');
+  });
+
+  it('hasVehicleData: only tracker time — not riders or reports', () => {
+    const vehicle = liveAt(VEHICLE, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 });
+    const rider = liveAt(RIDER, { ...base, stopId: 'st_b', scheduledMins: 8 * 60 + 34 });
+    expect(hasVehicleData([{ live: vehicle }])).toBe(true);
+    expect(hasVehicleData([{ live: rider }, { live: null }])).toBe(false);
+    expect(hasRiderData([{ live: vehicle }], [])).toBe(false);
+  });
+
+  it('hasVehicleTrips: tracker time on trips of this route today', () => {
+    expect(hasVehicleTrips(VEHICLE, { routeId: '2', serviceDate: '2026-10-09' })).toBe(true);
+    expect(hasVehicleTrips(VEHICLE, { routeId: '3', serviceDate: '2026-10-09' })).toBe(false);
+    expect(hasVehicleTrips(VEHICLE, { routeId: '2', serviceDate: '2026-10-10' })).toBe(false);
+    expect(hasVehicleTrips(RIDER, { routeId: '2', serviceDate: '2026-10-09' })).toBe(false);
+    expect(hasVehicleTrips(null, { routeId: '2', serviceDate: '2026-10-09' })).toBe(false);
+  });
+
+  it('passedText: a tracker passage is between two points ~5 min apart — «≈», other sources saw it', () => {
+    expect(passedText('08:36', 'vehicle')).toBe('проїхав ≈ 08:36');
+    expect(passedText('08:36', 'vehicle', true)).toBe('проїхав приблизно о 08:36');
+    expect(passedText('08:36', 'rider')).toBe('проїхав о 08:36');
+    expect(passedText('08:36', 'report', true)).toBe('проїхав о 08:36');
+  });
+});
+
+describe('Трекер автобуса на табло', () => {
+  it('a tracker card: faded time, «за GPS автобуса»; under the cards — where the time comes from, no rider invite', async () => {
+    liveAnswer = VEHICLE;
+    renderAt(`/transport/stop/st_b?d=${TODAY}`);
+    const card = await screen.findByRole('link', { name: /Маршрут 2, за розкладом 08:34, очікується 08:43/ }, { timeout: 5000 });
+    expect(card).toHaveAccessibleName(/запізнюється на 9 хв · за GPS автобуса 1 хв тому/);
+    expect(card.querySelector('.lt-live-dot')).not.toHaveClass('lt-live-dot--stale');
+    expect(screen.getByText(/Час «за GPS автобуса» — від трекера в самому автобусі/)).toHaveTextContent('На дальших зупинках поправка менша');
+    expect(screen.queryByText(/уточнює пасажир із «Маячком»/)).not.toBeInTheDocument();
+  });
+
+  it('the stop the tracker passed says «проїхав ≈ …»: the moment is an estimate between two points', async () => {
+    liveAnswer = VEHICLE;
+    renderAt(`/transport/stop/st_a?d=${TODAY}&h=08%3A00`);
+    const card = await screen.findByRole('link', { name: /Маршрут 2, відправлення 08:30, Лікарня, проїхав приблизно о 08:36 · за GPS автобуса 1 хв тому/ }, { timeout: 5000 });
+    expect(card).toHaveTextContent('проїхав ≈ 08:36');
+    expect(card).not.toHaveTextContent('проїхав о 08:36');
+  });
+
+  it('route page: tracker time names its source under the departures; passed stops are «приблизно»', async () => {
+    liveAnswer = VEHICLE;
+    renderAt(`/transport/route/2?stop=st_b&dir=there&time=08%3A34&d=${TODAY}&h=08%3A00`);
+    const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
+    await within(strip).findByRole('button', { name: /08:43, за розкладом 08:34, запізнюється на 9 хв, за GPS автобуса 1 хв тому/ });
+    expect(screen.getByText(/Час «за GPS автобуса» — від трекера в самому автобусі/)).toHaveTextContent('Час проїзду зупинок приблизний');
+    expect(await screen.findByLabelText('проїхав приблизно о 08:36, за розкладом 08:30')).toBeInTheDocument();
+  });
+});
+
 describe('«Маячок»: GPS пасажирів на табло', () => {
   const ABOUT = /Час із позначкою «за GPS» уточнює пасажир із «Маячком» у цьому автобусі\./;
 
@@ -395,5 +516,7 @@ describe('«Маячок»: GPS пасажирів на табло', () => {
     const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
     await within(strip).findByRole('button', { name: /08:39, за розкладом 08:34, запізнюється на 5 хв, за GPS пасажира щойно/ });
     expect(await screen.findByLabelText('проїхав о 08:35, за розкладом 08:30')).toBeInTheDocument();
+    // джерело трекерів — лише коли час справді з трекера
+    expect(screen.queryByText(/від трекера в самому автобусі/)).not.toBeInTheDocument();
   });
 });

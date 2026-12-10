@@ -4,6 +4,7 @@ import type { Direction } from './gtfs-stop-times';
 import { DEFAULT_BIND, DEFAULT_ESTIMATE, type RideBindConfig, type RideEstimateConfig } from './rides/config';
 import { clampDelaySec, type Freshness } from './rides/estimate';
 import type { RiderLiveView, StopAt } from './rides/live';
+import type { TrackerTripView } from './trackers/live';
 import { tripRunsOnDate } from './service-calendar';
 import { hhmmToMins, kyivClock, kyivServiceTimeMs, shiftDate } from './kyiv-time';
 
@@ -21,12 +22,15 @@ import { hhmmToMins, kyivClock, kyivServiceTimeMs, shiftDate } from './kyiv-time
  * - Позначка живе не довше `ttlMin` від події; що рейс уже пройшов кінцеву, вирішує табло (воно знає час рейсу).
  * - Фаза 5 «Маячка»: поїздки — друге джерело (`mergeLive`): на рейс одна поправка, свіжіша; «автобуса не було» знімає
  *   будь-яка GPS-поправка того рейсу; рейси поза графіком — `extra`. Що показувати, вирішують перемикачі поїздок.
+ * - Трекери автобусів (Docs/korosten-live-roadmap.md, фаза 2) — третє джерело, `source: 'vehicle'`: те саме правило
+ *   «свіжіша», а поправка вперед згасає (`fadeFrom`, `fadeSec`). Лише маршрути, де звіт точності каже «краще»
+ *   (`trackers/store.ts` `forBoard`); перемикач — `trackers.delay` у налаштуваннях живого табло міста.
  *
  * Чисті функції + одне читання бази на кожну дію.
  */
 
 export type ArrivalLiveStatus = 'trip' | 'other_bus';
-export type LiveSource = 'report' | 'rider';
+export type LiveSource = 'report' | 'rider' | 'vehicle';
 
 /** Найбільше відхилення, при якому позначка ще про цей рейс, хв: [раніше, пізніше] */
 export function reportWindow(headwayMin: number | null, cfg: RideBindConfig = DEFAULT_BIND): { earlyMin: number; lateMin: number } {
@@ -111,6 +115,12 @@ export interface LiveTripView {
   riders?: number;
   /** лише GPS: пройдені зупинки з миттю проїзду — табло пише «проїхав о …» на кожній */
   passed?: StopAt[];
+  /**
+   * лише трекер: поправка вперед згасає — на зупинці, до якої від місця виміру (`fadeFrom`, час рейсу там за
+   * розкладом, HH:MM) за розкладом t секунд, зсув × e^(−t / fadeSec)
+   */
+  fadeFrom?: string;
+  fadeSec?: number;
 }
 
 export interface LiveWarningView {
@@ -173,14 +183,16 @@ export function extraId(rideIds: number[]): string {
 }
 
 /**
- * Позначки + поїздки → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS). Попередження
- * «автобуса не було» знімає будь-яка GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише
- * той, що пройшов поріг (`shown`) і має зупинки попереду. Номерів поїздок у відповіді немає.
+ * Позначки + поїздки + трекери → публічне табло. На рейс одна поправка: свіжіша за `lastSeenAt` (рівні — GPS; GPS
+ * пасажира й трекер рівні — пасажир, його точка раз на 3 с). Попередження «автобуса не було» знімає будь-яка
+ * GPS-поправка того рейсу: автобус є, він запізнюється. Рейс поза графіком — лише той, що пройшов поріг (`shown`) і має
+ * зупинки попереду. Номерів поїздок і автобусів у відповіді немає.
  */
 export function mergeLive(
   reports: Pick<TransportLiveView, 'trips' | 'warnings'>,
   riders: RiderLiveView | null,
-  opts: MergeLiveOptions
+  opts: MergeLiveOptions,
+  vehicles: readonly TrackerTripView[] = []
 ): Pick<TransportLiveView, 'trips' | 'warnings' | 'extra'> {
   const byKey = new Map<string, LiveTripView>(reports.trips.map((t) => [tripKey(t), t]));
   const gps = new Set<string>();
@@ -206,6 +218,27 @@ export function mergeLive(
         passed: t.passed,
       });
     }
+  }
+  for (const t of vehicles) {
+    const key = tripKey(t);
+    gps.add(key);
+    const cur = byKey.get(key);
+    if (cur && (cur.lastSeenAt > t.lastSeenAt || (cur.lastSeenAt === t.lastSeenAt && cur.source === 'rider'))) continue;
+    byKey.set(key, {
+      serviceDate: t.serviceDate,
+      tripId: t.tripId,
+      routeId: t.routeId,
+      delaySec: t.delaySec,
+      lastStopId: t.lastStopId,
+      lastStopScheduled: t.lastStopScheduled,
+      lastStopAt: t.lastStopAt,
+      lastSeenAt: t.lastSeenAt,
+      source: 'vehicle',
+      freshness: t.freshness,
+      passed: t.passed,
+      fadeFrom: t.fadeFrom,
+      fadeSec: t.fadeSec,
+    });
   }
   const extra: LiveExtraView[] =
     riders && opts.extra

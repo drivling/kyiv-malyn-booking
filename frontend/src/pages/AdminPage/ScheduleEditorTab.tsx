@@ -8,6 +8,7 @@ import { apiClient } from '@/api/client';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
 import { SourceWatchPanel } from './SourceWatchPanel';
 import { GpsRunTimesPanel } from './GpsRunTimesPanel';
+import { TrackersSection } from './trackers/TrackersSection';
 import { RidesSection } from './rides/RidesSection';
 import { datasetSaveErrorMessage, type TransportDataset, type TransportRouteDto, type TransportTripDto } from '@/api/transportDataset';
 import { broadcastTransportDatasetInvalidate } from '../LocalTransportPage/dataset/useTransportDataset';
@@ -70,22 +71,24 @@ function scheduleToText(schedule: unknown): string {
 }
 
 const BASE = '/admin/route-schedule';
-type EditorSection = '' | 'sources' | 'gps' | 'rides';
+type EditorSection = '' | 'sources' | 'gps' | 'trackers' | 'rides';
 const SECTIONS: ReadonlyArray<{ slug: EditorSection; label: string }> = [
   { slug: '', label: 'Розклад' },
   { slug: 'sources', label: 'Джерела розкладу' },
   { slug: 'gps', label: 'Час у дорозі за GPS' },
+  { slug: 'trackers', label: 'Живий час за трекерами' },
   { slug: 'rides', label: 'Поїздки' },
 ];
 
 /**
  * «Графік транспорту» (`/admin/route-schedule/<розділ>?city=`): розклад маршрутів міста (сітка «зупинки × рейси»),
- * джерела розкладу (SourceWatchPanel), час у дорозі за GPS (GpsRunTimesPanel) і поїздки пасажирів із GPS телефона
+ * джерела розкладу (SourceWatchPanel), час у дорозі за GPS (GpsRunTimesPanel), живий час за трекерами автобусів
+ * (trackers/TrackersSection, Docs/korosten-live-roadmap.md) і поїздки пасажирів із GPS телефона
  * («Маячок», rides/RidesSection). Угорі — плитки й позначка
  * незбережених змін; маршрут, напрямок і шлях — чіпами. city — місто датасету (перемикач над вкладками); без нього — Малин.
  */
 export const ScheduleEditorTab: React.FC<{ city?: string; section?: string }> = ({ city = DEFAULT_TRANSPORT_CITY, section = '' }) => {
-  const editorSection: EditorSection = section === 'sources' || section === 'gps' || section === 'rides' ? section : '';
+  const editorSection: EditorSection = section === 'sources' || section === 'gps' || section === 'trackers' || section === 'rides' ? section : '';
   const [baseDataset, setBaseDataset] = useState<TransportDataset | null>(null);
   /** Назви зупинок міста — розділу «Поїздки» */
   const stopNames = useMemo(() => new Map((baseDataset?.stops ?? []).map((s) => [s.id, s.name])), [baseDataset]);
@@ -528,6 +531,7 @@ export const ScheduleEditorTab: React.FC<{ city?: string; section?: string }> = 
 
       {editorSection === 'sources' && <SourceWatchPanel defaultOpen />}
       {editorSection === 'gps' && <GpsRunTimesPanel city={city} defaultOpen />}
+      {editorSection === 'trackers' && <TrackersSection city={city} stopName={(id) => stopNames.get(id) ?? id} />}
       {editorSection === 'rides' && <RidesSection city={city} stopNames={stopNames} />}
 
       {editorSection === '' && (
