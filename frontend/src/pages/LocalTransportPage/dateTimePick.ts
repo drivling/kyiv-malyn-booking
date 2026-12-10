@@ -1,8 +1,10 @@
 /**
  * Правила блоку «Коли» (DateTimeControls): який час лишається, коли людина міняє день, і як день назвати людям.
- * Чисті функції, спільні для планувальника, табло і сторінки маршруту.
+ * Чисті функції, спільні для планувальника, табло і сторінки маршруту. «Сьогодні» і «зараз» — за Києвом
+ * (kyivWallClock): розклад київський, і решта сторінки рахує день так само.
  */
 import { nowClock, parseDateUrl, todayDateUrl, tomorrowDateUrl } from './dateUrl';
+import { kyivWallClock } from './kyivTime';
 
 /** «Від першого рейсу дня»: час, з якого рахується інший день, поки людина не вибрала свій */
 export const DAY_START = '00:00';
@@ -10,16 +12,24 @@ export const DAY_START = '00:00';
 /** Скільки хвилин час пошуку може відставати від годинника, щоб усе ще зватися «зараз» */
 const NOW_SLACK_MIN = 5;
 
-/** `HH:MM` → хвилини від півночі; невалідне → null */
+/** `HH:MM` (або `H:MM` з посилання) → хвилини від півночі; не час доби (`24:00`, `10:99`) → null */
 export function clockMins(time: string): number | null {
   const m = time?.match(/^(\d{1,2}):(\d{2})$/);
   if (!m) return null;
-  const mins = Number(m[1]) * 60 + Number(m[2]);
-  return mins >= 0 && mins < 24 * 60 ? mins : null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h <= 23 && min <= 59 ? h * 60 + min : null;
+}
+
+/** Час у вигляді поля `<input type="time">` і `?h=`: `9:30` → `09:30`; не час доби → '' */
+export function normalizeClock(time: string): string {
+  const mins = clockMins(time);
+  if (mins == null) return '';
+  return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
 }
 
 /** Пошук «на зараз»: сьогодні і час пошуку не відстає від годинника більш ніж на кілька хвилин */
-export function isNowPick(date: string, time: string, now: Date = new Date()): boolean {
+export function isNowPick(date: string, time: string, now: Date = kyivWallClock()): boolean {
   if (date !== todayDateUrl(now)) return false;
   const picked = clockMins(time);
   const current = clockMins(nowClock(now));
@@ -28,26 +38,19 @@ export function isNowPick(date: string, time: string, now: Date = new Date()): b
 }
 
 /**
- * Час після зміни дня.
- * - На сьогодні: минулий час нічого не дає — беремо «зараз»; майбутній лишається.
- * - З сьогодні на інший день: час, який людина не вибирала сама (він же «зараз» на момент відкриття), на завтра
- *   безглуздий — увечері після нього рейсів уже немає, і список не міняється. Тоді день показуємо від першого рейсу.
- *   Свій час (змінений у полі або майбутній) переходить на новий день.
- * - Між двома іншими днями час лишається.
+ * Час після натискання на день. Правило власника (2026-12-10): вибір дня — це лише день, час при цьому «не вибрано».
+ * - Інший день (завтра, дата з календаря): завжди від першого рейсу — «завтра о тій самій годині, що зараз»
+ *   показувало б те саме, що й сьогодні, а ввечері — порожній список. Час людина вибирає вже після дня.
+ * - Сьогодні: «зараз».
+ * - Той самий день ще раз: час лишається (сьогодні минулий час стає «зараз»).
  */
-export function timeForDay(
-  targetDate: string,
-  current: { date: string; time: string },
-  timeEdited: boolean,
-  now: Date = new Date()
-): string {
+export function timeForDay(targetDate: string, current: { date: string; time: string }, now: Date = kyivWallClock()): string {
   const today = todayDateUrl(now);
   const clock = nowClock(now);
-  const valid = clockMins(current.time) != null;
-  if (targetDate === today) return valid && current.time > clock ? current.time : clock;
-  if (!valid) return DAY_START;
-  if (current.date !== today) return current.time;
-  return timeEdited || current.time > clock ? current.time : DAY_START;
+  if (targetDate !== current.date) return targetDate === today ? clock : DAY_START;
+  const time = normalizeClock(current.time);
+  if (targetDate === today) return time > clock ? time : clock;
+  return time || DAY_START;
 }
 
 const WEEKDAY_DATE_LONG = new Intl.DateTimeFormat('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -72,7 +75,7 @@ export function shortDayLabel(dateUrl: string): string {
  * Заголовок дня над результатами: «Завтра» + «пʼятниця, 11 грудня»; для іншої дати — лише «Субота, 12 грудня».
  * `tag` — те саме одним словом для підпису на картці поїздки («завтра», «сб, 12 груд.»).
  */
-export function dayHeading(dateUrl: string, now: Date = new Date()): { lead: string; rest: string; tag: string } {
+export function dayHeading(dateUrl: string, now: Date = kyivWallClock()): { lead: string; rest: string; tag: string } {
   const d = parseDateUrl(dateUrl);
   if (!d) return { lead: '', rest: '', tag: '' };
   const full = WEEKDAY_DATE_LONG.format(d);

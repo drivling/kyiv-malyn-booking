@@ -3,6 +3,28 @@
  * зсув обраної дати поїздки відносно сьогодні. Спільне для планувальника і табло.
  */
 
+const KYIV_PARTS = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Kyiv',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+/**
+ * Київський «настінний» час як Date: її локальні поля (getDate, getHours…) — це дата й години в Києві, хоч би де
+ * був телефон. Лише для читання полів і форматування (dateUrl.ts); як момент часу її не використовувати.
+ */
+export function kyivWallClock(at: Date = new Date()): Date {
+  const parts: Record<string, number> = {};
+  for (const { type, value } of KYIV_PARTS.formatToParts(at)) {
+    if (type !== 'literal') parts[type] = parseInt(value, 10);
+  }
+  return new Date(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+}
+
 /** Поточний час у Києві (хвилини з півночі) */
 export function getKyivMinutesNow(): number {
   const str = new Date().toLocaleTimeString('en-GB', {

@@ -250,7 +250,7 @@ describe('LocalTransportStopBoardPage: date/time, geolocation, map', () => {
     await openBoard();
     expect(screen.getByLabelText('Дата')).toHaveAttribute('type', 'date');
     await user.click(screen.getByRole('button', { name: 'Завтра' }));
-    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=07%3A00`));
+    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=00%3A00`));
     expect(h1()).toHaveTextContent('Зупинка «Базар»');
     expect(screen.getByRole('button', { name: 'Завтра' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('link', { name: /Маршрут 2, відправлення 08:30/ })).toBeInTheDocument();
@@ -302,9 +302,9 @@ describe('LocalTransportStopBoardPage: date/time, geolocation, map', () => {
     expect(screen.getByRole('link', { name: /Маршрут 3, відправлення 08:45/ })).toBeInTheDocument();
     // «Завтра» зберігає фільтр; повторний тап по чіпу знімає його
     await user.click(screen.getByRole('button', { name: 'Завтра' }));
-    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=07%3A00&line=3`));
+    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=00%3A00&line=3`));
     await user.click(within(chips).getByRole('button', { name: '№3' }));
-    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=07%3A00`));
+    await waitFor(() => expect(location()).toBe(`/transport/stop/st_a?d=${tomorrowDateUrl()}&h=00%3A00`));
     expect(screen.getByRole('link', { name: /Маршрут 2, відправлення 08:30/ })).toBeInTheDocument();
   });
 

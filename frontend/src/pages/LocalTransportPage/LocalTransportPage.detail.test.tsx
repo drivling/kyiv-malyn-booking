@@ -259,9 +259,26 @@ describe('LocalTransportPage route page: the pair comes from the URL', () => {
     expect(within(chips).getByLabelText('Час')).toHaveValue('08:00');
     await user.click(within(chips).getByRole('button', { name: 'Завтра' }));
     await waitFor(() =>
-      expect(location()).toBe(`/transport/route/2?stop=st_a&to=st_b&d=${tomorrowDateUrl()}&h=08%3A00`)
+      expect(location()).toBe(`/transport/route/2?stop=st_a&to=st_b&d=${tomorrowDateUrl()}&h=00%3A00`)
     );
+    // інший день — від першого рейсу: 00:00 тут справжній час, а не «часу немає» (тоді б вибрався рейс біля «зараз»)
+    expect(within(chips).getByLabelText('Час')).toHaveValue('00:00');
     expect(selectedRow()).toHaveTextContent('08:30');
+  });
+
+  it('«Завтра» in the middle of the day selects the first trip of tomorrow, not the one near the current time', async () => {
+    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T08:00:00Z')); // 10:00 за Києвом: найближчий рейс сьогодні — 10:55
+    try {
+      await openRoute('/transport/route/2?stop=st_a&to=st_b');
+      expect(selectedRow()).toHaveTextContent('10:55');
+      await user.click(screen.getByRole('button', { name: 'Завтра' }));
+      await waitFor(() => expect(location()).toBe(`/transport/route/2?stop=st_a&to=st_b&d=${tomorrowDateUrl()}&h=00%3A00`));
+      expect(selectedRow()).toHaveTextContent('08:30');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('«Назад до пошуку» returns to the planner with the pair, or to the stop board with one stop', async () => {

@@ -1104,10 +1104,11 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   the same `/transport/:from/:to` URL, never sent to GA4 (`endpointGaValue`); `?a=1` is arrive-by. The «Коли» block
   (`DateTimeControls`, shared with the stop board and the route page; rules in `dateTimePick.ts`): day segments «Сьогодні» /
   «Завтра» / «Дата» (a transparent native date input over the segment), an always-visible native time field, «Виїзд» /
-  «Прибуття» (planner only) and «Зараз». Changing the day from today with a time the person did not set starts the new day
-  at `DAY_START` (00:00 = from the first trip) — «tomorrow at the current evening time» showed the same empty list
-  (passenger feedback, 2026-12-10); a time edited in the field moves to the new day, and back on today a past time becomes
-  «now». Above the results the `h2` names the day whose trips are on screen; a chosen day after its last trip shows that
+  «Прибуття» (planner only) and «Зараз». Picking a day is only a day (owner, 2026-12-10): another day always starts at
+  `DAY_START` (00:00 = from the first trip; the route page reads `h=00:00` as a real time) and the time is chosen after
+  the day, back on today it is «now» — «tomorrow at the current evening time» showed the same empty list (passenger
+  feedback). «Today» and «now» there are Kyiv's (`kyivWallClock` behind `todayDateUrl` / `nowClock`), like the rest of the
+  page. Above the results the `h2` names the day whose trips are on screen; a chosen day after its last trip shows that
   day's last trips, and only today (or a day with no trips at all) falls through to the first trips of the next day. A walk from the start never
   prunes vehicle arrivals (regression test in `engine.test.ts`). `transitous.oracle.test.ts` (manual, `TRANSITOUS_ORACLE=1`, not in
   CI) compares earliest arrival/transfers with api.transitous.org on the committed GTFS.

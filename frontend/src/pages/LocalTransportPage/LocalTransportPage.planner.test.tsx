@@ -382,8 +382,8 @@ describe('LocalTransportPage planner: date and time', () => {
     expect(chip).toHaveAttribute('aria-pressed', 'false');
     await user.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
-    // з іншого дня час лишається
-    await waitFor(() => expect(location()).toBe(`/transport/st_a/st_b?d=${tomorrow}&h=09%3A12`), { timeout: 3000 });
+    // вибір дня — лише день: час скидається на «від першого рейсу»
+    await waitFor(() => expect(location()).toBe(`/transport/st_a/st_b?d=${tomorrow}&h=00%3A00`), { timeout: 3000 });
     expect((screen.getByLabelText('Дата') as HTMLInputElement).value).toBe(dateUrlToIso(tomorrow));
     expect(screen.getByRole('heading', { level: 2, name: /Завтра/ })).toBeInTheDocument();
   });
@@ -498,6 +498,8 @@ describe('LocalTransportPage planner: result card', () => {
     expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:30', '09:40', '10:55']);
     await user.click(screen.getByRole('button', { name: 'Показати раніші' }));
     expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:10', '08:30', '09:40', '10:55']);
+    // пояснення лишається: після 23:50 рейсів цього дня так і немає
+    expect(screen.getByText('Після 23:50 рейсів цього дня вже немає — ось останні')).toBeInTheDocument();
   });
 
   it('when only one trip is left today it is shown alone, without «далі»', async () => {

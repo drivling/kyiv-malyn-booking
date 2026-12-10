@@ -192,16 +192,16 @@ test.describe('transport', () => {
     await expect(date).toHaveAttribute('type', 'date');
     await expect(date).toHaveValue('2026-03-01');
 
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const dd = String(tomorrow.getDate()).padStart(2, '0');
-    const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-    const yy = String(tomorrow.getFullYear()).slice(-2);
+    // «завтра» сайт рахує за Києвом, а не за годинником машини, на якій ідуть тести
+    const [yyyy, mm, dd] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' })
+      .format(new Date(Date.now() + 24 * 60 * 60 * 1000))
+      .split('-');
+    const yy = yyyy.slice(-2);
     await page.getByRole('button', { name: 'Завтра', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`d=${dd}\\.${mm}\\.${yy}&h=`));
     await expect(page.getByRole('button', { name: 'Завтра', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    // з іншого дня час лишається; поле часу завжди на видноті
-    await expect(page.getByLabel('Час', { exact: true })).toHaveValue('09:12');
+    // вибір дня — лише день: час скидається на «від першого рейсу»; поле часу завжди на видноті
+    await expect(page.getByLabel('Час', { exact: true })).toHaveValue('00:00');
     await expect(page.getByRole('heading', { level: 2, name: /Завтра/ })).toBeVisible();
 
     // новий час застосовується одразу, без кнопки
@@ -211,7 +211,7 @@ test.describe('transport', () => {
   });
 
   test('«Завтра» in the evening shows tomorrow from its first trip, not «tomorrow at the current time»', async ({ page }) => {
-    await page.clock.setFixedTime(new Date(2026, 11, 10, 21, 40));
+    await page.clock.setFixedTime(new Date('2026-12-10T19:40:00Z')); // 21:40 за Києвом
     await page.goto('/transport/st_a/st_b');
     // сьогодні після 21:40 рейсів уже немає — на екрані завтрашні, і заголовок це каже
     await expect(page.getByText('Сьогодні рейсів уже немає — ось перші завтрашні')).toBeVisible();
@@ -325,15 +325,16 @@ test.describe('transport', () => {
       await expect(page).toHaveURL(/\/transport\/stop\/st_a\?d=01\.03\.26&h=07(%3A|:)00/);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Зупинка «Базар»');
 
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const dd = String(tomorrow.getDate()).padStart(2, '0');
-      const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-      const yy = String(tomorrow.getFullYear()).slice(-2);
+      // «завтра» сайт рахує за Києвом, а не за годинником машини, на якій ідуть тести
+      const [yyyy, mm, dd] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' })
+        .format(new Date(Date.now() + 24 * 60 * 60 * 1000))
+        .split('-');
+      const yy = yyyy.slice(-2);
       await page.getByRole('button', { name: 'Завтра', exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/transport/stop/st_a\\?d=${dd}\\.${mm}\\.${yy}&h=`));
       await expect(page.getByRole('button', { name: 'Завтра', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByLabel('Час', { exact: true })).toHaveValue('07:00');
+      // вибір дня — лише день: табло завтрашнього дня від першого відправлення
+      await expect(page.getByLabel('Час', { exact: true })).toHaveValue('00:00');
     });
   });
 

@@ -19,7 +19,7 @@ import { routeColorStyle } from './routeColors';
 import { routesAtNode, routesAtStop, schemeNodeForStop, stopsOfNode } from './schemeStops';
 import { LocalTransportSchemeMini } from './LocalTransportSchemeMini';
 import { buildSchemeUrl } from './schemeMini';
-import { formatDateUrl, parseDateUrl } from './dateUrl';
+import { nowClock, parseDateUrl, todayDateUrl } from './dateUrl';
 import { serviceDayForDate } from './journey/buildTimetable';
 import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
 import {
@@ -242,12 +242,10 @@ const StopBoard: React.FC = () => {
   const hParam = searchParams.get('h') ?? '';
   const lineParam = searchParams.get('line') ?? '';
 
-  const [searchDate, setSearchDate] = useState(() => dParam || formatDateUrl(new Date()));
+  const [searchDate, setSearchDate] = useState(() => dParam || todayDateUrl());
   const [searchTime, setSearchTime] = useState(() => {
     const fromUrl = hParam ? normalizeTimeInput(hParam) : '';
-    if (fromUrl) return fromUrl;
-    const now = new Date();
-    return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+    return fromUrl || nowClock();
   });
 
   /**

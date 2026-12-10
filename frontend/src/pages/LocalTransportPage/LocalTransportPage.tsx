@@ -44,7 +44,7 @@ import './LocalTransportPage.css';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { routeLine, routeTitle } from './routeLabel';
 import { formatDateUrl, nextDateUrl, nowClock, parseDateUrl, todayDateUrl } from './dateUrl';
-import { DAY_START, dayHeading } from './dateTimePick';
+import { DAY_START, clockMins, dayHeading, normalizeClock } from './dateTimePick';
 import { getKyivDateString, getKyivMinutesNow, searchDateKyivOffsetDays } from './kyivTime';
 import { clockToMins, liveAt, liveSourceText, liveStateText, liveTripNote, liveTripWarning, liveWarningText } from './live/transportLive';
 import { useTransportLive } from './live/useTransportLive';
@@ -571,6 +571,12 @@ export const LocalTransportPage: React.FC = () => {
     if (!timetable || !dayPlan || !committedPair) return null;
     const mode = arriveBy ? 'arrive' : 'depart';
     const base = { timetable, directWalk: dayPlan.directWalk };
+    if (!arriveBy && travelDayOffset !== 0 && dayPlan.journeys.length > 0 && !dayPlan.journeys.some((j) => j.departMins >= searchMins)) {
+      // Вибраний день — не сьогодні, і після вказаного часу рейсів уже немає: показуємо останні рейси цього ж дня,
+      // а не мовчки перескакуємо на наступний (людина дивиться саме цей день). «Показати раніші» додає до цих трьох.
+      const last = journeyWindow(dayPlan.journeys, { mode, mins: searchMins, before: 3 + journeyCounts.before, after: 0 });
+      return { ...last, ...base, nextDay: false, notice: `Після ${searchTime} рейсів цього дня вже немає — ось останні` as string | null };
+    }
     const today = journeyWindow(dayPlan.journeys, { mode, mins: searchMins, ...journeyCounts });
     if (today.items.length > 0) return { ...today, ...base, nextDay: false, notice: null as string | null };
     if (arriveBy) {
@@ -587,14 +593,6 @@ export const LocalTransportPage: React.FC = () => {
               ? 'Вкажіть, до котрої години треба прибути, — поки що це перші рейси дня'
               : `Встигнути до ${searchTime} не вдасться — найближчі поїздки, що прибувають пізніше`,
       };
-    }
-    if (travelDayOffset !== 0) {
-      // Вибраний день — не сьогодні, і після вказаного часу рейсів уже немає: показуємо останні рейси цього ж дня,
-      // а не мовчки перескакуємо на наступний (людина дивиться саме цей день)
-      const last = journeyWindow(dayPlan.journeys, { mode, mins: searchMins, before: Math.max(3, journeyCounts.before), after: 0 });
-      if (last.items.length > 0) {
-        return { ...last, ...base, nextDay: false, notice: `Після ${searchTime} рейсів цього дня вже немає — ось останні` };
-      }
     }
     // Цього дня поїздок (більше) немає — показуємо перші наступного дня; заголовок над списком називає той день
     const nextTimetable = buildTimetable({ routes, stopsByRoute, variantsByRoute, coords: stopsCoords, serviceDay: nextServiceDay });
@@ -710,7 +708,9 @@ export const LocalTransportPage: React.FC = () => {
       const parsed = parseDateUrl(dateFromUrl);
       if (parsed) setSearchDate(formatDateUrl(parsed));
     }
-    if (hourFromUrl) setSearchTime(hourFromUrl);
+    // `h=9:30` з чужого посилання → 09:30; не час доби — лишаємо те, що було
+    const urlTime = normalizeClock(hourFromUrl);
+    if (urlTime) setSearchTime(urlTime);
     // адресний рядок із датою/часом уже синхронізований зі станом, тож ?a= відображає режим
     if (dateFromUrl || hourFromUrl) setArriveBy(arriveFromUrl);
   }, [isMainPage, fromPathDecoded, toPathDecoded, queryFrom, queryTo, dateFromUrl, hourFromUrl, arriveFromUrl, stops.length, stops, resolveEndpointKey]);
@@ -902,8 +902,9 @@ export const LocalTransportPage: React.FC = () => {
   }, [dirFromUrl, detailRoute, fromStop, toStop, stopsByRoute, variantsByRoute]);
   /** Опорний час сторінки маршруту: `h` з URL (сьогодні — не раніше за зараз), інакше зараз за Києвом */
   const detailRefMins = useMemo(() => {
-    const h = parseClockToMinutes(hourFromUrl);
-    if (h <= 0) return kyivNowMins;
+    // 00:00 — справжній час («від першого рейсу», його ставить вибір дня), а не «часу немає»
+    const h = clockMins(hourFromUrl);
+    if (h == null) return kyivNowMins;
     const offset = dateFromUrl ? searchDateKyivOffsetDays(dateFromUrl) : 0;
     return offset === 0 || offset == null ? Math.max(h, kyivNowMins) : h;
   }, [hourFromUrl, dateFromUrl, kyivNowMins]);
@@ -1232,13 +1233,13 @@ export const LocalTransportPage: React.FC = () => {
   const handleBack = () => {
     if (isDetailPage && selectedStopFromUrl && toFromUrl) {
       const params = new URLSearchParams();
-      params.set('d', dateFromUrl || formatDateUrl(new Date()));
+      params.set('d', dateFromUrl || todayDateUrl());
       params.set('h', timeFromUrl || hourFromUrl || '12:00');
       navigate(`/transport/${encodeURIComponent(selectedStopFromUrl)}/${encodeURIComponent(toFromUrl)}?${params.toString()}`);
     } else if (isDetailPage && selectedStopFromUrl) {
       // Картка табло дає лише stop (без to) — повертаємось на табло цієї зупинки
       const params = new URLSearchParams();
-      params.set('d', dateFromUrl || formatDateUrl(new Date()));
+      params.set('d', dateFromUrl || todayDateUrl());
       params.set('h', hourFromUrl || timeFromUrl || searchTime);
       navigate(`/transport/stop/${encodeURIComponent(selectedStopFromUrl)}?${params.toString()}`);
     } else if (isMainPage && hasPathSearch) {
@@ -1298,7 +1299,7 @@ export const LocalTransportPage: React.FC = () => {
             </header>
 
             <LocalTransportSubNav
-              searchDate={dateFromUrl || searchDate || formatDateUrl(new Date())}
+              searchDate={dateFromUrl || searchDate || todayDateUrl()}
               searchTime={hourFromUrl || timeFromUrl || searchTime}
               fromStopId={selectedStopFromUrl || undefined}
             />
@@ -1470,7 +1471,7 @@ export const LocalTransportPage: React.FC = () => {
                         idPrefix="lt-route"
                         page="route"
                         date={dateFromUrl || todayDateUrl()}
-                        time={hourFromUrl || nowClock()}
+                        time={normalizeClock(hourFromUrl) || nowClock()}
                         onChange={({ date, time }) => updateDetailUrl({ d: date, h: time, time: undefined })}
                       />
                     </div>
@@ -1606,7 +1607,7 @@ export const LocalTransportPage: React.FC = () => {
                 routeIds={[detailRoute.id]}
                 href={buildSchemeUrl({
                   route: detailRoute.id,
-                  date: dateFromUrl || searchDate || formatDateUrl(new Date()),
+                  date: dateFromUrl || searchDate || todayDateUrl(),
                   time: hourFromUrl || timeFromUrl || searchTime,
                 })}
                 label={`Відкрити схему маршрутів: маршрут №${routeNo(detailRoute.id)}`}
@@ -1677,7 +1678,7 @@ export const LocalTransportPage: React.FC = () => {
                           : computeTripTiming(orderedKeysStops, segSecForRoute(detailRoute.id), {
                               departureMins: getFirstTripTime(detailRoute.trips),
                             });
-                        const boardQuery = `?d=${encodeURIComponent(dateFromUrl || formatDateUrl(new Date()))}&h=${encodeURIComponent(hourFromUrl || timeFromUrl || searchTime)}`;
+                        const boardQuery = `?d=${encodeURIComponent(dateFromUrl || todayDateUrl())}&h=${encodeURIComponent(hourFromUrl || timeFromUrl || searchTime)}`;
                         return (
                           <ul className="lt-stops-list">
                             {listKeys.map((key, idx) => {

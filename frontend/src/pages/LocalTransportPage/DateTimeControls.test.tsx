@@ -9,11 +9,11 @@ import userEvent from '@testing-library/user-event';
 import { DateTimeControls, type DateTimeValue } from './DateTimeControls';
 import { nowClock, todayDateUrl, tomorrowDateUrl } from './dateUrl';
 
-// Годинник зафіксовано (четвер, 10.12.2026, 21:40 — вечір, коли «завтра о цій порі» вже без рейсів):
-// «зараз» і «минулий час» у перевірках не залежать від того, о котрій запустили тести
+// Годинник зафіксовано (четвер, 10.12.2026, 21:40 за Києвом — вечір, коли «завтра о цій порі» вже без рейсів):
+// «зараз» і «минулий час» у перевірках не залежать від того, коли й у якому часовому поясі запустили тести
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date(2026, 11, 10, 21, 40));
+  vi.setSystemTime(new Date('2026-12-10T19:40:00Z'));
 });
 
 afterEach(() => {
@@ -73,7 +73,8 @@ describe('DateTimeControls', () => {
     expect(date).toHaveValue('2026-03-01');
     expect(date).toHaveAttribute('id', 'lt-search-date');
     fireEvent.change(date, { target: { value: '2026-03-02' } });
-    expect(onChange).toHaveBeenLastCalledWith({ date: '02.03.26', time: '07:00' });
+    // інший день — від першого рейсу; час вибирають уже після дня
+    expect(onChange).toHaveBeenLastCalledWith({ date: '02.03.26', time: '00:00' });
     fireEvent.change(screen.getByLabelText('Час'), { target: { value: '08:15' } });
     expect(onChange).toHaveBeenLastCalledWith({ date: '01.03.26', time: '08:15' });
   });
@@ -96,41 +97,85 @@ describe('DateTimeControls', () => {
     expect(screen.getByLabelText('Час')).toHaveValue('00:00');
   });
 
-  it('a time the person set moves to tomorrow; back on today a past time becomes «now»', async () => {
+  it('picking a day drops the time: tomorrow from the first trip even after a time was set, today is «now»', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<Harness initial={{ date: todayDateUrl(), time: nowClock() }} onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText('Час'), { target: { value: '08:00' } });
+    await user.click(screen.getByRole('button', { name: 'Завтра' }));
+    expect(onChange).toHaveBeenLastCalledWith({ date: tomorrowDateUrl(), time: '00:00' });
+    // час на завтра вибирають після дня — і він тримається, поки день той самий
     fireEvent.change(screen.getByLabelText('Час'), { target: { value: '08:00' } });
     await user.click(screen.getByRole('button', { name: 'Завтра' }));
     expect(onChange).toHaveBeenLastCalledWith({ date: tomorrowDateUrl(), time: '08:00' });
     await user.click(screen.getByRole('button', { name: 'Сьогодні' }));
     expect(onChange).toHaveBeenLastCalledWith({ date: todayDateUrl(), time: '21:40' });
     expect(screen.getByRole('button', { name: 'Зараз' })).toHaveAttribute('aria-pressed', 'true');
-    // час уже не «свій»: ще раз «Завтра» — знову від першого рейсу
-    await user.click(screen.getByRole('button', { name: 'Завтра' }));
-    expect(onChange).toHaveBeenLastCalledWith({ date: tomorrowDateUrl(), time: '00:00' });
   });
 
-  it('from another day «Завтра» keeps the time, «Зараз» resets both; each reports transport_date_chip with the page', async () => {
+  it('«today» is the Kyiv day: late evening abroad is already tomorrow in Kyiv', () => {
+    // 22:30 UTC 10 грудня = 00:30 11 грудня в Києві
+    vi.setSystemTime(new Date('2026-12-10T22:30:00Z'));
+    render(<DateTimeControls date="11.12.26" time="00:30" page="planner" onChange={vi.fn()} />);
+    expect(screen.getByRole('button', { name: 'Сьогодні' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Зараз' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('a time from a link without the leading zero still shows in the time field', () => {
+    render(<DateTimeControls date="01.03.26" time="9:30" page="planner" onChange={vi.fn()} />);
+    expect(screen.getByLabelText('Час')).toHaveValue('09:30');
+  });
+
+  it('typing a year in the date field: unfinished values are kept in the field and change nothing', () => {
+    const onChange = vi.fn();
+    render(<Harness initial={{ date: '01.03.26', time: '07:00' }} onChange={onChange} />);
+    const date = screen.getByLabelText('Дата');
+    fireEvent.change(date, { target: { value: '0002-03-05' } });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(date).toHaveValue('0002-03-05');
+    fireEvent.change(date, { target: { value: '2026-03-05' } });
+    expect(onChange).toHaveBeenLastCalledWith({ date: '05.03.26', time: '00:00' });
+    expect(date).toHaveValue('2026-03-05');
+    // недописане й покинуте поле повертається до вибраного дня
+    fireEvent.change(date, { target: { value: '0202-03-05' } });
+    fireEvent.blur(date);
+    expect(date).toHaveValue('2026-03-05');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('each control reports transport_date_chip with the page; the calendar — once per opening, not per keystroke', async () => {
     const user = userEvent.setup();
     const gtag = vi.fn();
     window.gtag = gtag;
     const onChange = vi.fn();
-    render(<DateTimeControls date="01.03.26" time="07:00" page="board" onChange={onChange} />);
+    render(<Harness initial={{ date: '01.03.26', time: '07:00' }} onChange={onChange} />);
+    const custom = () => gtag.mock.calls.filter((c) => c[1] === 'transport_date_chip' && c[2].chip === 'custom').length;
 
     await user.click(screen.getByRole('button', { name: 'Завтра' }));
-    expect(onChange).toHaveBeenLastCalledWith({ date: tomorrowDateUrl(), time: '07:00' });
-    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'tomorrow', page: 'board' });
+    expect(onChange).toHaveBeenLastCalledWith({ date: tomorrowDateUrl(), time: '00:00' });
+    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'tomorrow', page: 'planner' });
 
     await user.click(screen.getByRole('button', { name: 'Зараз' }));
     expect(onChange).toHaveBeenLastCalledWith({ date: todayDateUrl(), time: '21:40' });
-    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'now', page: 'board' });
+    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'now', page: 'planner' });
 
     await user.click(screen.getByRole('button', { name: 'Сьогодні' }));
-    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'today', page: 'board' });
+    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'today', page: 'planner' });
 
-    fireEvent.change(screen.getByLabelText('Дата'), { target: { value: '2026-03-02' } });
-    expect(gtag).toHaveBeenCalledWith('event', 'transport_date_chip', { chip: 'custom', page: 'board' });
+    // стрілками по днях у відкритому полі: три зміни — одна подія
+    const date = screen.getByLabelText('Дата');
+    fireEvent.change(date, { target: { value: '2026-03-02' } });
+    fireEvent.change(date, { target: { value: '2026-03-03' } });
+    fireEvent.change(date, { target: { value: '2026-03-04' } });
+    expect(onChange).toHaveBeenLastCalledWith({ date: '04.03.26', time: '00:00' });
+    expect(custom()).toBe(1);
+    // той самий день ще раз — не вибір
+    fireEvent.change(date, { target: { value: '2026-03-04' } });
+    expect(custom()).toBe(1);
+    // поле закрили й відкрили знову — нова подія
+    fireEvent.blur(date);
+    fireEvent.change(date, { target: { value: '2026-03-09' } });
+    expect(custom()).toBe(2);
   });
 });
 

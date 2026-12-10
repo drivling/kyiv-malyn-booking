@@ -46,7 +46,7 @@ Goal: Jakdojade-like hierarchy — form → connection cards → map as stop pic
 - [ ] Typing in «Звідки» with «Куди» set → hint «Оберіть зупинку зі списку», previous cards stay, no «немає прямого маршруту»; backspace to empty keeps «Куди» and URL; «×» → `/transport?to=…`
 - [ ] Click marker → **one** picker: the stop card over the map («Звідси» / «Сюди» / «Табло»); no radial overlay; no Leaflet popup actions
 - [ ] Terms everywhere **Звідки / Куди** (field labels are markers with hidden text; badges on the timeline; map strip and the phone overlay subtitle say «Звідки: … / Куди: …»; no «ПО»)
-- [ ] Geo icon in the empty «Звідки» field (aria-label «Знайти найближчі зупинки за геолокацією»), error announced via `role="status"`; date/time as the «Коли» block: day segments «Сьогодні» / «Завтра» / «Дата» (native calendar), an always-visible native time field, «Виїзд» / «Прибуття», «Зараз»; in the evening «Завтра» shows tomorrow from its first trip (`h=00:00`), the heading above the results names the day
+- [ ] Geo icon in the empty «Звідки» field (aria-label «Знайти найближчі зупинки за геолокацією»), error announced via `role="status"`; date/time as the «Коли» block: day segments «Сьогодні» / «Завтра» / «Дата» (native calendar), an always-visible native time field, «Виїзд» / «Прибуття», «Зараз»; «Завтра» (or a date) always shows that day from its first trip (`h=00:00`), whatever time was set before — the time is chosen after the day; the heading above the results names the day
 - [ ] No direct route → «Поруч є зупинки з прямим маршрутом» with up to 3 neighbours (≤400 m); click applies the pair and the URL follows
 - [ ] ⇅ in form and map strip stay in sync (swap З/До) and the URL follows the swap
 
