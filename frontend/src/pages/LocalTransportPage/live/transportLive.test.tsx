@@ -15,7 +15,21 @@ import type { TransportLive } from '@/types';
 import { invalidateTransportDatasetCache } from '../dataset/useTransportDataset';
 import { LocalTransportPage } from '../LocalTransportPage';
 import { LocalTransportStopBoardPage } from '../LocalTransportStopBoardPage';
-import { fadedDelaySec, hasRiderData, hasVehicleData, liveAt, liveExtrasAt, liveExtraText, liveHint, liveSourceText, liveStateText, liveWarningAt, liveWarningText } from './transportLive';
+import {
+  fadedDelaySec,
+  hasRiderData,
+  hasVehicleData,
+  hasVehicleTrips,
+  liveAt,
+  liveExtrasAt,
+  liveExtraText,
+  liveHint,
+  liveSourceText,
+  liveStateText,
+  liveWarningAt,
+  liveWarningText,
+  passedText,
+} from './transportLive';
 
 vi.mock('../RouteMap', () => ({ RouteMap: () => <div data-testid="route-map" /> }));
 
@@ -396,6 +410,21 @@ describe('Трекер автобуса — helpers', () => {
     expect(hasVehicleData([{ live: rider }, { live: null }])).toBe(false);
     expect(hasRiderData([{ live: vehicle }], [])).toBe(false);
   });
+
+  it('hasVehicleTrips: tracker time on trips of this route today', () => {
+    expect(hasVehicleTrips(VEHICLE, { routeId: '2', serviceDate: '2026-10-09' })).toBe(true);
+    expect(hasVehicleTrips(VEHICLE, { routeId: '3', serviceDate: '2026-10-09' })).toBe(false);
+    expect(hasVehicleTrips(VEHICLE, { routeId: '2', serviceDate: '2026-10-10' })).toBe(false);
+    expect(hasVehicleTrips(RIDER, { routeId: '2', serviceDate: '2026-10-09' })).toBe(false);
+    expect(hasVehicleTrips(null, { routeId: '2', serviceDate: '2026-10-09' })).toBe(false);
+  });
+
+  it('passedText: a tracker passage is between two points ~5 min apart — «≈», other sources saw it', () => {
+    expect(passedText('08:36', 'vehicle')).toBe('проїхав ≈ 08:36');
+    expect(passedText('08:36', 'vehicle', true)).toBe('проїхав приблизно о 08:36');
+    expect(passedText('08:36', 'rider')).toBe('проїхав о 08:36');
+    expect(passedText('08:36', 'report', true)).toBe('проїхав о 08:36');
+  });
 });
 
 describe('Трекер автобуса на табло', () => {
@@ -407,6 +436,23 @@ describe('Трекер автобуса на табло', () => {
     expect(card.querySelector('.lt-live-dot')).not.toHaveClass('lt-live-dot--stale');
     expect(screen.getByText(/Час «за GPS автобуса» — від трекера в самому автобусі/)).toHaveTextContent('На дальших зупинках поправка менша');
     expect(screen.queryByText(/уточнює пасажир із «Маячком»/)).not.toBeInTheDocument();
+  });
+
+  it('the stop the tracker passed says «проїхав ≈ …»: the moment is an estimate between two points', async () => {
+    liveAnswer = VEHICLE;
+    renderAt(`/transport/stop/st_a?d=${TODAY}&h=08%3A00`);
+    const card = await screen.findByRole('link', { name: /Маршрут 2, відправлення 08:30, Лікарня, проїхав приблизно о 08:36 · за GPS автобуса 1 хв тому/ }, { timeout: 5000 });
+    expect(card).toHaveTextContent('проїхав ≈ 08:36');
+    expect(card).not.toHaveTextContent('проїхав о 08:36');
+  });
+
+  it('route page: tracker time names its source under the departures; passed stops are «приблизно»', async () => {
+    liveAnswer = VEHICLE;
+    renderAt(`/transport/route/2?stop=st_b&dir=there&time=08%3A34&d=${TODAY}&h=08%3A00`);
+    const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
+    await within(strip).findByRole('button', { name: /08:43, за розкладом 08:34, запізнюється на 9 хв, за GPS автобуса 1 хв тому/ });
+    expect(screen.getByText(/Час «за GPS автобуса» — від трекера в самому автобусі/)).toHaveTextContent('Час проїзду зупинок приблизний');
+    expect(await screen.findByLabelText('проїхав приблизно о 08:36, за розкладом 08:30')).toBeInTheDocument();
   });
 });
 
@@ -470,5 +516,7 @@ describe('«Маячок»: GPS пасажирів на табло', () => {
     const strip = await screen.findByRole('group', { name: 'Відправлення за день' }, { timeout: 5000 });
     await within(strip).findByRole('button', { name: /08:39, за розкладом 08:34, запізнюється на 5 хв, за GPS пасажира щойно/ });
     expect(await screen.findByLabelText('проїхав о 08:35, за розкладом 08:30')).toBeInTheDocument();
+    // джерело трекерів — лише коли час справді з трекера
+    expect(screen.queryByText(/від трекера в самому автобусі/)).not.toBeInTheDocument();
   });
 });

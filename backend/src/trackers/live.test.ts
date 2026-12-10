@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { kyiv, malynDataset, planOf, pointAt } from '../rides/testkit';
 import { buildRidePlan, findPlanTrip, planLines, tripTimeAt, tripTimeAtStop, type PlanTrip, type RidePlan } from '../rides/plan';
 import { trackerAccuracy } from './accuracy';
-import { DEFAULT_TRACKER, fadedDelaySec, routeResolver, trackerNow, trackersLive, type TrackerPoint } from './live';
+import { boardDelaySec, DEFAULT_TRACKER, fadedDelaySec, routeResolver, trackerNow, trackersLive, withoutRepeats, type TrackerPoint } from './live';
 import { plansAt } from './store';
 
 const DATE = '2026-12-08';
@@ -44,8 +44,20 @@ function track(plan: RidePlan, tripId: string, opts: { vehicleId?: string; route
   return out;
 }
 
-const live = (points: TrackerPoint[], now: string) => {
-  const at = kyiv(now);
+/** Те саме, але з миті `standFrom` автобус стоїть на місці (затор, зупинка, кінцева) */
+function trackThenStand(plan: RidePlan, tripId: string, opts: { delaySec: number; from: string | number; standFrom: string | number; to: string | number }): TrackerPoint[] {
+  const t = trip(plan, tripId);
+  const line = planLines(plan)[t.chain];
+  const out: TrackerPoint[] = [];
+  for (let at = ms(opts.from); at <= ms(opts.to); at += 300_000) {
+    const p = pointAt(line, sAt(plan, t, Math.min(at, ms(opts.standFrom)), opts.delaySec));
+    out.push({ vehicleId: 'bus-1', routeNo: '11', at, lat: p.lat, lng: p.lng });
+  }
+  return out;
+}
+
+const live = (points: TrackerPoint[], now: string | number) => {
+  const at = ms(now);
   return trackersLive({ plans: plansAt(malynDataset(), at), routeIdOf, points, now: at });
 };
 
@@ -140,6 +152,56 @@ describe('trackers/live — автобус із трекером через ро
     expect(ev.run?.points.map((p) => p.i)).toEqual([points.length - 2, points.length - 1]);
   });
 
+  it('автобус став посеред рейсу: зсув росте, поки він стоїть; довше 15 хв — уже не рейс', () => {
+    // 11-09 о 09:20 на 2 хв пізніше; з 09:30 стоїть (затор), трекер шле точки далі
+    const points = trackThenStand(plan, '11-09', { delaySec: 120, from: `${DATE} 09:15`, standFrom: `${DATE} 09:30`, to: `${DATE} 09:40` });
+    const view = live(points, `${DATE} 09:41`);
+    const v = view.vehicles[0];
+    // о 09:40 він досі там, де за розкладом мав бути о 09:28: запізнення вже 12 хв, а не 2
+    expect(v).toMatchObject({ state: 'trip', tripId: '11-09', freshness: 'recent' });
+    expect(Math.abs((v.delaySec ?? 0) - 720)).toBeLessThanOrEqual(30);
+    expect(view.trips).toHaveLength(1);
+    expect(view.trips[0].delaySec).toBe(v.delaySec);
+    // остання точка руху й зупинки позаду — як були: стоянка їх не зсуває
+    expect(new Date(v.lastSeenAt!).getTime()).toBe(kyiv(`${DATE} 09:30`));
+    expect(new Date(view.trips[0].lastStopAt).getTime()).toBeLessThanOrEqual(kyiv(`${DATE} 09:30`));
+    // стоїть уже 20 хв після останнього руху — «стоїть», на табло нічого
+    const long = trackThenStand(plan, '11-09', { delaySec: 120, from: `${DATE} 09:15`, standFrom: `${DATE} 09:30`, to: `${DATE} 09:50` });
+    const later = live(long, `${DATE} 09:51`);
+    expect(later.vehicles[0]).toMatchObject({ state: 'standing', tripId: null, delaySec: null });
+    expect(later.trips).toHaveLength(0);
+  });
+
+  it('автобус доїхав і стоїть на кінцевій: стоянка — не запізнення, а за 15 хв він уже не «на рейсі»', () => {
+    const t = trip(plan, '11-09');
+    const end = tripTimeAt(plan, t, planLines(plan)[t.chain].at[t.to]);
+    const from = kyiv(`${DATE} 09:15`);
+    const points = track(plan, '11-09', { delaySec: 0, from, to: end + 12 * 60_000 });
+    const last = points[points.length - 1].at;
+    const v = live(points, last + 60_000).vehicles[0];
+    expect(v).toMatchObject({ state: 'trip', tripId: '11-09' });
+    // точка після прибуття — до 5 хв після нього; далі автобус стоїть, і зсув не росте
+    expect(v.delaySec!).toBeLessThanOrEqual(300);
+    const long = track(plan, '11-09', { delaySec: 0, from, to: end + 25 * 60_000 });
+    expect(live(long, long[long.length - 1].at + 60_000).vehicles[0]).toMatchObject({ state: 'standing', tripId: null });
+  });
+
+  it('дві точки поспіль (ближче 30 с) — повтор: пробіг не рветься', () => {
+    const base = track(plan, '11-09', { delaySec: 120, from: `${DATE} 09:15`, to: `${DATE} 09:40` });
+    const k = base.findIndex((p) => p.at === kyiv(`${DATE} 09:30`));
+    const repeat = { ...base[k], at: base[k].at + 12_000 };
+    const points = [...base.slice(0, k + 1), repeat, ...base.slice(k + 1)];
+    expect(withoutRepeats(points)).toEqual(base);
+    const clean = trackerNow(plan, base);
+    const ev = trackerNow(plan, points);
+    expect(ev.state).toBe('trip');
+    expect(ev.trip?.tripId).toBe('11-09');
+    expect(ev.movingPoints).toBe(clean.movingPoints);
+    expect(ev.delaySec).toBe(clean.delaySec);
+    // повтор останньою точкою — теж не рве: стан той самий
+    expect(trackerNow(plan, [...base, { ...base[base.length - 1], at: base[base.length - 1].at + 10_000 }])).toMatchObject({ state: 'trip', delaySec: clean.delaySec });
+  });
+
   it('точки, старші за вікно живого шару, не беруться', () => {
     const points = track(plan, '11-09', { delaySec: 0, from: `${DATE} 09:15`, to: `${DATE} 09:35` });
     expect(DEFAULT_TRACKER.windowMin).toBe(90);
@@ -168,6 +230,40 @@ describe('trackers/accuracy — звіт точності з записаних 
     expect(fadedDelaySec(-120, 900, 1800)).toBeCloseTo(-120 * Math.exp(-0.5), 6);
     expect(fadedDelaySec(300, -60, 1800)).toBe(300);
     expect(fadedDelaySec(300, 3600, 0)).toBe(300);
+  });
+
+  it('табло показує цілі хвилини, а до хвилини включно — розклад: звіт міряє саме це', () => {
+    expect(boardDelaySec(89)).toBe(0);
+    expect(boardDelaySec(90)).toBe(120);
+    expect(boardDelaySec(149)).toBe(120);
+    expect(boardDelaySec(150)).toBe(180);
+    expect(boardDelaySec(-89)).toBe(0);
+    expect(boardDelaySec(-91)).toBe(-120);
+    expect(boardDelaySec(0)).toBe(0);
+    // запізнення 45 с табло не покаже — прогноз той самий, що й розклад, тож «краще» звіт не скаже
+    const plan = planFor('11', DATE)!;
+    const points = ['11-05', '11-07', '11-09', '11-11', '11-13'].flatMap((id) => {
+      const t = trip(plan, id);
+      return track(plan, id, { delaySec: 45, from: t.departMs - 5 * 60_000, to: tripTimeAt(plan, t, planLines(plan)[t.chain].at[t.to]) + 45_000 });
+    });
+    const { model, schedule } = trackerAccuracy({ planFor, routeIdOf, points, cfg: { ...DEFAULT_TRACKER, fadeSec: 0 } }).table.total;
+    expect(model.n).toBeGreaterThan(0);
+    expect(model.maeSec).toBe(schedule.maeSec);
+  });
+
+  it('табло знає точку лише відколи сервер її записав: раніші факти в пари не йдуть', () => {
+    const points = steadyLate();
+    const cfg = { ...DEFAULT_TRACKER, fadeSec: 0 };
+    const all = trackerAccuracy({ planFor, routeIdOf, points, cfg }).table.total.model.n;
+    // точка відома за 6 хв після власної миті: факт за 5 хв табло показати не встигло, за 10 — так
+    const late = trackerAccuracy({ planFor, routeIdOf, points: points.map((p) => ({ ...p, knownAt: p.at + 6 * 60_000 })), cfg });
+    expect(late.table.total.model.n).toBeGreaterThan(0);
+    expect(late.table.total.model.n).toBeLessThan(all);
+    // стан автобусів від цього не залежить — лише пари «прогноз — факт»
+    expect(late.states).toEqual(trackerAccuracy({ planFor, routeIdOf, points, cfg }).states);
+    const never = trackerAccuracy({ planFor, routeIdOf, points: points.map((p) => ({ ...p, knownAt: p.at + 3 * 3_600_000 })), cfg });
+    expect(never.table.total.model.n).toBe(0);
+    expect(never.table.better).toBeNull();
   });
 
   it('стале запізнення без згасання: прогноз із поправкою точний, «лише розклад» — ні; частки «раніше за показане»', () => {

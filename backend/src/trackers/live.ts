@@ -14,6 +14,8 @@
  * - рейс привʼязуємо в першій точці руху пробігу — там, де автобус уже рушив, а не на кінцевій: стоянка перед
  *   відправленням — не рух;
  * - свіжість — від віку останньої точки руху: трекер шле пачкою раз на ~5 хв, тож «наживо» — до 7 хв;
+ * - автобус, що після останньої точки руху стоїть (затор, зупинка), запізнюється там щонайменше на «мить стоянки −
+ *   розклад» — зсув не менший за це; стоїть довше за `recentSec` — уже не рейс (`standing`);
  * - на табло — лише рейси розкладу; автобус без рейсу у вікні привʼязки («поза графіком») бачить тільки адмінка:
  *   мітка маршруту у фіді буває чужа (2Б), автобуси їздять і за місто.
  *
@@ -36,12 +38,14 @@ export interface TrackerPoint {
   at: number;
   lat: number;
   lng: number;
+  /** коли сервер записав точку (опитування фіду), UTC мс — раніше табло про неї не знало; без нього — мить точки */
+  knownAt?: number;
 }
 
 export interface TrackerConfig {
   /** точка далі від лінії — не на ній, м */
   offLineM: number;
-  /** коротший крок між точками — повтор, а не рух, с */
+  /** коротший крок між точками — повтор, а не рух: таку точку пропускаємо (`withoutRepeats`), с */
   minStepSec: number;
   /** довший крок — перерва: пробіг скінчився, с */
   maxStepSec: number;
@@ -87,6 +91,32 @@ export const DEFAULT_TRACKER: TrackerConfig = {
 export function fadedDelaySec(delaySec: number, aheadSec: number, fadeSec: number): number {
   if (!(fadeSec > 0)) return delaySec;
   return delaySec * Math.exp(-Math.max(0, aheadSec) / fadeSec);
+}
+
+/** Різниця до стількох хвилин у будь-який бік табло показує як «їде за графіком» (сторінка: `ONTIME_MIN`) */
+export const BOARD_ONTIME_MIN = 1;
+
+/**
+ * Поправка, яку людина справді бачить: табло показує час цілими хвилинами, а різницю до `BOARD_ONTIME_MIN` включно —
+ * часом розкладу (сторінка: `liveAt` у `live/transportLive.ts`). Звіт точності міряє саме це, а не неперервний зсув.
+ */
+export function boardDelaySec(delaySec: number): number {
+  const min = Math.round(delaySec / 60);
+  return Math.abs(min) <= BOARD_ONTIME_MIN ? 0 : min * 60;
+}
+
+/**
+ * Точки автобуса (за часом) без повторів: трекер інколи шле дві точки майже поспіль (ближче ніж `minStepSec`) — друга
+ * нічого не каже про рух, а як крок пробігу лише рвала б його. Лишається перша: рішення залежить тільки від минулих.
+ */
+export function withoutRepeats(points: TrackerPoint[], cfg: TrackerConfig = DEFAULT_TRACKER): TrackerPoint[] {
+  const out: TrackerPoint[] = [];
+  for (const p of points) {
+    const prev = out[out.length - 1];
+    if (prev && (p.at - prev.at) / 1000 < cfg.minStepSec) continue;
+    out.push(p);
+  }
+  return out;
 }
 
 /** Точка пробігу: місце на лінії ланцюжка, мить і чи прийшов автобус сюди рухом (а не стояв) */
@@ -147,8 +177,8 @@ export function chainPace(plan: RidePlan, chain: number): (s: number) => number 
 }
 
 /**
- * Пробіги автобуса одним ланцюжком. Точки — одного автобуса, за часом; ті, що не цього маршруту (`onRoute`), рвуть
- * пробіг. Пробіг починається з кроку руху; далі кожна наступна точка — рух або стоянка. Коли лінія проходить біля
+ * Пробіги автобуса одним ланцюжком. Точки — одного автобуса, за часом, без повторів (`withoutRepeats`); ті, що не
+ * цього маршруту (`onRoute`), рвуть пробіг. Пробіг починається з кроку руху; далі кожна наступна точка — рух або стоянка. Коли лінія проходить біля
  * точки кілька разів (заїзд «туди й назад», петля), береться місце, куди автобус за розкладом доїхав би за час між
  * точками (`chainPace`): найближче за лінією помиляється на весь заїзд. Рішення про точку залежить лише від минулих, тож пробіги, пораховані
  * на всьому дні й обрізані до миті t, — ті самі, що порахував би живий шар у мить t (на цьому стоїть звіт точності).
@@ -239,10 +269,17 @@ export interface TrackerEval {
   direction: Direction | null;
   trip: PlanTrip | null;
   binding: LegBinding | null;
-  /** «факт − розклад» в останній точці руху, с, обмежено */
+  /**
+   * «Факт − розклад», с, обмежено: в останній точці руху; якщо автобус після неї стоїть — не менше, ніж «мить
+   * стоянки − розклад там» (`standing`)
+   */
   delaySec: number | null;
+  /** зсув саме в останній точці руху (без нижньої межі стоянки) — для миті проїзду зупинок позаду */
+  movingDelaySec: number | null;
   /** остання точка руху: місце на лінії й мить */
   lastMoving: RunPoint | null;
+  /** точка пробігу після останнього руху, де автобус стоїть зараз; null — остання точка і є рух */
+  standing: RunPoint | null;
   /** точка пробігу перед нею — щоб знайти мить проїзду зупинки */
   beforeMoving: RunPoint | null;
   /** точок руху в пробігу до мірила включно */
@@ -258,7 +295,9 @@ const EMPTY: Omit<TrackerEval, 'state'> = {
   trip: null,
   binding: null,
   delaySec: null,
+  movingDelaySec: null,
   lastMoving: null,
+  standing: null,
   beforeMoving: null,
   movingPoints: 0,
   run: null,
@@ -273,8 +312,11 @@ export function planRuns(plan: RidePlan, points: TrackerPoint[], onRoute: (p: Tr
  * Стан автобуса в точці `at` (номер у його списку точок): пробіги, що містять цю точку як точку руху, — кандидати;
  * кожен привʼязано в першій своїй точці руху. Обирається найдешевша привʼязка; інший ланцюжок із рейсом дешевший
  * менш ніж на `confidentGapMin` — `ambiguous`. Рейсу немає ні в кого — `unscheduled`.
+ *
+ * `standAt` — пізніша точка того самого пробігу, де автобус стоїть зараз: там він о цій миті ще не поїхав, тож
+ * запізнюється щонайменше на «мить − розклад там» — зсув не менший за це. На кінці рейсу стоянка — не запізнення.
  */
-export function evalAt(plan: RidePlan, runs: TrackerRun[], at: number, cfg: TrackerConfig = DEFAULT_TRACKER): TrackerEval | null {
+export function evalAt(plan: RidePlan, runs: TrackerRun[], at: number, cfg: TrackerConfig = DEFAULT_TRACKER, standAt: number | null = null): TrackerEval | null {
   type Cand = { run: TrackerRun; pos: number; binding: LegBinding; moving: number };
   const cands: Cand[] = [];
   for (const run of runs) {
@@ -291,6 +333,7 @@ export function evalAt(plan: RidePlan, runs: TrackerRun[], at: number, cfg: Trac
   const best = pool[0];
   const lastMoving = best.run.points[best.pos];
   const beforeMoving = best.pos > 0 ? best.run.points[best.pos - 1] : null;
+  const standing = standAt !== null && standAt > lastMoving.i ? best.run.points.find((p) => p.i === standAt) ?? null : null;
   const chain = plan.chains[best.run.chain];
   const base = {
     chain: best.run.chain,
@@ -298,6 +341,7 @@ export function evalAt(plan: RidePlan, runs: TrackerRun[], at: number, cfg: Trac
     direction: chain.direction,
     binding: best.binding,
     lastMoving,
+    standing,
     beforeMoving,
     movingPoints: best.moving,
     run: best.run,
@@ -305,39 +349,62 @@ export function evalAt(plan: RidePlan, runs: TrackerRun[], at: number, cfg: Trac
   const trip = best.binding.trip ? findPlanTrip(plan, best.binding.trip.tripId, best.binding.trip.serviceDate) : null;
   if (!trip || trip.chain !== best.run.chain) return { ...EMPTY, ...base, state: 'unscheduled' };
   const rival = withTrip.find((c) => c !== best && c.run.chain !== best.run.chain && (c.binding.cost ?? Infinity) - (best.binding.cost ?? 0) < cfg.bind.confidentGapMin);
-  const delaySec = clampDelaySec(delayAt(plan, trip, lastMoving.s, lastMoving.t), cfg.estimate);
+  const movingDelaySec = clampDelaySec(delayAt(plan, trip, lastMoving.s, lastMoving.t), cfg.estimate);
+  // ближче до кінця рейсу, ніж крок руху, — автобус уже доїхав і відпочиває
+  const tripEnd = planLines(plan)[trip.chain].at[trip.to];
+  const standDelaySec = standing && standing.s < tripEnd - cfg.moveMinM ? clampDelaySec(delayAt(plan, trip, standing.s, standing.t), cfg.estimate) : null;
+  const delaySec = standDelaySec === null ? movingDelaySec : Math.max(movingDelaySec, standDelaySec);
   const state: TrackerState = best.binding.status === 'confident' && !rival ? 'trip' : 'ambiguous';
-  return { ...base, state, trip, delaySec };
+  return { ...base, state, trip, delaySec, movingDelaySec };
 }
 
 /**
- * Стан автобуса зараз — за його останньою точкою: пробіг, що на ній закінчується, і остання точка руху в ньому.
- * Точки — одного автобуса, за часом, лише свіжі (`windowMin`).
+ * Стан автобуса, коли його остання точка — `j`: саме те, що живий шар бачить у ту мить. Кандидати — пробіги, що вже
+ * тривають у точці `j` (обрізані до неї); мірило — остання точка руху серед них. Якщо після неї автобус стоїть довше
+ * за `recentSec` (кінцева після рейсу, відстій, довгий затор) — це `standing`, а не рейс: на табло він уже не йде.
+ * null — жоден пробіг через точку `j` не проходить.
  */
-export function trackerNow(plan: RidePlan, points: TrackerPoint[], cfg: TrackerConfig = DEFAULT_TRACKER): TrackerEval {
+export function evalThrough(plan: RidePlan, runs: TrackerRun[], j: number, cfg: TrackerConfig = DEFAULT_TRACKER): TrackerEval | null {
+  const through: TrackerRun[] = [];
+  let latest = -1;
+  for (const run of runs) {
+    // пробіг починається з кроку руху: у своїй першій точці його ще немає
+    const pos = run.points.findIndex((p) => p.i === j);
+    if (pos < 1) continue;
+    through.push(run);
+    for (let k = pos; k >= 1; k--) {
+      if (!run.points[k].moving) continue;
+      latest = Math.max(latest, run.points[k].i);
+      break;
+    }
+  }
+  if (latest < 0) return null;
+  const ev = evalAt(plan, through, latest, cfg, j);
+  if (ev?.standing && ev.lastMoving && ev.standing.t - ev.lastMoving.t > cfg.estimate.recentSec * 1000) return { ...EMPTY, state: 'standing' };
+  return ev;
+}
+
+/**
+ * Стан автобуса зараз — за його останньою точкою: пробіг, що на ній закінчується, і остання точка руху в ньому
+ * (`evalThrough`). Точки — одного автобуса, за часом, лише свіжі (`windowMin`); повтори відкидаються тут.
+ */
+export function trackerNow(plan: RidePlan, allPoints: TrackerPoint[], cfg: TrackerConfig = DEFAULT_TRACKER): TrackerEval {
+  const points = withoutRepeats(allPoints, cfg);
   const last = points.length - 1;
   if (last < 0) return { ...EMPTY, state: 'off_line' };
   const onRoute = (p: TrackerPoint) => normalizeRouteNo(p.routeNo) === normalizeRouteNo(points[last].routeNo);
   const runs = planRuns(plan, points, onRoute, cfg);
-  // пробіг, що триває: його остання точка — остання точка автобуса; мірило — остання точка руху в ньому
-  let latest: { run: TrackerRun; i: number } | null = null;
-  for (const run of runs) {
-    if (run.points[run.points.length - 1].i !== last) continue;
-    const moving = [...run.points].reverse().find((p) => p.moving)!;
-    if (!latest || moving.i > latest.i) latest = { run, i: moving.i };
-  }
-  if (!latest) {
-    const onLine = planLines(plan).some((line) => projectAllOnChain(line, points[last].lat, points[last].lng, cfg.offLineM).length > 0);
-    return { ...EMPTY, state: onLine ? 'standing' : 'off_line' };
-  }
-  // кандидати — пробіги, що тривають і мають рух у ту саму мить
-  const current = runs.filter((r) => r.points[r.points.length - 1].i === last);
-  return evalAt(plan, current, latest.i, cfg) ?? { ...EMPTY, state: 'standing' };
+  // пробіг, що триває: через останню точку автобуса; мірило — остання точка руху в ньому
+  const ev = evalThrough(plan, runs, last, cfg);
+  if (ev) return ev;
+  const onLine = planLines(plan).some((line) => projectAllOnChain(line, points[last].lat, points[last].lng, cfg.offLineM).length > 0);
+  return { ...EMPTY, state: onLine ? 'standing' : 'off_line' };
 }
 
 /**
  * Зупинки рейсу, які автобус проїхав за цим пробігом (до останньої точки руху включно), з миттю проїзду — між двома
- * сусідніми точками пробігу за відстанню. Зупинок, раніших за початок пробігу, трекер не бачив — їх тут немає.
+ * сусідніми точками пробігу за відстанню. Точки — раз на ~5 хв, тож мить приблизна (стоянку на зупинці між точками
+ * не видно): сторінка пише її з «≈». Зупинок, раніших за початок пробігу, трекер не бачив — їх тут немає.
  */
 export function passedStopsOf(plan: RidePlan, ev: TrackerEval): Array<{ stopId: string; at: number }> {
   if (ev.chain === null || !ev.trip || !ev.run || !ev.lastMoving) return [];
@@ -361,10 +428,10 @@ export function passedStopsOf(plan: RidePlan, ev: TrackerEval): Array<{ stopId: 
 
 /**
  * Остання зупинка рейсу, яку автобус уже проїхав, і мить проїзду: між двома точками пробігу — за відстанню
- * (`passedStopsOf`), а якщо зупинка раніша за початок пробігу — розклад зупинки плюс виміряний зсув.
+ * (`passedStopsOf`), а якщо зупинка раніша за початок пробігу — розклад зупинки плюс зсув, виміряний у русі.
  */
 export function lastStopOf(plan: RidePlan, ev: TrackerEval): { stopId: string; at: number; scheduledAt: number } | null {
-  if (ev.chain === null || !ev.trip || !ev.lastMoving || ev.delaySec === null) return null;
+  if (ev.chain === null || !ev.trip || !ev.lastMoving || ev.movingDelaySec === null) return null;
   const trip = ev.trip;
   const lm = ev.lastMoving;
   let found: { stopId: string; s: number } | null = null;
@@ -377,7 +444,7 @@ export function lastStopOf(plan: RidePlan, ev: TrackerEval): { stopId: string; a
   if (scheduledAt === null) return null;
   const stopId = found.stopId;
   const seen = passedStopsOf(plan, ev).find((p) => p.stopId === stopId);
-  return { stopId, at: seen ? seen.at : Math.round(scheduledAt + ev.delaySec * 1000), scheduledAt };
+  return { stopId, at: seen ? seen.at : Math.round(scheduledAt + ev.movingDelaySec * 1000), scheduledAt };
 }
 
 /** Автобус у живому шарі (адмінка): стан, рейс, зсув; без держномера — його додає читання з бази */
@@ -428,7 +495,7 @@ export interface TrackerTripView {
    */
   fadeFrom: string;
   fadeSec: number;
-  /** зупинки рейсу, проїхані за цим пробігом, з миттю проїзду (між точками трекера — за відстанню) */
+  /** зупинки рейсу, проїхані за цим пробігом, з приблизною миттю проїзду (між точками трекера — за відстанню) */
   passed: StopAt[];
   source: 'vehicle';
 }
@@ -467,8 +534,9 @@ export function trackersLive(input: TrackersLiveInput): TrackerLiveView {
   }
   type Row = { view: TrackerVehicleView; plan: RidePlan | null; ev: TrackerEval | null };
   const rows: Row[] = [];
-  for (const [vehicleId, list] of byVehicle) {
-    list.sort((a, b) => a.at - b.at);
+  for (const [vehicleId, all] of byVehicle) {
+    all.sort((a, b) => a.at - b.at);
+    const list = withoutRepeats(all, cfg);
     const last = list[list.length - 1];
     const routeId = input.routeIdOf(last.routeNo);
     const plan = routeId ? input.plans.get(routeId) ?? null : null;

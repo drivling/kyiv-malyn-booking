@@ -3,26 +3,30 @@
  * поправку часу людям лише тоді, коли вона справді краща за «лише розклад» — так само, як у «Маячка»
  * (`rides/accuracy.ts`, ті самі кошики горизонту й та сама таблиця).
  *
- * Для кожної точки руху автобуса рахуємо те, що живий шар показав би в ту мить (`evalAt` — пробіги будуються лише з
- * минулих точок, тож пробіги цілого дня, обрізані до миті, ті самі, що бачив би живий шар). Якщо автобус привʼязано
- * до рейсу (`trip`), прогноз на кожне пізніше місце того самого пробігу = розклад там + зсув, виміряний зараз, що
- * згасає з горизонтом (`fadedDelaySec`, `cfg.fadeSec` — та сама модель, яку побачать люди); факт —
- * мить, коли автобус там справді був. Поруч — «лише розклад» для тих самих пар. Горизонт — хвилини розкладу між
- * місцем виміру й місцем прогнозу.
+ * Для кожної точки пробігу автобуса — і руху, і стоянки — рахуємо те, що живий шар показав би в ту мить
+ * (`evalThrough` — пробіги будуються лише з минулих точок, тож пробіги цілого дня, обрізані до миті, ті самі, що бачив
+ * би живий шар). Якщо автобус привʼязано до рейсу (`trip`), прогноз на кожне пізніше місце того самого пробігу =
+ * розклад там + те, що покаже табло: зсув, виміряний зараз, згасає з горизонтом (`fadedDelaySec`, `cfg.fadeSec`), а
+ * табло пише його цілими хвилинами й до хвилини включно — часом розкладу (`boardDelaySec`). Факт — мить, коли автобус
+ * там справді був. Поруч — «лише розклад» для тих самих пар. Горизонт — хвилини розкладу між місцем виміру й місцем
+ * прогнозу.
+ *
+ * Табло дізнається про точку не в її мить, а коли сервер її записав (`knownAt`: фід опитуємо раз на хвилину, трекер
+ * шле пачкою): факт, раніший за це, табло показати не могло — такі пари не рахуються.
  *
  * Середня похибка не все: прогноз зсуває час пізніше, коли автобус запізнюється, а він інколи наздоганяє розклад —
  * людина, що прийшла за табло, його пропустить. Тому звіт каже й частку пар, де автобус прийшов раніше за показане
  * більш ніж на хвилину (`earlier`), — для прогнозу й для розкладу.
  *
  * Ще звіт каже, як часто автобус узагалі можна привʼязати (частка `trip` серед точок руху) і наскільки маршрути
- * запізнюються (медіана й межі зсуву) — це звірка розкладу, а не лише живого шару.
+ * запізнюються (медіана й межі зсуву в точках руху) — це звірка розкладу, а не лише живого шару.
  *
  * Чистий модуль.
  */
 import { kyivClock } from '../kyiv-time';
 import { accuracyTable, type AccuracyTable, type Sample } from '../rides/accuracy';
 import { planLines, tripTimeAt, type RidePlan } from '../rides/plan';
-import { DEFAULT_TRACKER, evalAt, fadedDelaySec, planRuns, type TrackerConfig, type TrackerPoint } from './live';
+import { boardDelaySec, DEFAULT_TRACKER, evalThrough, fadedDelaySec, planRuns, withoutRepeats, type TrackerConfig, type TrackerPoint } from './live';
 
 export interface DelayStats {
   n: number;
@@ -124,9 +128,10 @@ export function trackerAccuracy(input: TrackerAccuracyInput): TrackerAccuracyRep
     return a;
   };
 
-  for (const [key, list] of groups) {
+  for (const [key, all] of groups) {
     const serviceDate = key.slice(key.lastIndexOf('|') + 1);
-    list.sort((a, b) => a.at - b.at);
+    all.sort((a, b) => a.at - b.at);
+    const list = withoutRepeats(all, cfg);
     const routeIds = new Set<string>();
     for (const p of list) {
       const id = input.routeIdOf(p.routeNo);
@@ -137,29 +142,41 @@ export function trackerAccuracy(input: TrackerAccuracyInput): TrackerAccuracyRep
       const plan = input.planFor(routeId, serviceDate);
       if (!plan) continue;
       const runs = planRuns(plan, list, (p) => input.routeIdOf(p.routeNo) === routeId, cfg);
-      const movingAt = new Set<number>();
-      for (const run of runs) for (const p of run.points) if (p.moving) movingAt.add(p.i);
+      // миті, коли живий шар щось бачив: кожна точка пробігу, крім його першої (пробіг починається з кроку руху)
+      const seenAt = new Set<number>();
+      for (const run of runs) for (const p of run.points.slice(1)) seenAt.add(p.i);
       const a = acc(routeId);
-      for (const j of [...movingAt].sort((x, y) => x - y)) {
-        const ev = evalAt(plan, runs, j, cfg);
-        if (!ev) continue;
-        a.moving += 1;
-        if (ev.state === 'unscheduled') a.unscheduled += 1;
-        if (ev.state === 'ambiguous') a.ambiguous += 1;
-        if (ev.state !== 'trip' || !ev.trip || !ev.run || !ev.lastMoving || ev.delaySec === null) continue;
-        a.trip += 1;
-        a.delays.push(ev.delaySec);
+      for (const j of [...seenAt].sort((x, y) => x - y)) {
+        const ev = evalThrough(plan, runs, j, cfg);
+        if (!ev || !ev.lastMoving) continue;
+        // лічильники й зсув — лише в точках руху; у мить стоянки той самий стан уже пораховано
+        const moving = ev.lastMoving.i === j;
+        if (moving) {
+          a.moving += 1;
+          if (ev.state === 'unscheduled') a.unscheduled += 1;
+          if (ev.state === 'ambiguous') a.ambiguous += 1;
+        }
+        if (ev.state !== 'trip' || !ev.trip || !ev.run || ev.delaySec === null) continue;
+        if (moving) {
+          a.trip += 1;
+          a.delays.push(ev.delaySec);
+        }
         const trip = ev.trip;
         const from = ev.lastMoving;
-        const end = planLines(plan)[trip.chain].at[trip.to];
+        // на кінці рейсу автобус стоїть: точка там — до ~5 хв після прибуття, тож фактом прибуття вона не є
+        const end = planLines(plan)[trip.chain].at[trip.to] - cfg.moveMinM;
         const schedFrom = tripTimeAt(plan, trip, from.s);
+        const knownAt = list[j].knownAt ?? list[j].at;
         for (const p of ev.run.points) {
-          if (!p.moving || p.i <= from.i || p.s <= from.s || p.s > end) continue;
+          if (!p.moving || p.i <= j || p.s <= from.s || p.s > end) continue;
+          // про точку `j` табло дізналося лише о `knownAt` — раніший факт воно показати не могло
+          if (p.t < knownAt) continue;
           const sched = tripTimeAt(plan, trip, p.s);
           const horizonSec = (sched - schedFrom) / 1000;
+          const shownSec = boardDelaySec(fadedDelaySec(ev.delaySec, horizonSec, cfg.fadeSec));
           a.samples.push({
             horizonSec: Math.round(horizonSec),
-            errorSec: Math.round((p.t - (sched + fadedDelaySec(ev.delaySec, horizonSec, cfg.fadeSec) * 1000)) / 1000),
+            errorSec: Math.round((p.t - (sched + shownSec * 1000)) / 1000),
             scheduleErrorSec: Math.round((p.t - sched) / 1000),
           });
         }

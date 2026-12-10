@@ -173,7 +173,9 @@ export function createTrackersLive(deps: TrackersLiveDeps): TrackersLive {
         const t = r.at.getTime();
         if (t < first) first = t;
         if (t > last) last = t;
-        return { vehicleId: r.vehicleId, routeNo: r.routeNo, at: t, lat: r.lat, lng: r.lng };
+        // точка, записана раніше за власну мить (годинник трекера спішить), відома з власної миті
+        const knownAt = r.createdAt instanceof Date ? Math.max(t, r.createdAt.getTime()) : t;
+        return { vehicleId: r.vehicleId, routeNo: r.routeNo, at: t, lat: r.lat, lng: r.lng, knownAt };
       });
       const report = trackerAccuracy({ planFor, routeIdOf: routeResolver(data.routes), points, cfg });
       return {

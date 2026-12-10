@@ -30,6 +30,7 @@ import {
   liveExtraText,
   liveSourceText,
   liveStateText,
+  passedText,
   liveWarningAt,
   liveWarningText,
   type LiveAt,
@@ -37,6 +38,7 @@ import {
   type LiveWarningAt,
 } from './live/transportLive';
 import { useTransportLive } from './live/useTransportLive';
+import { VehicleLiveAbout } from './live/VehicleLiveAbout';
 import { useTransportDataset } from './dataset/useTransportDataset';
 import { TransportStatusBar } from './TransportStatusBar';
 import { datasetToLocalViewModel } from './dataset/datasetAdapter';
@@ -759,25 +761,7 @@ const StopBoard: React.FC = () => {
     </p>
   );
   /** Пояснення під картками, коли на табло є час із трекерів автобусів: звідки він (CC BY — з назвою джерела) і чому далі менший */
-  const vehicleAbout = (
-    <p className="lt-live-about">
-      <span className="lt-live-dot" aria-hidden />
-      <span>
-        Час «за GPS автобуса» — від трекера в самому автобусі
-        {profile.liveSource ? (
-          <>
-            {' '}
-            (дані:{' '}
-            <a href={profile.liveSource.href} target="_blank" rel="noopener noreferrer">
-              {profile.liveSource.label}
-            </a>
-            )
-          </>
-        ) : null}
-        . На дальших зупинках поправка менша: автобус часто наздоганяє розклад.
-      </span>
-    </p>
-  );
+  const vehicleAbout = <VehicleLiveAbout source={profile.liveSource} />;
 
   return (
     <div className="lt-page lt-layout lt-page--stop-board">
@@ -947,8 +931,12 @@ const StopBoard: React.FC = () => {
                   qs.set('h', depClock);
                   const toRoute = `/transport/route/${row.routeId}?${qs.toString()}`;
                   // Відлік лише для сьогоднішньої дати (за Києвом), як на картках планувальника
-                  const { label: waitLabel, mod: waitMod } = row.live?.state === 'passed' ? { label: `проїхав о ${shownClock}`, mod: '' } : waitOf(row.shownMins);
-                  const liveLine = row.live ? `${row.live.state === 'passed' ? `проїхав о ${shownClock}` : liveStateText(row.live)} · ${liveSourceText(row.live)}` : '';
+                  const { label: waitLabel, mod: waitMod } =
+                    row.live?.state === 'passed' ? { label: passedText(shownClock, row.live.source), mod: '' } : waitOf(row.shownMins);
+                  // рядок для aria-label: час проїзду за трекером — словами «приблизно»
+                  const liveLine = row.live
+                    ? `${row.live.state === 'passed' ? passedText(shownClock, row.live.source, true) : liveStateText(row.live)} · ${liveSourceText(row.live)}`
+                    : '';
                   const warningLine = row.warning ? `⚠ ${liveWarningText(row.warning, displayNameForStopKey(row.warning.stopId, stopsCatalog))}` : '';
                   const canRide = rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins);
                   const rideTarget: RideTarget = { routeId: row.routeId, tripId: row.tripId, stopId: selectedStop, destination: row.destination };

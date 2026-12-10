@@ -4,7 +4,8 @@ import type { ArrivalReportKind, TransportLive, TransportLiveExtra } from '@/typ
  * Живе табло (Docs/transport-rides-roadmap.md, «Живий шар», «UX живого рейсу»): що показати для одного рейсу на одній
  * зупинці з відповіді `GET /transport/live`. Поправка діє лише на свій `tripId` і лише на зупинках, де час рейсу за
  * розкладом не раніший за зупинку, на якій автобус бачили востаннє (раніші він уже проїхав). Сама зупинка
- * позначки — «проїхав о …»; з GPS «Маячка» (фаза 5) і трекера автобуса — кожна зупинка з `passed`. GPS-дані, старші
+ * позначки — «проїхав о …»; з GPS «Маячка» (фаза 5) і трекера автобуса — кожна зупинка з `passed` (у трекера мить
+ * приблизна — між точками раз на ~5 хв, тож «проїхав ≈ …», `passedText`). GPS-дані, старші
  * за `STALE_AFTER_MIN` (трекер — `VEHICLE_STALE_AFTER_MIN`), — «за GPS N хв тому» з порожньою крапкою. Поправка
  * трекера (Docs/korosten-live-roadmap.md, фаза 2) на дальших зупинках менша: згасає з часом рейсу від місця виміру
  * (`fadedDelaySec`). Рейси поза графіком (`extra`) — окремі картки (`liveExtrasAt`). Чистий модуль: «зараз» і доба
@@ -164,6 +165,20 @@ export function hasRiderData(rows: Array<{ live: LiveAt | null }>, extras: LiveE
 /** Чи є на табло час із трекерів автобусів — тоді під картками пояснення й джерело даних */
 export function hasVehicleData(rows: Array<{ live: LiveAt | null }>): boolean {
   return rows.some((r) => r.live?.source === 'vehicle');
+}
+
+/** Чи є сьогодні час із трекерів на рейсах маршруту — тоді й сторінка маршруту називає джерело даних */
+export function hasVehicleTrips(live: TransportLive | null, opts: { routeId: string; serviceDate: string }): boolean {
+  return Boolean(live?.trips.some((t) => t.source === 'vehicle' && t.routeId === opts.routeId && t.serviceDate === opts.serviceDate));
+}
+
+/**
+ * «проїхав о 09:31»; за трекером автобуса — «проїхав ≈ 09:31»: мить між двома точками трекера (раз на ~5 хв) —
+ * оцінка, а не побачене. `spoken` — для aria-label, словами.
+ */
+export function passedText(clock: string, source: LiveAt['source'], spoken = false): string {
+  if (source !== 'vehicle') return `проїхав о ${clock}`;
+  return spoken ? `проїхав приблизно о ${clock}` : `проїхав ≈ ${clock}`;
 }
 
 /** Попередження «автобуса не було» для рейсу на цій зупинці й далі за маршрутом */

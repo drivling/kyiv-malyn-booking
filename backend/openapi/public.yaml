@@ -1103,7 +1103,7 @@ components:
               riders: { type: integer, minimum: 1, description: Лише GPS — скільки пасажирів у цьому автобусі }
               passed:
                 type: array
-                description: Лише GPS — пройдені зупинки з миттю проїзду, у порядку руху
+                description: 'Лише GPS — пройдені зупинки з миттю проїзду, у порядку руху; у трекера (`source: vehicle`) мить приблизна — між двома точками, що приходять раз на ~5 хв'
                 items: { $ref: '#/components/schemas/LiveStopAt' }
               fadeFrom: { type: string, example: '09:54', description: Лише трекер — час рейсу за розкладом у місці, де виміряно запізнення }
               fadeSec: { type: integer, minimum: 0, description: 'Лише трекер — стала згасання поправки вперед, с (0 — без згасання)' }

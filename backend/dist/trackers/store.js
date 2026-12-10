@@ -103,7 +103,9 @@ function createTrackersLive(deps) {
                     first = t;
                 if (t > last)
                     last = t;
-                return { vehicleId: r.vehicleId, routeNo: r.routeNo, at: t, lat: r.lat, lng: r.lng };
+                // точка, записана раніше за власну мить (годинник трекера спішить), відома з власної миті
+                const knownAt = r.createdAt instanceof Date ? Math.max(t, r.createdAt.getTime()) : t;
+                return { vehicleId: r.vehicleId, routeNo: r.routeNo, at: t, lat: r.lat, lng: r.lng, knownAt };
             });
             const report = (0, accuracy_1.trackerAccuracy)({ planFor, routeIdOf: (0, live_1.routeResolver)(data.routes), points, cfg });
             return {

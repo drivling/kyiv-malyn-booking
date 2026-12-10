@@ -130,7 +130,7 @@ const TrackersLivePanel: React.FC<{ city: string; stopName: (stopId: string) => 
       {view ? (
         <StatTiles label="Автобуси за станом">
           <StatTile label="У фіді за 1,5 год" value={vehicles.length} />
-          <StatTile label="На рейсі" value={count((v) => v.state === 'trip')} sub={`${board?.enabled ? 'на табло' : 'на табло пішло б'}: ${boardTrips}`} />
+          <StatTile label="На рейсі" value={count((v) => v.state === 'trip' && v.freshness !== 'stale')} sub={`${board?.enabled ? 'на табло' : 'на табло пішло б'}: ${boardTrips}`} />
           <StatTile label="Поза графіком" value={count((v) => v.state === 'unscheduled')} tone={count((v) => v.state === 'unscheduled') ? 'warn' : 'default'} />
           <StatTile label="Стоять / не на лінії" value={count((v) => v.state === 'standing' || v.state === 'off_line')} />
         </StatTiles>
