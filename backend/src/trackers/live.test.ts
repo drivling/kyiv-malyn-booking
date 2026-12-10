@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest';
+import { kyiv, malynDataset, planOf, pointAt } from '../rides/testkit';
+import { buildRidePlan, findPlanTrip, planLines, tripTimeAt, type PlanTrip, type RidePlan } from '../rides/plan';
+import { trackerAccuracy } from './accuracy';
+import { DEFAULT_TRACKER, routeResolver, trackerNow, trackersLive, type TrackerPoint } from './live';
+import { plansAt } from './store';
+
+const DATE = '2026-12-08';
+const routeIdOf = routeResolver(malynDataset().routes);
+
+function trip(plan: RidePlan, tripId: string): PlanTrip {
+  const t = findPlanTrip(plan, tripId, DATE);
+  if (!t) throw new Error(`no trip ${tripId}`);
+  return t;
+}
+
+/** Місце автобуса рейсу `t` у мить `at`, якщо він їде з запізненням `delaySec`: до відправлення — на кінцевій, після — в кінці */
+function sAt(plan: RidePlan, t: PlanTrip, at: number, delaySec: number): number {
+  const line = planLines(plan)[t.chain].at;
+  let lo = line[t.from];
+  let hi = line[t.to];
+  const want = at - delaySec * 1000;
+  if (want <= tripTimeAt(plan, t, lo)) return lo;
+  if (want >= tripTimeAt(plan, t, hi)) return hi;
+  for (let k = 0; k < 60; k++) {
+    const mid = (lo + hi) / 2;
+    if (tripTimeAt(plan, t, mid) < want) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const ms = (v: string | number) => (typeof v === 'number' ? v : kyiv(v));
+
+/** Точки трекера раз на `stepSec` від `from` до `to` (київський час або UTC мс) для автобуса рейсу з запізненням */
+function track(plan: RidePlan, tripId: string, opts: { vehicleId?: string; routeNo?: string; delaySec: number; from: string | number; to: string | number; stepSec?: number }): TrackerPoint[] {
+  const t = trip(plan, tripId);
+  const line = planLines(plan)[t.chain];
+  const out: TrackerPoint[] = [];
+  for (let at = ms(opts.from); at <= ms(opts.to); at += (opts.stepSec ?? 300) * 1000) {
+    const p = pointAt(line, sAt(plan, t, at, opts.delaySec));
+    out.push({ vehicleId: opts.vehicleId ?? 'bus-1', routeNo: opts.routeNo ?? '11', at, lat: p.lat, lng: p.lng });
+  }
+  return out;
+}
+
+const live = (points: TrackerPoint[], now: string) => {
+  const at = kyiv(now);
+  return trackersLive({ plans: plansAt(malynDataset(), at), routeIdOf, points, now: at });
+};
+
+describe('trackers/live — автобус із трекером через розрахунок «Маячка»', () => {
+  const plan = planOf('11', `${DATE} 09:00`);
+
+  it('рейс за розкладом із запізненням: привʼязка, зсув, остання зупинка, свіжість', () => {
+    // 11-09 «туди» о 09:20, автобус на 4 хв пізніше; трекер — раз на 5 хв, на кінцевій стоїть із 09:10
+    const points = track(plan, '11-09', { delaySec: 240, from: `${DATE} 09:10`, to: `${DATE} 09:40` });
+    const view = live(points, `${DATE} 09:42`);
+    expect(view.vehicles).toHaveLength(1);
+    const v = view.vehicles[0];
+    expect(v).toMatchObject({ state: 'trip', routeId: '11', chainKey: 'there', tripId: '11-09', serviceDate: DATE, tripDeparture: '09:20', freshness: 'live' });
+    expect(Math.abs((v.delaySec ?? 0) - 240)).toBeLessThanOrEqual(30);
+    expect(view.trips).toHaveLength(1);
+    const t = view.trips[0];
+    expect(t).toMatchObject({ tripId: '11-09', routeId: '11', source: 'vehicle', freshness: 'live' });
+    // остання зупинка позаду автобуса, мить проїзду — між двома точками, близько розкладу + 4 хв
+    const sched = tripTimeAt(plan, trip(plan, '11-09'), 0);
+    expect(new Date(t.lastStopAt).getTime()).toBeGreaterThan(sched);
+    expect(new Date(t.lastStopAt).getTime()).toBeLessThanOrEqual(kyiv(`${DATE} 09:40`));
+  });
+
+  it('номер маршруту з фіду — за номером для показу («11/1») так само, як за id', () => {
+    const points = track(plan, '11-09', { delaySec: 120, routeNo: '11/1', from: `${DATE} 09:15`, to: `${DATE} 09:35` });
+    expect(live(points, `${DATE} 09:36`).vehicles[0]).toMatchObject({ state: 'trip', routeId: '11', tripId: '11-09' });
+  });
+
+  it('свіжість: до 7 хв — наживо, до 15 — «N хв тому», далі на табло не йде', () => {
+    const points = track(plan, '11-09', { delaySec: 0, from: `${DATE} 09:15`, to: `${DATE} 09:35` });
+    expect(live(points, `${DATE} 09:41`).trips[0].freshness).toBe('live');
+    expect(live(points, `${DATE} 09:45`).trips[0].freshness).toBe('recent');
+    const stale = live(points, `${DATE} 09:52`);
+    expect(stale.trips).toHaveLength(0);
+    expect(stale.vehicles[0].freshness).toBe('stale');
+  });
+
+  it('напрямок вирішує рух: «назад» привʼязується до рейсу «назад»', () => {
+    // 11-10 — «назад» о 09:20, у ту саму хвилину, що й 11-09 «туди»
+    const points = track(plan, '11-10', { delaySec: 180, from: `${DATE} 09:15`, to: `${DATE} 09:40` });
+    expect(live(points, `${DATE} 09:41`).vehicles[0]).toMatchObject({ state: 'trip', chainKey: 'back', direction: 'back', tripId: '11-10' });
+  });
+
+  it('стоїть на кінцевій — «на лінії», не рейс; далеко від лінії — «не на лінії»', () => {
+    const standing = track(plan, '11-09', { delaySec: 0, from: `${DATE} 08:50`, to: `${DATE} 09:15` });
+    expect(live(standing, `${DATE} 09:16`).vehicles[0].state).toBe('standing');
+    const away = standing.map((p) => ({ ...p, lat: p.lat + 0.03 }));
+    expect(live(away, `${DATE} 09:16`).vehicles[0].state).toBe('off_line');
+  });
+
+  it('номера маршруту з фіду немає в датасеті — unknown_route', () => {
+    const points = track(plan, '11-09', { delaySec: 0, routeNo: '99', from: `${DATE} 09:15`, to: `${DATE} 09:35` });
+    expect(live(points, `${DATE} 09:36`).vehicles[0]).toMatchObject({ state: 'unknown_route', routeId: null });
+  });
+
+  it('рейсу у вікні привʼязки немає — «поза графіком», лише в адмінці', () => {
+    // 11-09 о 09:20 із запізненням 28 хв: це вже за вікном 11-09 (до 25 хв, не більше 60 % інтервалу) і зарано для 11-11
+    const points = track(plan, '11-09', { delaySec: 28 * 60, from: `${DATE} 09:45`, to: `${DATE} 10:10` });
+    const view = live(points, `${DATE} 10:11`);
+    expect(view.vehicles[0].state).toBe('unscheduled');
+    expect(view.trips).toHaveLength(0);
+  });
+
+  it('два автобуси на одному рейсі — лишається краще привʼязаний, другий — conflict', () => {
+    const a = track(plan, '11-09', { vehicleId: 'a', delaySec: 60, from: `${DATE} 09:15`, to: `${DATE} 09:40` });
+    const b = track(plan, '11-09', { vehicleId: 'b', delaySec: 9 * 60, from: `${DATE} 09:15`, to: `${DATE} 09:45` });
+    const view = live([...a, ...b], `${DATE} 09:46`);
+    const byId = new Map(view.vehicles.map((v) => [v.vehicleId, v]));
+    expect(byId.get('a')).toMatchObject({ state: 'trip', tripId: '11-09' });
+    expect(byId.get('b')).toMatchObject({ state: 'conflict', conflictWith: 'a' });
+    expect(view.trips).toHaveLength(1);
+  });
+
+  it('перерва в точках довша за 15 хв рве пробіг: рейс привʼязується заново', () => {
+    const points = track(plan, '11-09', { delaySec: 120, from: `${DATE} 09:15`, to: `${DATE} 09:45` }).filter((p) => p.at < kyiv(`${DATE} 09:22`) || p.at > kyiv(`${DATE} 09:39`));
+    const ev = trackerNow(plan, points);
+    // після перерви — лише останні дві точки, рух між ними, і привʼязка в першій з них
+    expect(ev.state).toBe('trip');
+    expect(ev.run?.points.map((p) => p.i)).toEqual([points.length - 2, points.length - 1]);
+  });
+
+  it('точки, старші за вікно живого шару, не беруться', () => {
+    const points = track(plan, '11-09', { delaySec: 0, from: `${DATE} 09:15`, to: `${DATE} 09:35` });
+    expect(DEFAULT_TRACKER.windowMin).toBe(90);
+    expect(live(points, `${DATE} 11:30`).vehicles).toHaveLength(0);
+  });
+});
+
+describe('trackers/accuracy — звіт точності з записаних точок', () => {
+  const dataset = malynDataset();
+  const planFor = (routeId: string, serviceDate: string) => buildRidePlan(dataset, { routeId, at: kyiv(`${serviceDate} 12:00`) });
+
+  it('стале запізнення: прогноз із поправкою точний, «лише розклад» — ні; частки «раніше за показане»', () => {
+    const plan = planFor('11', DATE)!;
+    const ids = ['11-05', '11-07', '11-09', '11-11', '11-13'];
+    const points = ids.flatMap((id) => {
+      const t = trip(plan, id);
+      const end = tripTimeAt(plan, t, planLines(plan)[t.chain].at[t.to]);
+      return track(plan, id, { delaySec: 180, from: t.departMs - 5 * 60_000, to: end + 180_000 });
+    });
+    const report = trackerAccuracy({ planFor, routeIdOf, points });
+    expect(report.vehicles).toBe(1);
+    expect(report.vehicleDays).toBe(1);
+    expect(report.states.trip).toBeGreaterThan(10);
+    expect(report.states.unscheduled).toBe(0);
+    expect(report.delay.medianSec).toBeGreaterThanOrEqual(150);
+    expect(report.delay.medianSec).toBeLessThanOrEqual(210);
+    expect(report.table.total.model.n).toBeGreaterThanOrEqual(20);
+    expect(report.table.total.model.maeSec!).toBeLessThan(30);
+    expect(report.table.total.schedule.maeSec!).toBeGreaterThan(150);
+    expect(report.table.better).toBe(true);
+    expect(report.earlier).toEqual({ model: 0, schedule: 0 });
+    expect(report.routes.map((r) => r.routeId)).toEqual(['11']);
+  });
+
+  it('невідомий номер маршруту — у списку, точки не рахуються', () => {
+    const plan = planFor('11', DATE)!;
+    const points = track(plan, '11-09', { delaySec: 0, routeNo: '42', from: `${DATE} 09:15`, to: `${DATE} 09:40` });
+    const report = trackerAccuracy({ planFor, routeIdOf, points });
+    expect(report.unknownRouteNos).toEqual(['42']);
+    expect(report.movingPoints).toBe(0);
+    expect(report.table.better).toBeNull();
+  });
+});

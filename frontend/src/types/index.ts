@@ -2400,6 +2400,101 @@ export interface RideAccuracyReport {
   agreement: RideErrorStats & { pairs: Array<{ serviceDate: string; tripId: string; stopId: string; rideId: number; diffSec: number }> };
 }
 
+/** Живий час за трекерами (Docs/korosten-live-roadmap.md): що з автобусом фіду зараз */
+export type TrackerState = 'trip' | 'ambiguous' | 'conflict' | 'unscheduled' | 'standing' | 'off_line' | 'unknown_route';
+
+export interface AdminTrackerVehicle {
+  vehicleId: string;
+  /** держномер — лише в адмінці */
+  plate: string;
+  /** номер маршруту з фіду, як є */
+  routeNo: string;
+  routeId: string | null;
+  state: TrackerState;
+  lastPointAt: string;
+  chainKey: string | null;
+  direction: 'there' | 'back' | null;
+  serviceDate: string | null;
+  tripId: string | null;
+  /** відправлення рейсу за розкладом, HH:MM */
+  tripDeparture: string | null;
+  delaySec: number | null;
+  cost: number | null;
+  runnerUp: { tripId: string; serviceDate: string } | null;
+  lastStopId: string | null;
+  lastStopAt: string | null;
+  lastSeenAt: string | null;
+  freshness: RideFreshness | null;
+  movingPoints: number;
+  conflictWith: string | null;
+}
+
+/** Рейс із поправкою за трекером — те, що табло показало б */
+export interface TrackerTrip {
+  serviceDate: string;
+  tripId: string;
+  routeId: string;
+  delaySec: number;
+  lastStopId: string;
+  lastStopScheduled: string;
+  lastStopAt: string;
+  lastSeenAt: string;
+  freshness: 'live' | 'recent';
+  source: 'vehicle';
+}
+
+/** GET /admin/transport/trackers/live */
+export interface AdminTrackersLive {
+  cityCode: string;
+  asOf: string;
+  revision: string | null;
+  trips: TrackerTrip[];
+  vehicles: AdminTrackerVehicle[];
+}
+
+export interface TrackerDelayStats {
+  n: number;
+  medianSec: number | null;
+  p10Sec: number | null;
+  p90Sec: number | null;
+}
+
+/** Частка пар, де автобус прийшов раніше за показане більш ніж на хвилину, % */
+export interface TrackerEarlierShare {
+  model: number | null;
+  schedule: number | null;
+}
+
+export interface TrackerRouteAccuracy {
+  routeId: string;
+  movingPoints: number;
+  trip: number;
+  ambiguous: number;
+  unscheduled: number;
+  delay: TrackerDelayStats;
+  table: RideAccuracyTable;
+  earlier: TrackerEarlierShare;
+}
+
+/** GET /admin/transport/trackers/accuracy */
+export interface TrackerAccuracyReport {
+  cityCode: string;
+  days: number;
+  from: string | null;
+  to: string | null;
+  revision: string | null;
+  points: number;
+  vehicles: number;
+  vehicleDays: number;
+  unknownRouteNos: string[];
+  movingPoints: number;
+  states: { trip: number; ambiguous: number; unscheduled: number };
+  delay: TrackerDelayStats;
+  table: RideAccuracyTable;
+  earlier: TrackerEarlierShare;
+  routes: TrackerRouteAccuracy[];
+}
+
 export type FindingDayType = 'weekday' | 'saturday' | 'sunday';
 
 export interface UnscheduledFinding {

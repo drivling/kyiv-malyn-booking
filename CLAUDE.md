@@ -1006,6 +1006,17 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   the trips by time, never at its own terminus and without «⋯»; under the cards, when GPS data is on the board, a note on
   where the time comes from plus an invitation («⋯ → Я їду цим» to allowed browsers; «залиште номер» only with
   `ridesOpen` and no phone left). Not in phase 5: a bus marker on the map, extra trips on the route page.
+- **Live time from bus trackers** (Korosten; plan of plans and recovery file `Docs/korosten-live-roadmap.md`, read it
+  first): the council's GPS feed (`transport-gps.ts`, a new point per bus every ~5 min) goes through the same calculation
+  as «Маячок» — `backend/src/trackers/live.ts` (pure): a «run» = a bus's points moving forward along one chain of its route
+  (feed route number → id by `routeResolver`), the trip is bound at the run's first moving point (`bindLeg`), the delay is
+  measured at the last moving point, fresh up to 7 min (`live`) / 15 min (`recent`); where the line passes a point twice the
+  place is chosen by the schedule pace (`chainPace`). States `trip` / `ambiguous` / `conflict` / `unscheduled` / `standing` /
+  `off_line` / `unknown_route`. `trackers/accuracy.ts` replays recorded points (runs depend only on past points) against
+  «schedule only» with the rides' `accuracyTable`, plus the share of buses that came more than a minute earlier than shown.
+  Phase 1 is admin-only: `GET /admin/transport/trackers/live?city=` / `…/accuracy?city=&days=` (`trackers/store.ts`), section
+  «Графік транспорту» → «Живий час за трекерами» (`AdminPage/trackers/`; plates only there). The public board (`source:
+  'vehicle'`) waits for the owner's decisions listed in the roadmap.
 - «Факт прибуття»: a long press (or right click / `contextmenu`) on a departure chip of `/transport/route/:id`
   or a card of the stop board (there also the card's «⋯» button) opens `ArrivalReportSheet` («автобус тут» now / N min ago, or «автобуса не
   було» + how long they waited) → `POST /transport/arrival-reports` → `TransportArrivalReport` (no FK — the

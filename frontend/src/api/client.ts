@@ -1649,6 +1649,16 @@ class ApiClient {
   }
 
   /** Адмін: час у дорозі між зупинками за GPS-треками проти наших сегментів (лише читання) */
+  /** Живий час за трекерами: що з кожним автобусом фіду зараз (Docs/korosten-live-roadmap.md) */
+  async getTrackersLive(city: string): Promise<import('@/types').AdminTrackersLive> {
+    return this.request(`/admin/transport/trackers/live?city=${encodeURIComponent(city)}`);
+  }
+
+  /** Точність живого часу за трекерами на записаних точках, `days` 1–30 */
+  async getTrackerAccuracy(city: string, days = 7): Promise<import('@/types').TrackerAccuracyReport> {
+    return this.request(`/admin/transport/trackers/accuracy?city=${encodeURIComponent(city)}&days=${days}`);
+  }
+
   async getGpsRunTimes(city: string, days = 7): Promise<import('@/types').GpsRunTimesReport> {
     return this.request(`/admin/transport/gps/run-times?city=${encodeURIComponent(city)}&days=${days}`);
   }

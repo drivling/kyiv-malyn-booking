@@ -107,13 +107,15 @@ export interface AccuracyReportRow {
   at: number;
 }
 
-interface Sample {
+/** Одна пара «прогноз — факт»: горизонт і похибки прогнозу з поправкою та «лише розкладу» */
+export interface Sample {
   horizonSec: number;
   errorSec: number;
   scheduleErrorSec: number;
 }
 
-function table(samples: Sample[]): AccuracyTable {
+/** Таблиця точності за кошиками горизонту; її ж бере звіт трекерів (trackers/accuracy.ts) */
+export function accuracyTable(samples: Sample[]): AccuracyTable {
   const row = (bucket: AccuracyRow['bucket'], list: Sample[]): AccuracyRow => ({
     bucket,
     model: errorStats(list.map((s) => s.errorSec)),
@@ -198,8 +200,8 @@ export function accuracyReport(rides: AccuracyRide[], reports: AccuracyReportRow
   return {
     rides: rides.length,
     legs: legs.length,
-    ride: table(rideSamples),
-    reports: table(reportSamples),
+    ride: accuracyTable(rideSamples),
+    reports: accuracyTable(reportSamples),
     agreement: { ...errorStats(pairs.map((p) => p.diffSec)), pairs: pairs.slice(0, AGREEMENT_PAIRS_MAX).map(({ at: _at, ...pair }) => pair) },
   };
 }

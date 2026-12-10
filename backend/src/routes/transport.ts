@@ -49,6 +49,7 @@ import { arrivalLiveStatusFor, mergeLive, transportLive } from '../transport-liv
 import { createLiveSettings, liveSettingDef, validLiveValue, type LiveSettings } from '../transport-live-settings';
 import { createRidersLive, type RidersLive } from '../rides/public-live';
 import { createRidesSettings } from '../rides/settings';
+import { createTrackersLive, type TrackersLive } from '../trackers/store';
 
 export function createTransportRouter(deps: {
   prisma: PrismaClient;
@@ -63,6 +64,8 @@ export function createTransportRouter(deps: {
   liveSettings?: LiveSettings;
   /** «Маячок», фаза 5: поїздки на публічному табло (rides/public-live.ts); немає — свій, з власним кешем налаштувань */
   ridersLive?: RidersLive;
+  /** Живий час за трекерами автобусів (trackers/store.ts); немає — свій */
+  trackersLive?: TrackersLive;
 }): Router {
   const { prisma } = deps;
   const now = deps.now ?? (() => new Date());
@@ -90,6 +93,7 @@ export function createTransportRouter(deps: {
   const liveSettings = deps.liveSettings ?? createLiveSettings(prisma);
   const ridersLive =
     deps.ridersLive ?? createRidersLive({ prisma, settings: createRidesSettings(prisma), loadDataset: (cityCode) => loadTransportDataset(prisma, cityCode) });
+  const trackersLive = deps.trackersLive ?? createTrackersLive({ prisma, loadDataset: (cityCode) => loadTransportDataset(prisma, cityCode) });
 
   /** Заголовки відкритих даних: 5 хв у кешах, ETag = revision (Express сам відповідає 304 на If-None-Match) */
   const openDataHeaders = (revision: string) => ({
@@ -576,6 +580,39 @@ export function createTransportRouter(deps: {
     } catch (e) {
       console.error('[GET /admin/transport/gps/run-times]', e);
       res.status(500).json({ error: 'Failed to build GPS run times' });
+    }
+  });
+
+  /**
+   * Адмін: живий час за трекерами (src/trackers/, Docs/korosten-live-roadmap.md) — що з кожним автобусом фіду зараз
+   * (рейс, зсув від розкладу, остання зупинка, держномер) і які рейси табло показало б. Лише читає; людям — у фазі 2.
+   */
+  r.get('/admin/transport/trackers/live', requireAdmin, async (req, res) => {
+    try {
+      const cityCode = adminCity(res, req.query.city);
+      if (!cityCode) return;
+      const at = now();
+      const view = await trackersLive.forCity(cityCode, at);
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, asOf: at.toISOString(), ...view });
+    } catch (e) {
+      console.error('[GET /admin/transport/trackers/live]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to load trackers' });
+    }
+  });
+
+  /** Адмін: точність живого часу за трекерами на записаних точках — `?city=&days=` (1–30, типово 7) */
+  r.get('/admin/transport/trackers/accuracy', requireAdmin, async (req, res) => {
+    try {
+      const cityCode = adminCity(res, req.query.city);
+      if (!cityCode) return;
+      const days = parseRunTimesDays(req.query.days);
+      if (!days) return res.status(400).json({ error: `days: ціле від 1 до ${RUN_TIMES_DAYS_MAX}` });
+      res.set('Cache-Control', 'private, no-store');
+      res.json({ cityCode, ...(await trackersLive.accuracy(cityCode, days, now())) });
+    } catch (e) {
+      console.error('[GET /admin/transport/trackers/accuracy]', e instanceof Error ? e.message : e);
+      res.status(500).json({ error: 'Failed to build tracker accuracy' });
     }
   });
 
