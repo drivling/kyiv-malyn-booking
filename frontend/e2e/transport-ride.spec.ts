@@ -96,6 +96,7 @@ test.describe('transport ride («Маячок»)', () => {
     await page.goto('/transport/stop/st_a');
     await expect(page.getByRole('heading', { level: 1, name: 'Зупинка «Базар»' })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('Сідаєте в інший автобус?')).toHaveCount(0);
+    await expect(page.getByText('Сідаєте в автобус?')).toHaveCount(0);
     expect(server.config).toBe(0);
   });
 
