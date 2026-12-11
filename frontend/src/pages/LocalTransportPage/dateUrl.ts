@@ -3,6 +3,8 @@
  * Спільне для LocalTransportPage і LocalTransportStopBoardPage (раніше дублювалось).
  */
 
+import { kyivWallClock } from './kyivTime';
+
 function pad2(n: number): string {
   return n.toString().padStart(2, '0');
 }
@@ -39,6 +41,8 @@ export function isoToDateUrl(iso: string): string {
   const m = iso?.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return '';
   const y = parseInt(m[1], 10);
+  // у URL рік двозначний (20YY); до того ж поле дати під час набору року віддає проміжні «0002», «0020»
+  if (y < 2000 || y > 2099) return '';
   const mo = parseInt(m[2], 10);
   const d = parseInt(m[3], 10);
   const date = new Date(y, mo - 1, d);
@@ -46,17 +50,26 @@ export function isoToDateUrl(iso: string): string {
   return formatDateUrl(date);
 }
 
-export function todayDateUrl(now: Date = new Date()): string {
+/** Сьогодні за Києвом (розклад київський, хоч би де був телефон); `now` — настінний час, див. kyivWallClock */
+export function todayDateUrl(now: Date = kyivWallClock()): string {
   return formatDateUrl(now);
 }
 
-export function tomorrowDateUrl(now: Date = new Date()): string {
+export function tomorrowDateUrl(now: Date = kyivWallClock()): string {
   const d = new Date(now);
   d.setDate(d.getDate() + 1);
   return formatDateUrl(d);
 }
 
-/** Поточний локальний час `HH:MM` — ініціалізатор поля «Час». */
-export function nowClock(now: Date = new Date()): string {
+/** Наступний день після `DD.MM.YY`; невалідне → ''. */
+export function nextDateUrl(dateUrl: string): string {
+  const d = parseDateUrl(dateUrl);
+  if (!d) return '';
+  d.setDate(d.getDate() + 1);
+  return formatDateUrl(d);
+}
+
+/** Поточний час за Києвом `HH:MM` — ініціалізатор поля «Час». */
+export function nowClock(now: Date = kyivWallClock()): string {
   return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
 }

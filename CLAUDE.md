@@ -1127,7 +1127,15 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   of a leg). Walking between stops closer than 400 m is straight-line × `detourFactor` (all numbers in `journey/options.ts`,
   calibrated against Transitous). Service calendars are `everyday` / `weekdays` / `weekends` (`tripRunsOn`); the planner, the
   route page and the stop board show a trip only on its type of day. «Звідки/Куди» may be a point — `me:lat,lng` (geolocation) / `pt:lat,lng` (map click), kept in
-  the same `/transport/:from/:to` URL, never sent to GA4 (`endpointGaValue`); `?a=1` is arrive-by. A walk from the start never
+  the same `/transport/:from/:to` URL, never sent to GA4 (`endpointGaValue`); `?a=1` is arrive-by. The «Коли» block
+  (`DateTimeControls`, shared with the stop board and the route page; rules in `dateTimePick.ts`): day segments «Сьогодні» /
+  «Завтра» / «Дата» (a transparent native date input over the segment), an always-visible native time field, «Виїзд» /
+  «Прибуття» (planner only) and «Зараз». Picking a day is only a day (owner, 2026-12-10): another day always starts at
+  `DAY_START` (00:00 = from the first trip; the route page reads `h=00:00` as a real time) and the time is chosen after
+  the day, back on today it is «now» — «tomorrow at the current evening time» showed the same empty list (passenger
+  feedback). «Today» and «now» there are Kyiv's (`kyivWallClock` behind `todayDateUrl` / `nowClock`), like the rest of the
+  page. Above the results the `h2` names the day whose trips are on screen; a chosen day after its last trip shows that
+  day's last trips, and only today (or a day with no trips at all) falls through to the first trips of the next day. A walk from the start never
   prunes vehicle arrivals (regression test in `engine.test.ts`). `transitous.oracle.test.ts` (manual, `TRANSITOUS_ORACLE=1`, not in
   CI) compares earliest arrival/transfers with api.transitous.org on the committed GTFS.
 - **Transport PWA** (`Docs/transport-pwa-2026-10.md`, smoke `Docs/transport-pwa-smoke.md`; the real worker is checked only

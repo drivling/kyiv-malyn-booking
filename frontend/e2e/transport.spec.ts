@@ -184,34 +184,57 @@ test.describe('transport', () => {
     await expect(page).toHaveURL(/\/transport\/stop\/st_b\?/);
   });
 
-  test('date is a native picker; «Завтра» chip updates d= in the URL', async ({ page }) => {
-    // Дата навмисно далеко від сьогодні, щоб чіп не був натиснутий від початку.
+  test('date is a native picker; «Завтра» updates d= in the URL and the heading names the day', async ({ page }) => {
+    // Дата навмисно далеко від сьогодні, щоб «Завтра» не було вибране від початку.
     await page.goto('/transport/st_a/st_b?d=01.03.26&h=09%3A12');
-    await page.getByRole('button', { name: '01.03.26 о 09:12', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 2, name: /Неділя, 1 березня/ })).toBeVisible();
     const date = page.getByLabel('Дата', { exact: true });
     await expect(date).toHaveAttribute('type', 'date');
     await expect(date).toHaveValue('2026-03-01');
 
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const dd = String(tomorrow.getDate()).padStart(2, '0');
-    const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-    const yy = String(tomorrow.getFullYear()).slice(-2);
+    // «завтра» сайт рахує за Києвом, а не за годинником машини, на якій ідуть тести
+    const [yyyy, mm, dd] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' })
+      .format(new Date(Date.now() + 24 * 60 * 60 * 1000))
+      .split('-');
+    const yy = yyyy.slice(-2);
     await page.getByRole('button', { name: 'Завтра', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`d=${dd}\\.${mm}\\.${yy}&h=`));
     await expect(page.getByRole('button', { name: 'Завтра', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Завтра о 09:12', exact: true })).toBeVisible();
+    // вибір дня — лише день: час скидається на «від першого рейсу»; поле часу завжди на видноті
+    await expect(page.getByLabel('Час', { exact: true })).toHaveValue('00:00');
+    await expect(page.getByRole('heading', { level: 2, name: /Завтра/ })).toBeVisible();
+
+    // новий час застосовується одразу, без кнопки
+    await page.getByLabel('Час', { exact: true }).fill('08:00');
+    await expect(page).toHaveURL(new RegExp(`d=${dd}\\.${mm}\\.${yy}&h=08(%3A|:)00`));
+    await expect(page.getByRole('button', { name: /Маршрут №2 до Лікарня/ })).toContainText('08:30');
   });
 
-  test('result card: departure → arrival · duration, destination, no jargon; next-day wrap', async ({ page }) => {
+  test('«Завтра» in the evening shows tomorrow from its first trip, not «tomorrow at the current time»', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-10T19:40:00Z')); // 21:40 за Києвом
+    await page.goto('/transport/st_a/st_b');
+    // сьогодні після 21:40 рейсів уже немає — на екрані завтрашні, і заголовок це каже
+    await expect(page.getByText('Сьогодні рейсів уже немає — ось перші завтрашні')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Зараз', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+    await page.getByRole('button', { name: 'Завтра', exact: true }).click();
+    await expect(page).toHaveURL(/d=11\.12\.26&h=00(%3A|:)00/);
+    await expect(page.getByRole('heading', { level: 2, name: /Завтра.*пʼятниця, 11 грудня/ })).toBeVisible();
+    await expect(page.getByText(/рейсів уже немає/)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /Маршрут №2 до Лікарня/ })).toContainText('08:30');
+    await expect(page.getByRole('button', { name: 'Зараз', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('result card: departure → arrival · duration, destination, no jargon; after the last trip', async ({ page }) => {
     await page.goto('/transport/st_a/st_b?d=01.03.26&h=08%3A00');
     const card = page.getByRole('button', { name: /Маршрут №2 до Лікарня/ });
     await expect(card).toContainText('08:30 → 08:34 · 4 хв');
     await expect(card).toContainText('→ Лікарня');
     await expect(card).not.toContainText(/лінія|перевірено/);
 
+    // інший день після останнього рейсу: останні рейси цього ж дня, а не мовчки наступний
     await page.goto('/transport/st_a/st_b?d=01.03.26&h=23%3A50');
-    await expect(page.getByText(/перші поїздки наступного дня/)).toBeVisible();
+    await expect(page.getByText('Після 23:50 рейсів цього дня вже немає — ось останні')).toBeVisible();
     await expect(page.getByRole('button', { name: /Маршрут №2/ })).toContainText('08:30');
   });
 
@@ -302,14 +325,16 @@ test.describe('transport', () => {
       await expect(page).toHaveURL(/\/transport\/stop\/st_a\?d=01\.03\.26&h=07(%3A|:)00/);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Зупинка «Базар»');
 
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const dd = String(tomorrow.getDate()).padStart(2, '0');
-      const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
-      const yy = String(tomorrow.getFullYear()).slice(-2);
+      // «завтра» сайт рахує за Києвом, а не за годинником машини, на якій ідуть тести
+      const [yyyy, mm, dd] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' })
+        .format(new Date(Date.now() + 24 * 60 * 60 * 1000))
+        .split('-');
+      const yy = yyyy.slice(-2);
       await page.getByRole('button', { name: 'Завтра', exact: true }).click();
       await expect(page).toHaveURL(new RegExp(`/transport/stop/st_a\\?d=${dd}\\.${mm}\\.${yy}&h=`));
-      await expect(page.getByRole('button', { name: 'Завтра о 07:00', exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Завтра', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      // вибір дня — лише день: табло завтрашнього дня від першого відправлення
+      await expect(page.getByLabel('Час', { exact: true })).toHaveValue('00:00');
     });
   });
 

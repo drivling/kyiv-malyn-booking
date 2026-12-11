@@ -81,11 +81,6 @@
   text-transform: none;
 }
 
-.lt-journey-time-label--wrapped {
-  text-transform: none;
-  white-space: normal;
-  line-height: 1.25;
-}
 
 .lt-journey-main {
   display: flex;
@@ -232,19 +227,31 @@
   color: var(--lt-text-muted);
 }
 
+/* Пояснення, чому на екрані не те, що просили («сьогодні рейсів уже немає…») — помітна плашка, а не дрібний рядок */
+.lt-journeys-note {
+  padding: 10px 12px;
+  border-radius: var(--lt-radius-sm);
+  background: var(--lt-accent-light);
+  color: var(--lt-text);
+  font-size: var(--lt-fs-base);
+  line-height: 1.35;
+}
+
+/* «Показати раніші / пізніші» — тиха кнопка на всю ширину, без пунктиру */
 .lt-journeys-more {
   min-height: 44px;
   font-family: inherit;
   font-size: var(--lt-fs-base);
   font-weight: 600;
-  color: var(--lt-accent-hover);
-  background: var(--lt-card);
-  border: 1px dashed var(--lt-border);
+  color: var(--lt-destination-ink);
+  background: rgba(5, 71, 82, 0.05);
+  border: 0;
   border-radius: var(--lt-radius-sm);
   cursor: pointer;
   touch-action: manipulation;
+  transition: background 0.15s;
 }
 
 .lt-journeys-more:hover {
-  border-color: var(--lt-accent);
+  background: var(--lt-accent-light);
 }

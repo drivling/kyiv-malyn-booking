@@ -22,9 +22,9 @@ export interface JourneyResultsProps {
   hiddenLater: number;
   /** Київський «зараз» у хвилинах від півночі — лише коли день пошуку сьогодні, інакше null */
   nowMins: number | null;
-  /** Сьогодні поїздок більше немає: це перші поїздки наступного дня (підпис «наступного дня» на картках) */
-  nextDay: boolean;
-  /** Пояснення над списком («Сьогодні рейсів пізніше немає…», «Встигнути до … не вдасться…») */
+  /** День поїздок одним словом («завтра», «сб, 12 груд.») — підпис під часом, коли відліку «через N хв» немає */
+  dayTag: string;
+  /** Пояснення над списком («Сьогодні рейсів уже немає…», «Встигнути до … не вдасться…») */
   notice: string | null;
   directWalk: DirectWalk | null;
   placeName: (place: Place) => string;
@@ -62,18 +62,15 @@ interface CardProps extends Omit<JourneyResultsProps, 'items' | 'hiddenEarlier' 
   panelId: string;
 }
 
-function JourneyCard({ journey, open, onToggle, panelId, timetable, nowMins, nextDay, placeName, destinationOf, variantNameOf, onOpenRoute }: CardProps) {
+function JourneyCard({ journey, open, onToggle, panelId, timetable, nowMins, dayTag, placeName, destinationOf, variantNameOf, onOpenRoute }: CardProps) {
   const transit = journey.legs.filter(isTransit);
   const first = transit[0];
   const duration = Math.max(0, Math.round(journey.arriveMins - journey.departMins));
 
-  // Підпис під часом: відлік від поточного часу (не від часу пошуку) і лише для сьогодні
-  let timeLabel = 'відправлення';
+  // Підпис під часом: сьогодні — відлік від поточного часу (не від часу пошуку), інший день — який це день
+  let timeLabel = dayTag || 'відправлення';
   let timeLabelMod = '';
-  if (nextDay) {
-    timeLabel = 'наступного дня';
-    timeLabelMod = 'lt-journey-time-label--wrapped';
-  } else if (nowMins != null) {
+  if (nowMins != null) {
     const delta = Math.round(journey.departMins - nowMins);
     if (delta >= 0) {
       timeLabel = `через ${formatWait(delta)}`;
@@ -97,7 +94,7 @@ function JourneyCard({ journey, open, onToggle, panelId, timetable, nowMins, nex
     `${duration} хвилин`,
     journey.transfers > 0 ? transfersLabel(journey.transfers) : '',
     walkSummary,
-    timeLabel !== 'відправлення' ? timeLabel : '',
+    timeLabel,
     laterLabel ? `далі ${laterLabel}` : '',
   ]
     .filter(Boolean)

@@ -7,7 +7,7 @@ import { Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { act } from 'react';
-import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
+import { fireEvent, renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { server } from '@/test/msw/server';
 import { TEST_API_URL } from '@/test/msw/handlers';
 import { invalidateTransportDatasetCache } from './dataset/useTransportDataset';
@@ -290,7 +290,9 @@ describe('LocalTransportPage planner: transfers', () => {
     // 01.03.26 — неділя: сьогодні рейсів немає, наступний день (пн) їздить
     renderPlanner('/transport/st_a/st_b?d=01.03.26&h=08%3A00');
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
-    expect(screen.getByText(/перші поїздки наступного дня/)).toBeInTheDocument();
+    expect(screen.getByText('Цього дня рейсів немає — ось перші наступного дня')).toHaveAttribute('role', 'status');
+    // заголовок називає день, поїздки якого на екрані
+    expect(screen.getByRole('heading', { level: 2, name: /Понеділок, 2 березня/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Маршрут №2 до Лікарня/ })).toHaveTextContent('08:30');
   });
 
@@ -299,7 +301,8 @@ describe('LocalTransportPage planner: transfers', () => {
     server.use(http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(weekdaysOnly)));
     renderPlanner('/transport/st_a/st_b?d=02.03.26&h=08%3A00'); // понеділок
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
-    expect(screen.queryByText(/перші поїздки наступного дня/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/наступного дня/)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /Понеділок, 2 березня/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Маршрут №2 до Лікарня/ })).toHaveTextContent('08:30');
   });
 });
@@ -357,33 +360,54 @@ describe('LocalTransportPage planner: URL follows the form', () => {
 });
 
 describe('LocalTransportPage planner: date and time', () => {
-  it('the date field is a native date input bound to d=DD.MM.YY (behind the «16.09.26 о 09:12» chip)', async () => {
-    const user = userEvent.setup();
+  it('the date is a native date input bound to d=DD.MM.YY, always in the form', async () => {
     await openPair();
-    expect(screen.queryByLabelText('Дата')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '16.09.26 о 09:12' }));
     const date = screen.getByLabelText('Дата') as HTMLInputElement;
     expect(date.type).toBe('date');
     expect(date.value).toBe('2026-09-16');
+    expect((screen.getByLabelText('Час') as HTMLInputElement).value).toBe('09:12');
     expect(screen.queryByText(/Формат: ДД\.ММ\.РР/)).not.toBeInTheDocument();
   });
 
-  // Дата в URL навмисно далеко від сьогодні, щоб чіпи не були натиснуті від початку.
+  // Дата в URL навмисно далеко від сьогодні, щоб «Сьогодні» / «Завтра» не були вибрані від початку.
   const FAR_URL = '/transport/st_a/st_b?d=01.03.26&h=09%3A12';
 
-  it('«Завтра» sets tomorrow and the URL follows', async () => {
+  it('«Завтра» sets tomorrow, the URL follows and the heading names the day', async () => {
     const user = userEvent.setup();
     renderPlanner(FAR_URL);
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
-    expect(screen.getByRole('button', { name: '01.03.26 о 09:12' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: /Неділя, 1 березня/ })).toBeInTheDocument();
     const tomorrow = tomorrowDateUrl();
     const chip = screen.getByRole('button', { name: 'Завтра' });
     expect(chip).toHaveAttribute('aria-pressed', 'false');
     await user.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(location()).toBe(`/transport/st_a/st_b?d=${tomorrow}&h=09%3A12`), { timeout: 3000 });
-    await user.click(screen.getByRole('button', { name: 'Завтра о 09:12' }));
+    // вибір дня — лише день: час скидається на «від першого рейсу»
+    await waitFor(() => expect(location()).toBe(`/transport/st_a/st_b?d=${tomorrow}&h=00%3A00`), { timeout: 3000 });
     expect((screen.getByLabelText('Дата') as HTMLInputElement).value).toBe(dateUrlToIso(tomorrow));
+    expect(screen.getByRole('heading', { level: 2, name: /Завтра/ })).toBeInTheDocument();
+  });
+
+  it('«Завтра» from «now» shows the whole day from its first trip, not «tomorrow at the current time»', async () => {
+    const user = userEvent.setup();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-16T19:40:00Z')); // 22:40 за Києвом: після 22:40 рейсів немає ні сьогодні, ні завтра
+    try {
+      renderPlanner('/transport/st_a/st_b');
+      await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
+      expect(screen.getByRole('button', { name: 'Зараз' })).toHaveAttribute('aria-pressed', 'true');
+      await user.click(screen.getByRole('button', { name: 'Завтра' }));
+      await waitFor(() => expect(location()).toBe(`/transport/st_a/st_b?d=${tomorrowDateUrl()}&h=00%3A00`), { timeout: 3000 });
+      expect(screen.getByRole('button', { name: 'Зараз' })).toHaveAttribute('aria-pressed', 'false');
+      const card = screen.getByRole('button', { name: /Маршрут №2 до Лікарня/ });
+      expect(card).toHaveTextContent('08:30');
+      expect(card).toHaveTextContent('завтра');
+      // це справді рейси вибраного дня — без пояснень і без «Показати раніші»
+      expect(screen.queryByText(/рейсів (уже )?немає/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Показати раніші' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('«Зараз» resets to today and the current time', async () => {
@@ -394,27 +418,25 @@ describe('LocalTransportPage planner: date and time', () => {
     expect(chip).toHaveAttribute('aria-pressed', 'false');
     await user.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Сьогодні' })).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(location()).toContain(`/transport/st_a/st_b?d=${todayDateUrl()}&h=`), { timeout: 3000 });
-    await user.click(screen.getByRole('button', { name: /^Сьогодні о \d{2}:\d{2}$/ }));
     const time = screen.getByLabelText('Час') as HTMLInputElement;
     expect(time.value).toMatch(/^\d{2}:\d{2}$/);
   });
 
-  it('the «date о time» chip toggles the native fields; «Зараз» / «Завтра» are always in the row', async () => {
-    const user = userEvent.setup();
+  it('the day row and the time field are always in the form; a new time applies at once', async () => {
+    server.use(http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(sortedDataset)));
     renderPlanner(FAR_URL);
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
     const row = screen.getByRole('group', { name: 'Дата і час' });
-    expect(within(row).getByRole('button', { name: 'Зараз' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Сьогодні' })).toBeInTheDocument();
     expect(within(row).getByRole('button', { name: 'Завтра' })).toBeInTheDocument();
-    const toggle = within(row).getByRole('button', { name: '01.03.26 о 09:12' });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByLabelText('Час')).not.toBeInTheDocument();
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByLabelText('Час')).toBeInTheDocument();
-    await user.click(toggle);
-    expect(screen.queryByLabelText('Час')).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Зараз' })).toBeInTheDocument();
+    // після 09:12 лишилось два рейси; час у полі 08:00 → видно й ранкові, без жодної кнопки «Знайти»
+    expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['09:40', '10:55']);
+    fireEvent.change(within(row).getByLabelText('Час'), { target: { value: '08:00' } });
+    expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:10', '08:30', '09:40', '10:55']);
+    await waitFor(() => expect(location()).toBe('/transport/st_a/st_b?d=01.03.26&h=08%3A00'), { timeout: 3000 });
     // Кнопки «Знайти» немає — видача жива
     expect(screen.queryByRole('button', { name: 'Знайти' })).toBeNull();
   });
@@ -429,7 +451,7 @@ describe('LocalTransportPage planner: result card', () => {
     expect(card).toHaveTextContent('08:30 → 08:34 · 4 хв'); // сегмент Базар → Вокзал = 240 с
     expect(card).toHaveTextContent('→ Лікарня');
     expect(card.textContent).not.toMatch(/лінія|перевірено/);
-    expect(card).toHaveTextContent('відправлення'); // дата не сьогодні → без відліку
+    expect(card).toHaveTextContent('нд, 1 бер.'); // дата не сьогодні → без відліку, під часом — який це день
     expect(card.getAttribute('aria-label')).toContain('прибуття 08:34');
     expect(card.getAttribute('aria-label')).toContain('4 хвилин');
   });
@@ -448,15 +470,36 @@ describe('LocalTransportPage planner: result card', () => {
     expect(cards[3]).not.toHaveTextContent('далі');
   });
 
-  it('after the last trip of the day the first trips of the next day are shown with one note, not a label on every card', async () => {
+  it('today after the last trip: the first trips of tomorrow, a note and a heading that says «Завтра»', async () => {
+    server.use(http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(sortedDataset)));
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-16T05:18:00Z')); // 16.09.26 — сьогодні
+    try {
+      renderPlanner('/transport/st_a/st_b?d=16.09.26&h=23%3A50');
+      await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
+      expect(screen.getByText('Сьогодні рейсів уже немає — ось перші завтрашні')).toHaveAttribute('role', 'status');
+      expect(screen.getByRole('heading', { level: 2, name: /Завтра.*четвер, 17 вересня/ })).toBeInTheDocument();
+      const card = screen.getByRole('button', { name: /^Маршрут №2 до Лікарня, відправлення 08:30/ });
+      expect(card).toHaveTextContent('завтра');
+      expect(card).not.toHaveTextContent('через');
+      expect(card).toHaveTextContent('далі 09:40 · 10:55');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('another day after its last trip: the last trips of that same day, not a silent jump to the day after', async () => {
+    const user = userEvent.setup();
     server.use(http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(sortedDataset)));
     renderPlanner('/transport/st_a/st_b?d=01.03.26&h=23%3A50');
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
-    expect(screen.getByText(/Сьогодні рейсів пізніше немає · перші поїздки наступного дня/)).toHaveAttribute('role', 'status');
-    const card = screen.getByRole('button', { name: /^Маршрут №2 до Лікарня, відправлення 08:30/ });
-    expect(card).toHaveTextContent('наступного дня');
-    expect(card).toHaveTextContent('далі 09:40 · 10:55');
-    expect(card).not.toHaveTextContent('завтра');
+    expect(screen.getByText('Після 23:50 рейсів цього дня вже немає — ось останні')).toHaveAttribute('role', 'status');
+    expect(screen.getByRole('heading', { level: 2, name: /Неділя, 1 березня/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:30', '09:40', '10:55']);
+    await user.click(screen.getByRole('button', { name: 'Показати раніші' }));
+    expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:10', '08:30', '09:40', '10:55']);
+    // пояснення лишається: після 23:50 рейсів цього дня так і немає
+    expect(screen.getByText('Після 23:50 рейсів цього дня вже немає — ось останні')).toBeInTheDocument();
   });
 
   it('when only one trip is left today it is shown alone, without «далі»', async () => {
@@ -466,7 +509,7 @@ describe('LocalTransportPage planner: result card', () => {
     const card = screen.getByRole('button', { name: /^Маршрут №2/ });
     expect(card).toHaveTextContent('10:55');
     expect(card).not.toHaveTextContent('далі');
-    expect(screen.queryByText(/перші поїздки наступного дня/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/рейсів (уже )?немає/)).not.toBeInTheDocument();
   });
 
   it('earlier and later trips are behind «Показати раніші» / «Показати пізніші»', async () => {
@@ -505,8 +548,8 @@ describe('LocalTransportPage planner: arrive by', () => {
     const user = userEvent.setup();
     renderPlanner('/transport/st_a/st_b?d=01.03.26&h=09%3A00&a=1');
     await screen.findByText(/Маршрути: Базар → Вокзал/, {}, { timeout: 5000 });
-    expect(screen.getByRole('button', { name: 'Прибути до' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: '01.03.26 до 09:00' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Прибуття' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Виїзд' })).toHaveAttribute('aria-pressed', 'false');
     // встигають до 09:00: №3 08:10 → 08:15 і №2 08:30 → 08:34; 09:40 і 10:55 — пізніше
     expect(screen.getAllByRole('button', { name: /^Маршрут №/ }).map((c) => c.textContent?.slice(0, 5))).toEqual(['08:10', '08:30']);
     expect(screen.queryByRole('button', { name: 'Показати раніші' })).not.toBeInTheDocument();
@@ -517,12 +560,12 @@ describe('LocalTransportPage planner: arrive by', () => {
   it('the chip toggles the mode and the URL follows with a=1', async () => {
     const user = userEvent.setup();
     await openPair();
-    const chip = screen.getByRole('button', { name: 'Прибути до' });
+    const chip = screen.getByRole('button', { name: 'Прибуття' });
     expect(chip).toHaveAttribute('aria-pressed', 'false');
     await user.click(chip);
     expect(chip).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(location()).toBe('/transport/st_a/st_b?d=16.09.26&h=09%3A12&a=1'), { timeout: 3000 });
-    await user.click(chip);
+    await user.click(screen.getByRole('button', { name: 'Виїзд' }));
     await waitFor(() => expect(location()).toBe(PAIR_URL), { timeout: 3000 });
   });
 

@@ -18,10 +18,10 @@ definitions → Create custom dimension, scope «Event», parameter `transport_c
 | `transport_search` | планер: пара «Звідки → Куди» визначилась (поле, URL, карта, вузол, ⇅) | `from`, `to` — id зупинки або `geo` / `point` (координати не йдуть), `direct_routes` (скільки ліній возить без пересадки), `journeys` (скільки поїздок за день), `best_transfers` (мінімум пересадок, `-1` — поїздок немає) |
 | `transport_no_route` | та сама пара без жодної поїздки (ні прямої, ні з пересадкою) | `from`, `to` (як у `transport_search`) |
 | `transport_swap` | ⇅ у формі планера / на смужці карти | `source: form \| map` |
-| `transport_date_chip` | чіпи дати: «Зараз», «Завтра», розгортання «DD.MM.YY о HH:MM» | `chip: now \| tomorrow \| custom`, `page: planner \| route \| board` |
+| `transport_date_chip` | блок «Коли»: «Зараз», сегменти «Сьогодні» / «Завтра», дата з календаря (сегмент «Дата»; `custom` — раз на одне відкриття поля, а не на кожну зміну дня в ньому) | `chip: now \| today \| tomorrow \| custom`, `page: planner \| route \| board` |
 | `transport_journey_open` | розгорнуто картку поїздки у видачі планера (`journey/JourneyResults.tsx`) | `transfers`, `legs` |
 | `transport_journey_leg_click` | «Розклад маршруту №…» у розгорнутій картці поїздки | `route_id` |
-| `transport_arrive_by` | чіп «Прибути до» (час пошуку — прибуття) | `on` |
+| `transport_arrive_by` | перемикач «Виїзд» / «Прибуття» (час пошуку — прибуття) | `on` |
 | `transport_point_pick` | точка замість зупинки: «Звідси — моє місцезнаходження» після геолокації або клік по карті | `slot: from \| to`, `source: geo \| map` |
 | `transport_geo` | результат геолокації («Поруч зі мною») | `result: ok \| denied \| error \| unsupported`, `page` |
 | `transport_nearest_pick` | вибір зупинки зі списку найближчих (планер → «Звідки», табло → відкрити табло) | `page`, `stop`, `distance_m` |
