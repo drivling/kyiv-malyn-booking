@@ -14,6 +14,7 @@ import { API_BASE } from './api-base.mjs';
 import { PUBLISHER_ORG, setCanonical, setOg, stripRobots } from './html-head.mjs';
 import { ogImageForPath, ogImageUrl } from './og-images.mjs';
 import { publishableRouteIds } from './prerender-spa.mjs';
+import { parseStopArticleSource } from './stop-article-source.mjs';
 import { relatedPagesForStop } from './stop-related-pages.mjs';
 import { copyCityOfSite, MALYN_COPY_CITY, stopArticleDescription, stopFallbackDescription, stopHubFaq, stopPageTitle, stopRoutesFaq } from './stop-page-copy.mjs';
 import { siteTreeDir } from './serve-dist-rules.mjs';
@@ -235,32 +236,9 @@ function loadStopArticles() {
   if (!fs.existsSync(dir)) return map;
   for (const f of fs.readdirSync(dir)) {
     if (!/^st_\d+\.ts$/.test(f)) continue;
-    const text = fs.readFileSync(path.join(dir, f), 'utf8');
     const id = f.replace(/\.ts$/, '');
-    const nameM = text.match(/name:\s*['"]([^'"]+)['"]/);
-    const placeM = text.match(/place:\s*`([\s\S]*?)`/) || text.match(/place:\s*['"]([^'"]+)['"]/);
-    const leadM = text.match(/lead:\s*`([\s\S]*?)`/) || text.match(/lead:\s*['"]([^'"]+)['"]/);
-    const routesM = text.match(/routeIds:\s*\[([^\]]*)\]/);
-    const coordsM = text.match(/coords:\s*\[([^\]]+)\]/);
-    const routeIds = routesM
-      ? routesM[1]
-          .split(',')
-          .map((s) => s.replace(/['"\s]/g, ''))
-          .filter(Boolean)
-      : [];
-    let coords = null;
-    if (coordsM) {
-      const parts = coordsM[1].split(',').map((s) => Number(s.trim()));
-      if (parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
-        coords = [parts[0], parts[1]];
-      }
-    }
-    const name = nameM?.[1] || id;
-    const place = placeM?.[1]?.replace(/\s+/g, ' ').trim();
-    const lead = leadM?.[1]?.replace(/\s+/g, ' ').trim();
-    if (place || lead) {
-      map.set(id, { name, place, lead, routeIds, coords });
-    }
+    const article = parseStopArticleSource(fs.readFileSync(path.join(dir, f), 'utf8'), id);
+    if (article) map.set(id, article);
   }
   return map;
 }
