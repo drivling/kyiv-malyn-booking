@@ -151,6 +151,7 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     await boardReady();
     expect(screen.queryByRole('button', { name: /Я їду цим/ })).toBeNull();
     expect(screen.queryByText('Сідаєте в інший автобус?')).toBeNull();
+    expect(screen.queryByText('Сідаєте в автобус?')).toBeNull();
     expect(configCalls).toHaveLength(0);
   });
 
@@ -164,11 +165,35 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(within(near).getByRole('button', { name: /Я їду цим/ })).toBeInTheDocument();
     const later = screen.getByRole('link', { name: /відправлення 09:00/ }).closest('li') as HTMLElement;
     expect(within(later).queryByRole('button', { name: /Я їду цим/ })).toBeNull();
-    expect(screen.getByText('Сідаєте в інший автобус?')).toBeInTheDocument();
+    // кнопка на картці є — блок «інший автобус» під усіма картками, не серед них
+    const other = screen.getByText('Сідаєте в інший автобус?');
+    expect(other.closest('.lt-board-cards')).toBeNull();
+    expect(screen.queryByText('Сідаєте в автобус?')).toBeNull();
     expect(configCalls).toHaveLength(1);
     expect(configCalls[0].searchParams.get('clientId')).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     // Малин — типове місто: параметра city немає
     expect(configCalls[0].searchParams.has('city')).toBe(false);
+  });
+
+  it('до найближчого рейсу ще далеко (кнопки нема на жодній картці): блок «Маячка» — серед карток і каже, коли зʼявиться кнопка', async () => {
+    localStorage.setItem('board-promo:v1', JSON.stringify({ phone: 'left' }));
+    const user = userEvent.setup();
+    // табло з 08:45: лишається рейс о 09:00, а «зараз» 08:25 — до нього 35 хв
+    renderBoard('/transport/stop/st_a?h=08%3A45');
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Зупинка «Базар»'), { timeout: 5000 });
+    const card = (await screen.findByRole('link', { name: /відправлення 09:00/ })).closest('li') as HTMLElement;
+    const title = await screen.findByText('Сідаєте в автобус?');
+    expect(screen.queryByRole('button', { name: /Я їду цим/ })).toBeNull();
+    const block = title.closest('li') as HTMLElement;
+    // у списку карток, одразу під найближчими рейсами
+    expect(block.parentElement).toHaveClass('lt-board-cards');
+    expect(card.nextElementSibling).toBe(block);
+    expect(block).toHaveTextContent('Маячок');
+    expect(block).toHaveTextContent('Кнопка «Я їду цим» зʼявиться на картці рейсу за 10 хв до відправлення');
+    expect(screen.queryByText('Сідаєте в інший автобус?')).toBeNull();
+    // маршрут звідси так само відкриває згоду на поїздку
+    await user.click(within(block).getByRole('button', { name: 'Я їду маршрутом 2' }));
+    expect(await screen.findByRole('dialog', { name: 'Поїздка з Маячком' })).toBeInTheDocument();
   });
 
   it('екран поїздки закрили — табло питає сервер знову: наступна згода бачить свіжий ліміт доби', async () => {

@@ -925,7 +925,8 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   read of `TransportVehiclePosition`. Never log request bodies of the ride endpoints (coordinates).
   The page (phase 2б, `frontend/src/pages/LocalTransportPage/ride/`): on the stop board a card of today within −15…+10 min
   of its time gets «Я їду цим» and under the cards «Сідаєте в інший автобус?» lists the stop's routes (a ride without
-  `tripId`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`); both are drawn like the ride screen (`RideEntry.css`:
+  `tripId`; while no card has the button yet it stands after the third card, in the promo slot's place, as «Сідаєте в
+  автобус?» and says when the button appears — `rideOtherSlotIndex`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`); both are drawn like the ride screen (`RideEntry.css`:
   the button is a tear-off stub of the card with notches and a beacon, the routes are bus-window signs). Only a browser the server allows sees them, and an
   ordinary visitor never asks: `rideAccess.ts` calls `GET /transport/rides/config` only with a local hint (phone left —
   `hasLeftPhone()` in `promo/boardPromo.ts`, an admin token, a stored ride, or `?ride=1` on the board address, remembered
