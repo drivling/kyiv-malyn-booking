@@ -230,7 +230,8 @@ describe('parsers', () => {
       moderationNote: null,
       moderationProtected: [{ tgUserId: '7', name: 'Ирада', role: '' }],
     });
-    expect(() => parseChatPatch({ moderationMode: 'live' })).toThrow(/moderationMode/);
+    expect(parseChatPatch({ moderationMode: 'live' })).toEqual({ moderationMode: 'live' });
+    expect(() => parseChatPatch({ moderationMode: 'auto' })).toThrow(/moderationMode/);
     expect(() => parseChatPatch({ moderationProtected: 'Ирада' })).toThrow(/список/);
     expect(() => parseChatPatch({ moderationProtected: [{ tgUserId: '1', name: '' }] })).toThrow(/name/);
     // з бази — погані записи пропускаються мовчки

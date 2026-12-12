@@ -324,8 +324,13 @@ describe('/admin/dzhura', () => {
     // особистий чат і група обідів — ні
     await request(a).patch('/admin/dzhura/chats/3').set(auth).send({ moderationMode: 'drafts' }).expect(400);
     await request(a).patch('/admin/dzhura/chats/1').set(auth).send({ moderationMode: 'drafts' }).expect(400);
+    // галочка «Модерація»: Джура сама пише в групу — ті самі умови
+    const live = await request(a).patch('/admin/dzhura/chats/2').set(auth).send({ moderationMode: 'live' }).expect(200);
+    expect(live.body.moderationMode).toBe('live');
+    await request(a).patch('/admin/dzhura/chats/3').set(auth).send({ moderationMode: 'live' }).expect(400);
+    await request(a).patch('/admin/dzhura/chats/1').set(auth).send({ moderationMode: 'live' }).expect(400);
     // погані значення
-    await request(a).patch('/admin/dzhura/chats/2').set(auth).send({ moderationMode: 'live' }).expect(400);
+    await request(a).patch('/admin/dzhura/chats/2').set(auth).send({ moderationMode: 'auto' }).expect(400);
     await request(a).patch('/admin/dzhura/chats/2').set(auth).send({ moderationProtected: [{ tgUserId: 'x', name: 'A' }] }).expect(400);
     await request(a).patch('/admin/dzhura/chats/2').set(auth).send({ moderationNote: 'x'.repeat(4001) }).expect(400);
     // вимкнення читання вимикає й модерацію

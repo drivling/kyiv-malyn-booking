@@ -1,7 +1,8 @@
 /**
  * Вкладка «Джура»: список чатів і статус слухача, прапорці «Читати»/«В Обране», backfill із
  * прогресом задачі, експорт JSON (Blob + ім'я файлу з Content-Disposition), помилки;
- * «Автовідповідь» в особистих чатах: галочка, секунди, підказка і пробна відповідь.
+ * «Автовідповідь» в особистих чатах: галочка, секунди, підказка і пробна відповідь;
+ * «Модерація» в групах: галочка = Джура сама пише в групу.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
@@ -256,6 +257,38 @@ describe('DzhuraTab', () => {
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ id: '3', body: { captureEnabled: true } });
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'В Обране: Друга група' })).toBeEnabled());
+  });
+
+  it('модерація: галочка в групах (не в групі обідів), чернетки підписані, PATCH live / off', async () => {
+    const drafts: DzhuraChatRow = { ...adminChat, moderationMode: 'drafts' };
+    useDefaultHandlers([lunchChat, drafts, idleChat]);
+    const patches: Array<{ id: string; body: unknown }> = [];
+    let current = { ...drafts };
+    server.use(
+      http.patch(`${API}/chats/:id`, async ({ params, request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        patches.push({ id: String(params.id), body });
+        current = { ...current, ...body };
+        return HttpResponse.json(current);
+      }),
+    );
+    const user = userEvent.setup();
+    render(<DzhuraTab pollIntervalMs={10} />);
+    await screen.findByText('Admin');
+
+    expect(screen.queryByRole('checkbox', { name: 'Модерація: Обіди' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Модерація: Друга група' })).toBeDisabled();
+    const box = screen.getByRole('checkbox', { name: 'Модерація: Admin' });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText('чернетки')).toBeInTheDocument();
+
+    await user.click(box);
+    await waitFor(() => expect(patches).toEqual([{ id: '2', body: { moderationMode: 'live' } }]));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Модерація: Admin' })).toBeChecked());
+
+    await user.click(screen.getByRole('checkbox', { name: 'Модерація: Admin' }));
+    await waitFor(() => expect(patches[1]).toEqual({ id: '2', body: { moderationMode: 'off' } }));
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Модерація: Admin' })).not.toBeChecked());
   });
 
   it('автовідповідь: галочка й секунди лише в особистих чатах, PATCH на галочку і на вихід із поля', async () => {

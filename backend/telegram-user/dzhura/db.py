@@ -495,12 +495,12 @@ class DzhuraDB:
         return row is not None
 
     async def moderation_last_draft(self, chat_id: int) -> Optional[datetime]:
-        """Коли Джура востаннє втрутилась у цей чат (чернетка чи опубліковане)."""
+        """Коли Джура востаннє втрутилась у цей чат (чернетка, опубліковане чи сповіщення про серйозне)."""
         async with self.pool.acquire() as conn:
             return await conn.fetchval(
                 """
                 SELECT MAX("createdAt") FROM "DzhuraModeration"
-                WHERE "chatId" = $1 AND kind IN ('draft', 'posted')
+                WHERE "chatId" = $1 AND kind IN ('draft', 'posted', 'alert')
                 """,
                 int(chat_id),
             )
@@ -515,6 +515,46 @@ class DzhuraDB:
                 int(chat_id),
             )
 
+    async def moderation_recent_warnings(self, chat_id: int, limit: int = 6) -> list[tuple[datetime, str]]:
+        """Останні попередження за флуд у цьому чаті, новіші першими: (коли, текст) — для речення про квитанції."""
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT "createdAt", warning FROM "DzhuraModeration"
+                WHERE "chatId" = $1 AND kind IN ('draft', 'posted') AND COALESCE(warning, '') <> ''
+                ORDER BY "createdAt" DESC
+                LIMIT $2
+                """,
+                int(chat_id),
+                int(limit),
+            )
+        return [(r["createdAt"], r["warning"]) for r in rows]
+
+    async def moderation_posted_since(self, chat_id: int, since: datetime) -> int:
+        """Скільки разів Джура сама написала в цей чат з моменту since."""
+        async with self.pool.acquire() as conn:
+            return int(
+                await conn.fetchval(
+                    """
+                    SELECT COUNT(*) FROM "DzhuraModeration"
+                    WHERE "chatId" = $1 AND kind = 'posted' AND "createdAt" >= $2
+                    """,
+                    int(chat_id),
+                    naive_utc(since),
+                )
+                or 0
+            )
+
+    async def set_moderation_outcome(self, moderation_id: int, kind: str, reason: str) -> None:
+        """Після спроби надіслати: posted лишається, або failed з причиною."""
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                'UPDATE "DzhuraModeration" SET kind = $2, reason = $3 WHERE id = $1',
+                int(moderation_id),
+                kind,
+                (reason or "")[:2000],
+            )
+
     async def insert_moderation(
         self,
         chat_id: int,
@@ -527,8 +567,8 @@ class DzhuraDB:
         warning: Optional[str] = None,
         model: Optional[str] = None,
         window_to_tg_message_id: Optional[int] = None,
-    ) -> bool:
-        """Рядок журналу модерації; False — на це повідомлення вже була чернетка (унікальний індекс)."""
+    ) -> Optional[int]:
+        """Рядок журналу модерації (id); None — на це повідомлення вже був запис (унікальний індекс)."""
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
@@ -548,7 +588,7 @@ class DzhuraDB:
                 model,
                 window_to_tg_message_id,
             )
-        return row is not None
+        return int(row["id"]) if row is not None else None
 
     async def mark_auto_reply(self, chat_id: int, tg_message_id: int) -> None:
         async with self.pool.acquire() as conn:

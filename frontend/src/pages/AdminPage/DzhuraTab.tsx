@@ -619,8 +619,30 @@ export const DzhuraTab: React.FC<Props> = ({ pollIntervalMs = DEFAULT_POLL_MS })
                               />
                               <span className="dzhura-muted">с</span>
                             </div>
+                          ) : !chat.isLunchGroup ? (
+                            <div className="dzhura-auto">
+                              <label
+                                className="dzhura-check"
+                                title={
+                                  !chat.captureEnabled
+                                    ? 'Спершу ввімкніть «Читати»'
+                                    : 'Модерація: Джура сама пише в групу від вашого імені — жартома тим, хто наїжджає на адміністрацію чи свариться, і попередження за флуд. Звіт — в Обране.'
+                                }
+                              >
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Модерація: ${chat.title}`}
+                                  checked={chat.moderationMode === 'live'}
+                                  disabled={!chat.captureEnabled || saving}
+                                  onChange={(e) => void toggleFlag(chat, { moderationMode: e.target.checked ? 'live' : 'off' })}
+                                />
+                              </label>
+                              <span className="dzhura-muted">
+                                {chat.moderationMode === 'drafts' ? 'чернетки' : 'модерація'}
+                              </span>
+                            </div>
                           ) : (
-                            <span className="dzhura-muted" title="Автовідповідь — лише в особистих чатах">
+                            <span className="dzhura-muted" title="Група обідів — тут Джура не модерує">
                               —
                             </span>
                           )}
