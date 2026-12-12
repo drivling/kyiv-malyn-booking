@@ -19,7 +19,7 @@ import {
   stopsCount,
   summaryText,
 } from './rideText';
-import { inRideWindow } from './useRideEntry';
+import { inRideWindow, rideOtherSlotIndex } from './useRideEntry';
 
 const stops = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => ({ id, name: id.toUpperCase() }));
 
@@ -104,6 +104,25 @@ describe('inRideWindow — на яких картках кнопка «Я їду
     expect(inRideWindow(5, 23 * 60 + 58)).toBe(true);
     expect(inRideWindow(23 * 60 + 50, 2)).toBe(true);
     expect(inRideWindow(60, 23 * 60)).toBe(false);
+  });
+});
+
+describe('rideOtherSlotIndex — де стоїть «Сідаєте в автобус?»', () => {
+  const slot = (patch: Partial<Parameters<typeof rideOtherSlotIndex>[0]>) => rideOtherSlotIndex({ anyInWindow: false, count: 12, firstUpcoming: 0, after: 3, ...patch });
+  it('кнопки «Я їду цим» ще нема на жодній картці — під найближчими рейсами, де слот акцій', () => {
+    expect(slot({})).toBe(2);
+    expect(slot({ count: 2 })).toBe(1);
+    expect(slot({ count: 1 })).toBe(0);
+  });
+  it('кнопка вже є на картці — під усіма картками, як завжди', () => {
+    expect(slot({ anyInWindow: true })).toBeNull();
+  });
+  it('«весь день»: рахуємо від найближчого рейсу, а не від ранкових', () => {
+    expect(slot({ firstUpcoming: 7 })).toBe(9);
+    expect(slot({ firstUpcoming: 11 })).toBe(11);
+    // рейсів попереду вже нема — під картками
+    expect(slot({ firstUpcoming: -1 })).toBeNull();
+    expect(slot({ count: 0 })).toBeNull();
   });
 });
 

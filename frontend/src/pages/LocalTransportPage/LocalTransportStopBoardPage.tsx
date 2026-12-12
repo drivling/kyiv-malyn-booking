@@ -61,7 +61,7 @@ import { ArrivalReportSheet } from './ArrivalReportSheet';
 import { isReportableStopId, type ArrivalTarget } from './arrivalReport';
 import { useLongPress } from './useLongPress';
 import { RideCardButton, RideOtherBus, RideScreenHost } from './ride/RideEntry';
-import { inRideWindow, useRideEntry } from './ride/useRideEntry';
+import { inRideWindow, rideOtherSlotIndex, useRideEntry } from './ride/useRideEntry';
 import type { RideTarget } from './ride/rideSession';
 import type { RideView } from '@/types';
 import { isPrerendering } from '@/utils/prerender';
@@ -568,6 +568,21 @@ const StopBoard: React.FC = () => {
     return idx >= 0 ? idx : -1;
   }, [visibleDepartures, showFullDay, referenceMins]);
 
+  /**
+   * «Маячок»: де стоїть блок «Сідаєте в автобус?». Поки жодна картка не має кнопки «Я їду цим» (до рейсу ще далеко),
+   * він під найближчими рейсами — інакше людина з доступом не бачить «Маячка» взагалі; далі — під усіма картками.
+   */
+  const ridesHere = rideEntry.allowed && travelDayOffsetDays === 0;
+  const rideOtherAfterIndex = useMemo(() => {
+    if (!ridesHere) return null;
+    return rideOtherSlotIndex({
+      anyInWindow: visibleDepartures.some((r) => inRideWindow(roundedDepartureMins(r.departureMins), kyivNowMins)),
+      count: visibleDepartures.length,
+      firstUpcoming: highlightIndex,
+      after: PROMO_AFTER_CARDS,
+    });
+  }, [ridesHere, visibleDepartures, kyivNowMins, highlightIndex]);
+
   const syncUrl = (stop: string, date: string, time: string, line = '') => {
     const params = new URLSearchParams();
     if (date) params.set('d', date.trim());
@@ -903,7 +918,7 @@ const StopBoard: React.FC = () => {
               </button>
               {extraDepartures.length ? <ul className="lt-board-cards">{extraDepartures.map(renderExtra)}</ul> : null}
               {showRiderAbout ? riderAbout : null}
-              {rideEntry.allowed && travelDayOffsetDays === 0 ? (
+              {ridesHere ? (
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
               ) : null}
               {/* рейсів на сьогодні вже нема, а людина на табло є — слот акцій і тут */}
@@ -1021,6 +1036,10 @@ const StopBoard: React.FC = () => {
                     </li>
                     {/* Слот акцій: під найближчими відправленнями, не над ними (promo/BoardPromoSlot.tsx) */}
                     {i === promoAfterIndex ? <BoardPromoSlot stopId={selectedStop} city={profile.cityCode} /> : null}
+                    {/* «Маячок», поки кнопки нема на жодній картці: під найближчими рейсами, а не під усім днем */}
+                    {i === rideOtherAfterIndex ? (
+                      <RideOtherBus as="li" soon routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
+                    ) : null}
                     </React.Fragment>
                   );
                 })}
@@ -1028,7 +1047,7 @@ const StopBoard: React.FC = () => {
               </ul>
               {showVehicleAbout ? vehicleAbout : null}
               {showRiderAbout ? riderAbout : null}
-              {rideEntry.allowed && travelDayOffsetDays === 0 ? (
+              {ridesHere && rideOtherAfterIndex === null ? (
                 <RideOtherBus routeIds={lineIdsAtStop} onPick={(routeId) => rideEntry.start({ routeId, stopId: selectedStop }, 'other')} />
               ) : null}
               {rideEntry.note ? <p className="lt-ride-note">{rideEntry.note}</p> : null}

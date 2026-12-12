@@ -136,6 +136,23 @@
     #fbfdfd;
   box-shadow: 0 2px 12px rgba(5, 71, 82, 0.06);
 }
+/* серед карток (під найближчими рейсами): відступ між картками дає список, а поля картки список обнуляє
+   (`.lt-board-cards > li`) — повертаємо їх */
+.lt-board-cards > li.lt-ride-other {
+  margin-top: 0;
+  padding: 12px 14px 14px;
+}
+/* «Сідаєте в автобус?» з маячком і підписом «Маячок» — як на корінці «Я їду цим» */
+.lt-ride-other__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.lt-ride-other__head .lt-ride-other__title {
+  flex: 1;
+  min-width: 0;
+}
 .lt-ride-other__title {
   margin: 0;
   font-size: var(--lt-fs-md, 1rem);

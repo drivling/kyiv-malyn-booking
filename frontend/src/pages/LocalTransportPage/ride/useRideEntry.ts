@@ -23,6 +23,18 @@ export function inRideWindow(departureMins: number, nowMins: number): boolean {
   return delta >= -RIDE_WINDOW_AFTER_MIN && delta <= RIDE_WINDOW_BEFORE_MIN;
 }
 
+/**
+ * Де стоїть блок «Сідаєте в автобус?» у списку карток. Поки жоден рейс не у вікні кнопки, «Маячка» на табло не видно
+ * взагалі (кнопки ще нема), тож блок стає під найближчими рейсами — туди ж, де слот акцій, після картки з цим індексом.
+ * `null` — під усіма картками, як завжди: кнопка вже є на картці (`anyInWindow`) або найближчих рейсів нема.
+ *
+ * `firstUpcoming` — індекс найближчого рейсу в списку (0 у режимі «з часу», далі — у режимі «весь день»; −1 — нема).
+ */
+export function rideOtherSlotIndex(opts: { anyInWindow: boolean; count: number; firstUpcoming: number; after: number }): number | null {
+  if (opts.anyInWindow || opts.count <= 0 || opts.firstUpcoming < 0) return null;
+  return Math.min(opts.firstUpcoming + opts.after, opts.count) - 1;
+}
+
 export interface RideEntry {
   /** сервер дозволив поїздки цьому браузеру — показуємо кнопки */
   allowed: boolean;
