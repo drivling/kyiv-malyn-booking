@@ -52,7 +52,8 @@ exports.DZHURA_AUTOREPLY_DELAY_MIN_SEC = 5;
 exports.DZHURA_AUTOREPLY_DELAY_MAX_SEC = 3600;
 exports.DZHURA_AUTOREPLY_NOTE_MAX_LEN = 2000;
 /** «Модерація» груп: режими, довжина підказки, скільки людей в адміністрації */
-exports.DZHURA_MODERATION_MODES = ['off', 'drafts'];
+/** off — нічого; drafts — чернетки в «Обране»; live — Джура сама пише в групу (галочка «Модерація» в адмінці). */
+exports.DZHURA_MODERATION_MODES = ['off', 'drafts', 'live'];
 exports.DZHURA_MODERATION_NOTE_MAX_LEN = 4000;
 exports.DZHURA_MODERATION_PROTECTED_MAX = 20;
 class DzhuraHttpError extends Error {
@@ -429,7 +430,7 @@ async function updateChatFlags(prisma, chatId, patch) {
         data.autoReplyDelaySec = patch.autoReplyDelaySec;
     if (patch.autoReplyNote !== undefined)
         data.autoReplyNote = patch.autoReplyNote;
-    if (patch.moderationMode === 'drafts' && (existing.isLunchGroup || !exports.DZHURA_GROUP_KINDS.includes(existing.kind))) {
+    if (patch.moderationMode !== undefined && patch.moderationMode !== 'off' && (existing.isLunchGroup || !exports.DZHURA_GROUP_KINDS.includes(existing.kind))) {
         throw new DzhuraHttpError(400, 'Модерація — лише для звичайних груп (не група обідів і не особисті)');
     }
     if (patch.moderationMode !== undefined)
@@ -442,7 +443,7 @@ async function updateChatFlags(prisma, chatId, patch) {
     // Без читання нема куди дублювати і нема з чого відповідати (контекст і стиль беруться зі збереженого).
     const nextCapture = patch.captureEnabled ?? existing.captureEnabled;
     if (!nextCapture) {
-        if (patch.autoReplyEnabled === true || patch.moderationMode === 'drafts') {
+        if (patch.autoReplyEnabled === true || (patch.moderationMode !== undefined && patch.moderationMode !== 'off')) {
             throw new DzhuraHttpError(400, 'Спершу ввімкніть «Читати»');
         }
         data.relayToSaved = false;

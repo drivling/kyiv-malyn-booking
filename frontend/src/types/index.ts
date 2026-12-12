@@ -962,7 +962,8 @@ export interface DzhuraChatPatch {
   moderationProtected?: DzhuraProtectedPerson[];
 }
 
-export type DzhuraModerationMode = 'off' | 'drafts';
+/** off — нічого; drafts — чернетки в «Обране»; live — Джура сама пише в групу. */
+export type DzhuraModerationMode = 'off' | 'drafts' | 'live';
 
 /** Адміністрація чату для модерації Джури: її не модеруємо */
 export interface DzhuraProtectedPerson {

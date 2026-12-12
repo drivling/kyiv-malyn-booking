@@ -11,8 +11,10 @@
   * ніколи не викликати SetTypingRequest / UpdateStatusRequest;
   * жодного send_message у watched-чат — єдиний вихід у Telegram: LunchOutboundMessage
     (target='saved' → «Обране» власника).
-Єдиний виняток з усіх трьох — автовідповідь (`responder.py`): особистий чат, де власник сам поставив
+Виняток з усіх трьох — автовідповідь (`responder.py`): особистий чат, де власник сам поставив
 галочку «Автовідповідь». Тут вона лише отримує подію про нове повідомлення.
+Виняток з третьої — модерація групи (`moderator.py`) з галочкою «Модерація» (`moderationMode = 'live'`): натяк і
+попередження за флуд від імені власника. Разові задачі `post_items` / `import_history` (`restore.py`) — теж.
 """
 
 from __future__ import annotations

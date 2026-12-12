@@ -25,6 +25,7 @@ from dzhura.moderation import (  # noqa: E402
     parse_plan,
     parse_protected,
     quiet_hours,
+    receipts_plan,
 )
 from dzhura.moderator import Moderator  # noqa: E402
 
@@ -249,8 +250,13 @@ class FakeDB:
         self.log = []
         self.saved = []
         self.person_done = set()
+        self.person_since = []
         self.last_warning = None
         self.last_draft = None
+        self.warnings = []
+        self.posted_today = 0
+        self.outcomes = []
+        self.marked = []
 
     async def moderation_rows(self, chat_id, until, limit, hours):
         u = until.replace(tzinfo=None) if until.tzinfo else until
@@ -263,22 +269,35 @@ class FakeDB:
         return len(self.log)
 
     async def moderation_person_since(self, chat_id, uid, since):
+        self.person_since.append(since)
         return uid in self.person_done
+
+    async def moderation_recent_warnings(self, chat_id, limit=6):
+        return self.warnings[:limit]
+
+    async def moderation_posted_since(self, chat_id, since):
+        return self.posted_today
+
+    async def set_moderation_outcome(self, moderation_id, kind, reason):
+        self.outcomes.append((moderation_id, kind, reason))
+
+    async def mark_auto_reply(self, chat_id, tg_message_id):
+        self.marked.append(tg_message_id)
 
     async def moderation_last_warning(self, chat_id):
         return self.last_warning
 
     async def moderation_last_draft(self, chat_id):
-        drafts = [e for e in self.log if e[0] == "draft"]
+        drafts = [e for e in self.log if e[0] in ("draft", "posted", "alert")]
         return self.last_draft if not drafts else datetime(2099, 1, 1)
 
     async def insert_moderation(self, chat_id, kind, **kw):
         if kw.get("target_tg_message_id") is not None and any(
             e[1].get("target_tg_message_id") == kw["target_tg_message_id"] for e in self.log
         ):
-            return False
+            return None
         self.log.append((kind, kw))
-        return True
+        return len(self.log)
 
     async def enqueue_saved(self, html):
         self.saved.append(html)
@@ -379,6 +398,178 @@ def test_moderator_chat_cooldown():
         db.last_draft = T0 - timedelta(minutes=10)
         await m.tick((T0 + timedelta(minutes=83)).replace(tzinfo=timezone.utc))
         assert calls == [1]
+
+    asyncio.run(run())
+
+
+def test_receipts_plan():
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc)
+    assert receipts_plan([], now) == (True, [])
+    with_r = "⚠️ Попередження за флуд: тримаймо чат для справ. Вчасно сплачені квитанції — це світло в під'їздах."
+    without = "⚠️ Попередження за флуд: тримаймо чат для справ будинку."
+    # минуле попередження було з квитанціями — цього разу без
+    due, lines = receipts_plan([(now - timedelta(days=1), with_r)], now)
+    assert not due and lines == ["Вчасно сплачені квитанції — це світло в під'їздах."]
+    # минуле без, передостаннє з — цього разу так, і модель бачить старе формулювання
+    due, lines = receipts_plan([(now - timedelta(days=1), without), (now - timedelta(days=3), with_r)], now)
+    assert due and len(lines) == 1
+    # про квитанції не згадували 10 днів — так, навіть якщо щойно було без них... і з ними
+    due, _ = receipts_plan([(now - timedelta(days=11), with_r)], now)
+    assert due
+
+
+def test_serious_channel():
+    rows = [
+        row(1, 0, A, "42 кв, сегодня поступает заявление в полицию. Нам начали выбивать дверь!", name="Инна"),
+        row(2, 8, B, "Вам звонили, вы не открыли, это вы неадекват"),
+        row(3, 25, A, "Вы не звонили, у меня не работает звонок!", name="Инна"),
+    ]
+    related, eligible = eligible_targets(rows, PROTECTED, T0 + timedelta(minutes=40))
+    assert {r["tg_message_id"] for r in related} == {1, 2}
+    assert {r["tg_message_id"] for r in eligible} == {1, 2}
+    # одна серйозна репліка без чужої гарячої — не привід
+    related, _ = eligible_targets(rows[:1], PROTECTED, T0 + timedelta(minutes=40))
+    assert related == []
+    # нові різкі слова
+    from dzhura.moderation import CONFLICT_RE
+
+    for text in ("Уважение и совесть — не про тебя", "скандалы, дебоши и сплетни", "плітки розносите", "неадекватна"):
+        assert CONFLICT_RE.search(text), text
+
+
+def test_parse_plan_alert():
+    p = parse_plan({"action": "alert", "target_message_id": 99, "target_name": "Инна", "hint": "x", "warning": "y",
+                    "reason": "поліція й вибиті двері"}, {1})
+    assert p.alert and not p.intervene and p.target_message_id == 99 and p.hint == "" and p.warning == ""
+    assert "поліція" in p.reason
+
+
+def _cap(chat, client=None):
+    stored = []
+
+    async def store_message(c, msg, *, source, relay):
+        stored.append(msg.id)
+        return (1, True)
+
+    cap = type("Cap", (), {"watched": {chat["tg_chat_id"]: chat}, "client": client})()
+    cap.store_message = store_message
+    cap.stored = stored
+    return cap
+
+
+class FakeClient:
+    def __init__(self, fail=False):
+        self.sent = []
+        self.fail = fail
+
+    async def send_message(self, peer, text, **kw):
+        if self.fail:
+            raise RuntimeError("ChatWriteForbidden")
+        self.sent.append((peer, text, kw))
+        return type("Msg", (), {"id": 9000 + len(self.sent)})()
+
+
+async def _peer(client, tg_chat_id):
+    return f"peer:{tg_chat_id}"
+
+
+async def _nosleep(_):
+    return None
+
+
+LIVE = dict(CHAT, moderation_mode="live")
+NOW = (T0 + timedelta(minutes=56)).replace(tzinfo=timezone.utc)
+
+
+def test_moderator_live_posts():
+    async def run():
+        db = FakeDB(flood_rows())
+        client = FakeClient()
+        cap = _cap(LIVE, client)
+
+        async def fake_decide(rows, **kw):
+            return ModerationPlan("intervene", 2, "13942", "натяк", "⚠️ попередження", "тролінг + флуд")
+
+        m = Moderator(db, cap, decide_fn=fake_decide, api_key="sk-test", sleep=_nosleep, resolve_peer=_peer)
+        await m.tick(NOW)
+        assert db.log[0][0] == "posted"
+        assert [t for _, t, _ in client.sent] == ["натяк", "⚠️ попередження"]
+        assert client.sent[0][2]["reply_to"] == 2 and client.sent[0][2]["parse_mode"] is None
+        assert "reply_to" not in client.sent[1][2]
+        assert cap.stored == [9001, 9002] and db.marked == [9001, 9002]
+        assert "надіслано" in db.saved[0] and "Надіслано в групу" in db.saved[0]
+        # одній людині — не частіше ніж через день: питаємо журнал з початку вчорашньої київської доби
+        assert db.person_since[0].replace(tzinfo=None) == datetime(2026, 8, 4, 21, 0)
+
+    asyncio.run(run())
+
+
+def test_moderator_live_guards():
+    async def run():
+        async def fake_decide(rows, **kw):
+            return ModerationPlan("intervene", 2, "13942", "натяк", "⚠️", "флуд")
+
+        # поки модель думала, відповіла адміністрація — нічого не шлемо
+        db = FakeDB(flood_rows())
+        client = FakeClient()
+
+        async def slow_decide(rows, **kw):
+            db.rows.append(row(50, 55, IRADA, "Я тут, заявку подано"))
+            return await fake_decide(rows, **kw)
+
+        m = Moderator(db, _cap(LIVE, client), decide_fn=slow_decide, api_key="sk-test", sleep=_nosleep, resolve_peer=_peer)
+        await m.tick(NOW)
+        assert client.sent == [] and db.log[0][0] == "skip" and "адміністрація відповіла" in db.log[0][1]["reason"]
+
+        # ліміт дописів на добу — чернетка
+        db = FakeDB(flood_rows())
+        db.posted_today = 3
+        client = FakeClient()
+        m = Moderator(db, _cap(LIVE, client), decide_fn=fake_decide, api_key="sk-test", sleep=_nosleep, resolve_peer=_peer)
+        await m.tick(NOW)
+        assert client.sent == [] and db.log[0][0] == "draft" and "чернетка" in db.saved[0]
+
+        # DZHURA_MODERATION_LIVE=0 — чернетка
+        import os
+
+        os.environ["DZHURA_MODERATION_LIVE"] = "0"
+        try:
+            db = FakeDB(flood_rows())
+            client = FakeClient()
+            m = Moderator(db, _cap(LIVE, client), decide_fn=fake_decide, api_key="sk-test", sleep=_nosleep, resolve_peer=_peer)
+            await m.tick(NOW)
+            assert client.sent == [] and db.log[0][0] == "draft"
+        finally:
+            del os.environ["DZHURA_MODERATION_LIVE"]
+
+        # Telegram відмовив — failed у журналі, чернетка власникові
+        db = FakeDB(flood_rows())
+        m = Moderator(db, _cap(LIVE, FakeClient(fail=True)), decide_fn=fake_decide, api_key="sk-test", sleep=_nosleep,
+                      resolve_peer=_peer)
+        await m.tick(NOW)
+        assert db.log[0][0] == "posted" and db.outcomes[0][1] == "failed" and "ChatWriteForbidden" in db.outcomes[0][2]
+        assert "чернетка" in db.saved[0]
+
+    asyncio.run(run())
+
+
+def test_moderator_alert_and_receipts():
+    async def run():
+        db = FakeDB(flood_rows())
+        db.warnings = [(T0 - timedelta(days=1), "⚠️ Попередження за флуд. Вчасно сплачені квитанції — тепла зима.")]
+        client = FakeClient()
+        seen = []
+
+        async def alert_decide(rows, **kw):
+            seen.append(kw)
+            return ModerationPlan("alert", 4, "Маргарита", "", "", "погрози й поліція")
+
+        m = Moderator(db, _cap(LIVE, client), decide_fn=alert_decide, api_key="sk-test", sleep=_nosleep, resolve_peer=_peer)
+        await m.tick(NOW)
+        assert client.sent == [] and db.log[0][0] == "alert" and db.log[0][1]["target_tg_message_id"] == 4
+        assert "Серйозний конфлікт" in db.saved[0] and "погрози" in db.saved[0]
+        # минуле попередження було з квитанціями — цього разу модель їх не додає
+        assert seen[0]["receipts_due"] is False and seen[0]["receipts_recent"] == ["Вчасно сплачені квитанції — тепла зима."]
 
     asyncio.run(run())
 

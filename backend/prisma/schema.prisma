@@ -1355,7 +1355,7 @@ model DzhuraModeration {
   id                  Int        @id @default(autoincrement())
   chatId              Int
   createdAt           DateTime   @default(now())
-  /// draft — чернетка в «Обране» (у групу нічого); posted — опубліковано (пізніше); skip — модель / ліміт промовчали
+  /// draft — чернетка в «Обране»; posted — Джура написала в групу (live); failed — Telegram відмовив; alert — серйозне, лише «Обране»; skip — мовчання
   kind                String
   targetTgMessageId   BigInt?
   targetTgUserId      BigInt?
