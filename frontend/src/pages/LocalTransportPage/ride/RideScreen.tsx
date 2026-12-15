@@ -11,6 +11,8 @@ import { routeColorStyle } from '../routeColors';
 import { RIDE_SESSION_KEY, createRideStore, newClientRideId, type RideSession, type RideTarget } from './rideSession';
 import { createRideTracker, type GeoLike, type RideEvent, type RideState, type RideTracker } from './rideTracker';
 import { DEFAULT_RIDE_RULES, alightAskText, dailyUsedText, endNote, endTitle, failureText, gpsText, lineWindow, progressText, rewardLines, rulesText, summaryText, type LineStop } from './rideText';
+import { RidePhoneStep } from './RidePhoneStep';
+import type { RideGate } from './rideAccess';
 import './RideScreen.css';
 
 export interface RideScreenProps {
@@ -26,6 +28,8 @@ export interface RideScreenProps {
   lineStops: (routeId: string, line: NonNullable<RideView['line']>) => LineStop[];
   /** відповідь сервера про доступ: правила балів і баланс людини (null — ще не прийшла) */
   config?: RideConfig | null;
+  /** що стоїть перед згодою: сервер чекає номера (`phone`) чи не пускає (`denied`); null — одразу згода */
+  gate?: RideGate;
   onClose: () => void;
 }
 
@@ -159,7 +163,7 @@ function RideStub({ view, ended = false }: { view: Pick<RideView, 'stopsCounted'
 
 /**
  * Екран поїздки «Маячок» (Docs/transport-rides-roadmap.md, фаза 2б): на весь екран поверх табло.
- * Кроки: згода (що збираємо й навіщо) → поїздка («чекаємо автобус» / «їдемо») → підсумок. Поїздка — одна картка
+ * Кроки: номер, якщо його ще не лишали (RidePhoneStep.tsx) → згода (що збираємо й навіщо) → поїздка («чекаємо автобус» / «їдемо») → підсумок. Поїздка — одна картка
  * мовою «Доведе»: емалева табличка «Наступна зупинка», лінія маршруту з маячком (місце телефона між зупинками;
  * його колір — стан GPS) і корінець-талон із компостером (зараховані зупинки). Кінець вирішує сервер; «Завершити поїздку» — прохання до нього.
  * Поки поїздка триває, екран не гасне (Wake Lock), а перезавантаження сторінки повертає сюди (rideSession.ts).
@@ -169,14 +173,14 @@ function RideStub({ view, ended = false }: { view: Pick<RideView, 'stopsCounted'
  * «Схоже, ви вийшли» (`view.alighting`): сервер бачить вихід, але ще тримає поїздку — замість зупинок попереду питання
  * «Так, завершити поїздку» / «Ні, я ще їду»; без відповіді сервер завершить її сам після строку.
  */
-export default function RideScreen({ city, clientId, target, resume = null, stopName, lineStops, config = null, onClose }: RideScreenProps) {
+export default function RideScreen({ city, clientId, target, resume = null, stopName, lineStops, config = null, gate = null, onClose }: RideScreenProps) {
   const [session, setSession] = useState<RideSession | null>(resume);
   const { tracker, state } = useRideTracker(session);
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [awake, setAwake] = useState(false);
   const route = session ?? target;
-  const step: 'consent' | RideState['step'] = !session ? 'consent' : (state?.step ?? 'starting');
+  const step: 'phone' | 'denied' | 'consent' | RideState['step'] = !session ? (gate ?? 'consent') : (state?.step ?? 'starting');
   const riding = step === 'starting' || step === 'active';
   const [backTried, setBackTried] = useState(false);
   const [age14, setAge14] = useState(false);
@@ -217,10 +221,10 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   const latest = useRef({ step, close });
   latest.current = { step, close };
   useEffect(() => {
-    // Esc закриває лише згоду й підсумок: поїздку, що триває, випадковою клавішею не обірвати
+    // Esc закриває лише номер, згоду й підсумок: поїздку, що триває, випадковою клавішею не обірвати
     const onKey = (e: KeyboardEvent) => {
       const s = latest.current.step;
-      if (e.key === 'Escape' && (s === 'consent' || s === 'ended' || s === 'failed' || s === 'moved')) latest.current.close();
+      if (e.key === 'Escape' && (s === 'phone' || s === 'denied' || s === 'consent' || s === 'ended' || s === 'failed' || s === 'moved')) latest.current.close();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -255,7 +259,19 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   );
 
   let body: JSX.Element;
-  if (step === 'consent') {
+  if (step === 'phone') {
+    body = <RidePhoneStep top={top('Поїздка з Маячком')} city={city} routeId={route.routeId} stopId={route.stopId} config={config} onClose={close} />;
+  } else if (step === 'denied') {
+    body = (
+      <>
+        {top('Поїздка не почалась', false)}
+        <p className="ride__alert" role="alert">{failureText('access')}</p>
+        <div className="ride__actions">
+          <button type="button" className="ride__btn" onClick={close}>Закрити</button>
+        </div>
+      </>
+    );
+  } else if (step === 'consent') {
     const rules = config?.reward ?? DEFAULT_RIDE_RULES;
     const used = config?.points ? dailyUsedText(config.points.todayCredited, rules.dailyLimit) : null;
     body = (
@@ -407,7 +423,8 @@ export default function RideScreen({ city, clientId, target, resume = null, stop
   }
 
   return createPortal(
-    <div className={`ride ride--${step}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    // номер → згода: новий екран починається згори, а не там, де людина догорнула форму
+    <div key={step === 'phone' ? 'phone' : 'ride'} className={`ride ride--${step}`} role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <div className="ride__card">{body}</div>
     </div>,
     document.body,

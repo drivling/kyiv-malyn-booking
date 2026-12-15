@@ -11,7 +11,7 @@ import { buildSortedStopIds, displayNameForStopKey, getStopsCatalog, resolveStop
 import { routeChainSources, variantChain } from './routeVariants';
 import { LocalTransportSubNav } from './LocalTransportSubNav';
 import { BoardPromoSlot } from './promo/BoardPromoSlot';
-import { PROMO_AFTER_CARDS, hasLeftPhone } from './promo/boardPromo';
+import { PROMO_AFTER_CARDS } from './promo/boardPromo';
 import { isVerifiedRoute, verifiedRouteIds } from './routeTiming';
 import { buildRouteLines, routeStopChain } from './routeGeometry';
 import { schemeFor } from './scheme/registry';
@@ -297,8 +297,6 @@ const StopBoard: React.FC = () => {
     [routes, stopsByRoute, stopsCatalog, variantsByRoute]
   );
 
-  /** «Маячок»: поїздка з GPS телефона — кнопки бачать лише ті, кому сервер дозволив (ride/RideEntry.tsx) */
-  const rideEntry = useRideEntry(profile.cityCode);
   const rideStopName = useCallback((id: string) => displayNameForStopKey(id, stopsCatalog), [stopsCatalog]);
   const rideLineStops = useCallback(
     (routeId: string, line: NonNullable<RideView['line']>) => {
@@ -397,6 +395,8 @@ const StopBoard: React.FC = () => {
    */
   const liveToday = travelDayOffsetDays === 0 && !isPrerendering() && Boolean(selectedStop);
   const live = useTransportLive(siteTransportCity(), liveToday);
+  /** «Маячок»: поїздка з GPS телефона — кнопки бачать усі, коли участь відкрито; номер просить екран поїздки (ride/useRideEntry.ts) */
+  const rideEntry = useRideEntry(profile.cityCode, live?.ridesOpen === true);
   const departures = useMemo(() => {
     const serviceDate = getKyivDateString();
     const nowMs = Date.now();
@@ -572,7 +572,7 @@ const StopBoard: React.FC = () => {
    * «Маячок»: де стоїть блок «Сідаєте в автобус?». Поки жодна картка не має кнопки «Я їду цим» (до рейсу ще далеко),
    * він під найближчими рейсами — інакше людина з доступом не бачить «Маячка» взагалі; далі — під усіма картками.
    */
-  const ridesHere = rideEntry.allowed && travelDayOffsetDays === 0;
+  const ridesHere = rideEntry.visible && travelDayOffsetDays === 0;
   const rideOtherAfterIndex = useMemo(() => {
     if (!ridesHere) return null;
     return rideOtherSlotIndex({
@@ -758,13 +758,9 @@ const StopBoard: React.FC = () => {
 
   /**
    * Пояснення-запрошення під картками, коли на табло є час від GPS пасажирів: звідки цей час і як зробити так само.
-   * Тим, кому сервер дозволив поїздки, — «⋯ → Я їду цим»; решті — «залиште номер», лише коли участь відкрито всім.
+   * Номер, якщо його ще нема, попросить екран поїздки.
    */
-  const riderInvite = rideEntry.allowed
-    ? ' Їдете автобусом? Натисніть «⋯» на його картці → «Я їду цим».'
-    : live?.ridesOpen && !hasLeftPhone()
-      ? ' Хочете так само? Залиште номер на табло — і зможете вмикати «Маячок» у своєму автобусі.'
-      : '';
+  const riderInvite = rideEntry.visible ? ' Їдете автобусом? Натисніть «⋯» на його картці → «Я їду цим».' : '';
   const riderAbout = (
     <p className="lt-live-about">
       <span className="lt-live-dot" aria-hidden />
@@ -955,7 +951,7 @@ const StopBoard: React.FC = () => {
                     ? `${row.live.state === 'passed' ? passedText(shownClock, row.live.source, true) : liveStateText(row.live)} · ${liveSourceText(row.live)}`
                     : '';
                   const warningLine = row.warning ? `⚠ ${liveWarningText(row.warning, displayNameForStopKey(row.warning.stopId, stopsCatalog))}` : '';
-                  const canRide = rideEntry.allowed && travelDayOffsetDays === 0 && inRideWindow(depMins, kyivNowMins);
+                  const canRide = ridesHere && inRideWindow(depMins, kyivNowMins);
                   const rideTarget: RideTarget = { routeId: row.routeId, tripId: row.tripId, stopId: selectedStop, destination: row.destination };
                   const canAct = travelDayOffsetDays === 0 && !isPrerendering() && isReportableStopId(selectedStop);
                   const openActions = (via: 'button' | 'hold') => {

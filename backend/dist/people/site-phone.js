@@ -16,7 +16,7 @@ function siteClientId(v) {
     return typeof v === 'string' && CLIENT_ID_RE.test(v.trim()) ? v.trim() : null;
 }
 /**
- * Тіло `POST /people/phone`: `{ clientId, phone, consent: true, stopId? }`. Без згоди, без id браузера чи з номером
+ * Тіло `POST /people/phone`: `{ clientId, phone, consent: true, stopId?, from? }`. Без згоди, без id браузера чи з номером
  * не українського формату — null (400).
  */
 function parsePhoneLeft(body) {
@@ -26,7 +26,7 @@ function parsePhoneLeft(body) {
     if (!clientId || !phone || b.consent !== true)
         return null;
     const stopId = typeof b.stopId === 'string' && STOP_RE.test(b.stopId) ? b.stopId : null;
-    return { clientId, phone, stopId };
+    return { clientId, phone, stopId, from: b.from === 'ride' ? 'ride' : 'board' };
 }
 /**
  * Обмежувач спроб у памʼяті процесу: не більше `limit` за `windowMs` на ключ. Захист форми номера від перебору —
@@ -63,7 +63,7 @@ const KYIV_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', yea
 const phoneLeftEventId = (browser, now = new Date()) => `phone_left:${browser}:${KYIV_DAY.format(now)}`;
 exports.phoneLeftEventId = phoneLeftEventId;
 /**
- * Людина лишила номер у слоті акцій на табло: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
+ * Людина лишила номер у слоті акцій на табло чи на екрані «Маячка»: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
  * `phone_left` (одна на браузер за київську добу) зі згодою. Повертає id людини або null, коли номер заблоковано
  * (тоді не збережено нічого).
  */
@@ -80,7 +80,7 @@ async function leaveSitePhone(db, input, now = new Date()) {
             occurredAt: now,
             cityCode: input.cityCode,
             ...(input.stopId ? { placeType: 'stop', placeId: input.stopId } : {}),
-            detail: { from: 'board', consent: exports.PHONE_CONSENT_VERSION },
+            detail: { from: input.from, consent: exports.PHONE_CONSENT_VERSION },
         },
     ]);
     return visitorId;

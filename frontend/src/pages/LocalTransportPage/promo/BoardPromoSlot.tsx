@@ -1,13 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { apiClient } from '@/api/client';
 import { gaTrackEvent } from '@/analytics/googleAnalytics';
-import { metaBrowserIds } from '@/analytics/metaPixel';
 import { visitorId } from '@/analytics/visitorId';
-import { PRIVACY_POLICY_PAGE_LINK } from '@/legal/sitePublic';
-import { cityField } from '@/site/transportCity';
 import { isPrerendering } from '@/utils/prerender';
-import { PHONE_LEFT_EVENT, dismissPhoneOffer, markPhoneLeft, shouldOfferPhone, uaMobile } from './boardPromo';
+import { PHONE_LEFT_EVENT, dismissPhoneOffer, shouldOfferPhone } from './boardPromo';
+import { PhoneConsent } from './PhoneConsent';
+import { PhoneFormatError, savePhone } from './savePhone';
 import './BoardPromoSlot.css';
 
 type Step = 'teaser' | 'form' | 'sending' | 'done';
@@ -74,25 +71,16 @@ export const BoardPromoSlot: React.FC<{ stopId: string; city: string; as?: 'li' 
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const clientId = visitorId();
-    const normalized = uaMobile(phone);
-    if (!normalized || !clientId) {
-      setError('Перевірте номер: потрібен український мобільний, наприклад 067 123 45 67.');
-      input.current?.focus();
-      return;
-    }
     setError('');
     setStep('sending');
     try {
-      // подію `Lead` у Meta шле сервер — з хешем цього номера (backend people/meta-capi.ts); мітки пікселя з кук
-      // зводять її з цим браузером. З браузера подія не йде, щоб не рахуватись двічі
-      await apiClient.leavePhone({ clientId, phone: normalized, stopId, ...cityField(city), ...metaBrowserIds() });
-      markPhoneLeft();
+      await savePhone(phone, { from: 'board', city, stopId });
       gaTrackEvent('transport_promo_slot', { action: 'sent', stop: stopId });
       setStep('done');
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : 'Не вдалося зберегти номер. Спробуйте ще раз.');
+      setError(err instanceof Error ? err.message : '');
       setStep('form');
+      if (err instanceof PhoneFormatError) input.current?.focus();
     }
   };
 
@@ -156,8 +144,7 @@ export const BoardPromoSlot: React.FC<{ stopId: string; city: string; as?: 'li' 
           </p>
         ) : null}
         <p id="lt-promo-consent" className="lt-promo__consent">
-          Натискаючи «Залишити номер», ви погоджуєтесь отримувати від нас повідомлення про акції й нові функції. Відмовитись можна будь-коли —{' '}
-          <Link to={PRIVACY_POLICY_PAGE_LINK}>як саме, у політиці конфіденційності</Link>.
+          <PhoneConsent />
         </p>
         <button type="button" className="lt-promo__later" onClick={dismiss} disabled={sending}>
           Не зараз

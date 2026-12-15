@@ -1,6 +1,7 @@
 /**
- * Табло зупинки й «Маячок»: кнопку «Я їду цим» бачить лише браузер, якому сервер дозволив поїздки; звичайний
- * відвідувач не робить навіть запиту про доступ. RouteMap замокано, датасет і API — MSW.
+ * Табло зупинки й «Маячок»: коли участь відкрито всім (`ridesOpen`), кнопки бачать усі, а номер просить екран поїздки;
+ * закрито — лише браузер, якому сервер дозволив. Поки людина не натиснула, відвідувач без підказки запиту про доступ не
+ * робить. RouteMap замокано, датасет і API — MSW.
  */
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { Route, Routes } from 'react-router-dom';
@@ -52,6 +53,23 @@ const rideView = {
 
 let configCalls: URL[] = [];
 let starts: Array<Record<string, unknown>> = [];
+let phones: Array<Record<string, unknown>> = [];
+
+/** Участь відкрито всім, хто лишив номер */
+function openToAll() {
+  server.use(http.get(`${TEST_API_URL}/transport/live`, () => HttpResponse.json({ asOf: new Date().toISOString(), trips: [], warnings: [], extra: [], ridesOpen: true })));
+}
+
+/** Сервер номера: прийняв — наступна відповідь про доступ уже `after` */
+function servePhone(after: Record<string, unknown>) {
+  server.use(
+    http.post(`${TEST_API_URL}/people/phone`, async ({ request }) => {
+      phones.push((await request.json()) as Record<string, unknown>);
+      serveConfig(after);
+      return HttpResponse.json({ ok: true }, { status: 201 });
+    }),
+  );
+}
 
 function serveConfig(body: Record<string, unknown>) {
   server.use(
@@ -90,6 +108,7 @@ beforeEach(() => {
   forgetRideConfig();
   configCalls = [];
   starts = [];
+  phones = [];
   server.use(
     http.get(`${TEST_API_URL}/transport/dataset`, () => HttpResponse.json(dataset)),
     http.post(`${TEST_API_URL}/transport/rides`, async ({ request }) => {
@@ -135,7 +154,7 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(gtag).toHaveBeenCalledWith('event', 'transport_ride', { action: 'open', route_id: '2', source: 'sheet' });
   });
 
-  it('звичайний відвідувач: «⋯» відкриває «Автобус тут» / «Автобуса не було» без «Я їду цим»', async () => {
+  it('участь не відкрито всім, відвідувач без номера: «⋯» відкриває «Автобус тут» / «Автобуса не було» без «Я їду цим»', async () => {
     const user = userEvent.setup();
     renderBoard();
     await boardReady();
@@ -146,13 +165,122 @@ describe('Табло зупинки: вхід у поїздку «Маячок»
     expect(configCalls).toHaveLength(0);
   });
 
-  it('звичайний відвідувач: ні кнопки, ні запиту про доступ', async () => {
+  it('участь не відкрито всім, відвідувач без номера: ні кнопки, ні запиту про доступ', async () => {
     renderBoard();
     await boardReady();
     expect(screen.queryByRole('button', { name: /Я їду цим/ })).toBeNull();
     expect(screen.queryByText('Сідаєте в інший автобус?')).toBeNull();
     expect(screen.queryByText('Сідаєте в автобус?')).toBeNull();
     expect(configCalls).toHaveLength(0);
+  });
+
+  it('участь відкрито всім: кнопки бачить і той, хто закрив пропозицію номера; екран просить номер, а тоді — згоду на той самий рейс', async () => {
+    localStorage.setItem('board-promo:v1', JSON.stringify({ dismissedAt: Date.now() }));
+    const gtag = vi.fn();
+    window.gtag = gtag as unknown as typeof window.gtag;
+    openToAll();
+    serveConfig({ enabled: true, allowed: false, reason: 'phone' });
+    servePhone({ enabled: true, allowed: true, reason: null, points: { balance: 0, todayCredited: 0 } });
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    const button = await screen.findByRole('button', { name: 'Я їду цим автобусом, маршрут 2' });
+    expect(screen.getByText('Сідаєте в інший автобус?')).toBeInTheDocument();
+    // слот акцій закрито — «Маячок» від нього не залежить; сервер про доступ ще не питали
+    expect(screen.queryByText(/дізнавайтесь першими/)).toBeNull();
+    expect(configCalls).toHaveLength(0);
+
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Поїздка з Маячком' });
+    expect(dialog).toHaveTextContent('лише пасажири, які залишили номер телефону');
+    expect(dialog).toHaveTextContent('ви погоджуєтесь отримувати від нас повідомлення про акції й нові функції');
+    expect(within(dialog).queryByRole('button', { name: 'Почати' })).toBeNull();
+    await waitFor(() => expect(configCalls).toHaveLength(1));
+
+    // не номер — поле каже, що не так, і нікуди не йде
+    const field = within(dialog).getByLabelText('Ваш номер телефону');
+    await user.type(field, '123');
+    await user.click(within(dialog).getByRole('button', { name: 'Залишити номер' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Перевірте номер');
+    expect(phones).toHaveLength(0);
+
+    await user.clear(field);
+    await user.type(field, '067 000 00 01{Enter}');
+    const age = await screen.findByRole('checkbox', { name: 'Мені вже є 14 років' });
+    expect(phones).toHaveLength(1);
+    expect(phones[0]).toMatchObject({ phone: '380670000001', consent: true, from: 'ride', stopId: 'st_a' });
+    expect(JSON.parse(localStorage.getItem('board-promo:v1') ?? '{}')).toEqual({ phone: 'left' });
+    expect(screen.queryByText(/не повʼязаний із номером/)).toBeNull();
+    await user.click(age);
+    await user.click(screen.getByRole('button', { name: 'Почати' }));
+    await screen.findByRole('heading', { name: 'Чекаємо автобус' });
+    expect(starts[0]).toMatchObject({ routeId: '2', tripId: 't1', stopId: 'st_a' });
+    const rideEvents = gtag.mock.calls.filter((c) => c[1] === 'transport_ride').map((c) => c[2]);
+    expect(rideEvents.map((e) => e.action)).toEqual(['open', 'phone_ask', 'phone_sent', 'start']);
+    expect(JSON.stringify(gtag.mock.calls)).not.toContain('670000001');
+  });
+
+  it('«Не зараз» на кроці номера: табло як було, слот акцій лишається, кнопка питає знову', async () => {
+    openToAll();
+    serveConfig({ enabled: true, allowed: false, reason: 'phone' });
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    expect(await screen.findByText(/дізнавайтесь першими/)).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Не зараз' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(localStorage.getItem('board-promo:v1')).toBeNull();
+    expect(screen.getByText(/дізнавайтесь першими/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Я їду маршрутом 2' }));
+    expect(await screen.findByLabelText('Ваш номер телефону')).toBeInTheDocument();
+  });
+
+  it('номер лишили, а сервер однаково не пускає: кажемо про це на тому самому полі, без згоди', async () => {
+    openToAll();
+    serveConfig({ enabled: true, allowed: false, reason: 'phone' });
+    servePhone({ enabled: true, allowed: false, reason: 'phone' });
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    await user.type(await screen.findByLabelText('Ваш номер телефону'), '0670000001{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('З цим номером увімкнути «Маячок» не вдалося');
+    expect(screen.queryByRole('button', { name: 'Почати' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Залишити номер' })).toBeEnabled();
+  });
+
+  it('забагато спроб номера: текст сервера під полем', async () => {
+    openToAll();
+    serveConfig({ enabled: true, allowed: false, reason: 'phone' });
+    server.use(http.post(`${TEST_API_URL}/people/phone`, () => HttpResponse.json({ error: 'Забагато спроб. Спробуйте пізніше.' }, { status: 429 })));
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    await user.type(await screen.findByLabelText('Ваш номер телефону'), '0670000001{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Забагато спроб');
+    expect(localStorage.getItem('board-promo:v1')).toBeNull();
+  });
+
+  it('номер уже привʼязано деінде, а браузер цього не знав: екран сам переходить до згоди', async () => {
+    openToAll();
+    const user = userEvent.setup();
+    renderBoard();
+    await boardReady();
+    await user.click(await screen.findByRole('button', { name: 'Я їду маршрутом 2' }));
+    expect(await screen.findByRole('checkbox', { name: 'Мені вже є 14 років' })).toBeInTheDocument();
+    expect(phones).toHaveLength(0);
+  });
+
+  it('участь відкрито всім, але цей номер відключено: кнопок немає', async () => {
+    openToAll();
+    localStorage.setItem('board-promo:v1', JSON.stringify({ phone: 'left' }));
+    serveConfig({ enabled: true, allowed: false, reason: 'blocked' });
+    renderBoard();
+    await boardReady();
+    await waitFor(() => expect(configCalls).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Я їду/ })).toBeNull());
   });
 
   it('браузер лишав номер і сервер дозволив: кнопка лише на найближчому рейсі, під картками — «інший автобус»', async () => {

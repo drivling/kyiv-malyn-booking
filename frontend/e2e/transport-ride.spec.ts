@@ -31,10 +31,18 @@ interface RideServer {
   starts: Array<Record<string, unknown>>;
   batches: Array<{ fixes: Array<{ t: number; lat: number; lng: number }> }>;
   ends: number;
+  phones: Array<Record<string, unknown>>;
 }
 
-async function mockRideServer(page: Page, allowed = true): Promise<RideServer> {
-  const seen: RideServer = { config: 0, starts: [], batches: [], ends: 0 };
+async function mockRideServer(page: Page, access: 'allowed' | 'after-phone' = 'allowed'): Promise<RideServer> {
+  const seen: RideServer = { config: 0, starts: [], batches: [], ends: 0, phones: [] };
+  await page.route(
+    (url) => API_HOST.test(url.host) && url.pathname === '/people/phone',
+    (route) => {
+      seen.phones.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    },
+  );
   const riding = { phase: 'riding', board: { stopId: 'st_a', at: new Date().toISOString(), seated: true }, line: { key: 'there', direction: 'there', variantId: null } };
   await page.route(
     (url) => API_HOST.test(url.host) && url.pathname.startsWith('/transport/rides'),
@@ -44,7 +52,8 @@ async function mockRideServer(page: Page, allowed = true): Promise<RideServer> {
       const json = (status: number, body: unknown) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
       if (path === '/transport/rides/config') {
         seen.config += 1;
-        return json(200, { enabled: true, allowed, reason: allowed ? null : 'testers', consentVersion: 'rides-2026-12-points', sendEverySec: 5, minStops: 3 });
+        const allowed = access === 'allowed' || seen.phones.length > 0;
+        return json(200, { enabled: true, allowed, reason: allowed ? null : 'phone', consentVersion: 'rides-2026-12-points', sendEverySec: 5, minStops: 3 });
       }
       if (path === '/transport/rides') {
         seen.starts.push(req.postDataJSON());
@@ -91,7 +100,28 @@ test.describe('transport ride («Маячок»)', () => {
     await context.setGeolocation({ latitude: 50.77, longitude: 29.24, accuracy: 8 });
   });
 
-  test('a visitor who never left a phone sees no ride entry and asks the server nothing', async ({ page }) => {
+  test('rides open to everyone: a visitor without a phone sees the entry, leaves the number on the ride screen and goes on to the consent', async ({ page }) => {
+    const server = await mockRideServer(page, 'after-phone');
+    await page.route(
+      (url) => API_HOST.test(url.host) && url.pathname === '/transport/live',
+      (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ asOf: new Date().toISOString(), trips: [], warnings: [], extra: [], ridesOpen: true }) }),
+    );
+    await page.goto('/transport/stop/st_a');
+    const entry = page.getByRole('button', { name: 'Я їду маршрутом 2' });
+    await expect(entry).toBeVisible({ timeout: 15_000 });
+    expect(server.config).toBe(0);
+    await entry.click();
+
+    const dialog = page.getByRole('dialog');
+    await dialog.getByLabel('Ваш номер телефону').fill('067 000 00 01');
+    await dialog.getByRole('button', { name: 'Залишити номер' }).click();
+    await expect(dialog.getByRole('checkbox', { name: 'Мені вже є 14 років' })).toBeVisible();
+    expect(server.phones).toHaveLength(1);
+    expect(server.phones[0]).toMatchObject({ phone: '380670000001', consent: true, from: 'ride' });
+    expect(server.starts).toHaveLength(0);
+  });
+
+  test('rides not open to everyone: a visitor who never left a phone sees no ride entry and asks the server nothing', async ({ page }) => {
     const server = await mockRideServer(page);
     await page.goto('/transport/stop/st_a');
     await expect(page.getByRole('heading', { level: 1, name: 'Зупинка «Базар»' })).toBeVisible({ timeout: 15_000 });

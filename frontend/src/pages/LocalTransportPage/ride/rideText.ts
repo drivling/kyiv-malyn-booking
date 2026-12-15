@@ -1,7 +1,7 @@
 /**
  * «Маячок»: тексти екрана поїздки й вікно зупинок лінії — чисті функції (RideScreen.tsx).
  */
-import type { RideEndReason, RideReward, RideRewardRules, RideView } from '@/types';
+import type { RideConfig, RideEndReason, RideReward, RideRewardRules, RideView } from '@/types';
 import type { GpsState, RideFailure, RideState } from './rideTracker';
 
 /** Правила балів, поки сервер не відповів (ті самі, що `DEFAULT_REWARD` у backend/src/rides/config.ts; тест звіряє) */
@@ -71,7 +71,19 @@ export function rulesText(rules: RideRewardRules): string {
     .map((t, i) => (i === 0 ? `Від ${t.minStops} ${fromWord(t.minStops, 'зупинки', 'зупинок')} — ${pointsCount(t.points)}` : `від ${t.minStops} — ${t.points}`))
     .join(', ');
   const daily = rules.dailyLimit > 0 ? ` Зараховуємо до ${rules.dailyLimit} ${fromWord(rules.dailyLimit, 'поїздки', 'поїздок')} на добу.` : '';
-  return `${tiers}.${daily} ${pointsCount(rules.payoutPoints)} — поповнення мобільного на ${rules.payoutUah} ₴ на ваш номер.`;
+  return `${tiers}.${daily} ${payoutText(rules)} на ваш номер.`;
+}
+
+/** «10 балів — поповнення мобільного на 100 ₴» */
+export function payoutText(rules: RideRewardRules): string {
+  return `${pointsCount(rules.payoutPoints)} — поповнення мобільного на ${rules.payoutUah} ₴`;
+}
+
+/** Номер лишили, а сервер однаково не пускає (номер заблоковано, участь щойно закрили) */
+export function phoneRefusedText(reason: RideConfig['reason']): string {
+  return reason === 'phone' || reason === 'blocked'
+    ? 'З цим номером увімкнути «Маячок» не вдалося. Перевірте його або залиште інший.'
+    : failureText('access');
 }
 
 /**

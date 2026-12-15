@@ -1,14 +1,15 @@
 /**
- * «Маячок»: чи показувати цьому браузеру кнопку «Я їду цим» (Docs/transport-rides-roadmap.md, фаза 2б).
+ * «Маячок»: що цьому браузеру можна (Docs/transport-rides-roadmap.md, «Маячок видно всім»).
  *
- * Вирішує сервер (`GET /transport/rides/config` — він же аварійний вимикач), але звичайному відвідувачеві цей запит не
- * потрібен: поїздки відкриті лише тим, хто лишив номер. Тому питаємо, тільки коли є місцева підказка:
+ * Кнопки бачать усі, коли участь відкрито всім із номером (`ridesOpen` у `GET /transport/live`, useRideEntry.ts), а
+ * почати поїздку може лише той, кого пускає сервер (`GET /transport/rides/config` — він же аварійний вимикач). Без
+ * місцевої підказки табло цього запиту не робить — він іде, коли людина натиснула «Я їду цим» (`ask(true)`):
  * - браузер уже лишав номер (слот акцій, бронювання, сторінка подарунка);
  * - у браузері є адмін-токен (власник);
  * - у сховищі лежить поїздка, що триває;
  * - людина відкрила табло з `?ride=1` (тестувальник, чий номер привʼязано інакше) — запамʼятовуємо; `?ride=0` знімає.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/api/client';
 import { visitorId } from '@/analytics/visitorId';
 import { readAdminToken } from '@/utils/adminTokenStorage';
@@ -90,6 +91,19 @@ export function refreshRideConfig(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(RIDE_CONFIG_STALE_EVENT));
 }
 
+/** Що стоїть перед згодою: попросити номер, відмова сервера, нічого */
+export type RideGate = 'phone' | 'denied' | null;
+
+/**
+ * Чи просити номер, перш ніж показати згоду. Відповідь сервера головніша за памʼять браузера: номер могли стерти. Поки її
+ * нема (чи нема мережі), того, хто вже лишав номер, і власника вдруге не питаємо — старт однаково перевірить сервер.
+ */
+export function rideGate(access: Pick<RideAccess, 'allowed' | 'config'>): RideGate {
+  if (access.allowed) return null;
+  if (access.config) return access.config.reason === 'phone' ? 'phone' : 'denied';
+  return hasLeftPhone() || readAdminToken() ? null : 'phone';
+}
+
 export interface RideAccess {
   /** сервер дозволив цьому браузеру поїздки в цьому місті */
   allowed: boolean;
@@ -107,16 +121,20 @@ function noteFor(config: RideConfig | null): string | null {
   return 'Маячок: поїздки зараз вимкнено.';
 }
 
-export function useRideAccess(city: string): RideAccess {
+export function useRideAccess(city: string): RideAccess & { ask: () => void } {
   const [access, setAccess] = useState<RideAccess>(NO_ACCESS);
+  const asker = useRef<(force: boolean) => void>(() => {});
   useEffect(() => {
     let alive = true;
-    const ask = () => {
-      if (!rideHint()) return;
+    setAccess(NO_ACCESS); // інше місто — інша відповідь
+    const request = (force: boolean) => {
+      if (!force && !rideHint()) return;
       void loadRideConfig(city).then((config) => {
         if (alive) setAccess({ allowed: !!config?.enabled && !!config.allowed, config, note: noteFor(config) });
       });
     };
+    asker.current = request;
+    const ask = () => request(false);
     ask();
     // номер лишили просто зараз (слот акцій на цьому ж табло) — питаємо сервер знову
     const onPhone = () => {
@@ -132,5 +150,7 @@ export function useRideAccess(city: string): RideAccess {
       window.removeEventListener(RIDE_CONFIG_STALE_EVENT, ask);
     };
   }, [city]);
-  return access;
+  /** Спитати сервер і без місцевої підказки — людина сама натиснула «Я їду цим» */
+  const ask = useCallback(() => asker.current(true), []);
+  return { ...access, ask };
 }

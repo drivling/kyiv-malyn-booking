@@ -10,7 +10,7 @@ exports.createPeopleRouter = createPeopleRouter;
  *   Події гостей з відомим номером або зі склеєним браузером сайту після запису йдуть у Meta (people/meta-capi.ts),
  *   якщо на сервері є `META_CAPI_TOKEN`.
  * - POST /people/phone — відвідувач сайту лишив номер у слоті акцій на табло зупинки (people/site-phone.ts):
- *   `{ clientId, phone, consent: true, stopId?, city? }`. Номер стає номером людини цього браузера, в історії — подія
+ *   `{ clientId, phone, consent: true, stopId?, city?, from? }` (`from: 'ride'` — з екрана «Маячка»). Номер стає номером людини цього браузера, в історії — подія
  *   `phone_left` зі згодою. 400 — без згоди, id браузера чи з не тим номером; 429 — забагато спроб; заблокований
  *   номер відповідає як звичайний, але ніде не зберігається. Збережений номер іде в Meta подією `Lead` з хешем номера
  *   (people/meta-capi.ts, `siteMetaEvent`), якщо на сервері є `META_CAPI_TOKEN`; тіло може нести мітки пікселя `fbp` / `fbc`.
