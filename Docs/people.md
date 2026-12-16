@@ -74,7 +74,7 @@
 | `arrival_report` | `ArrivalReport` | `transport_arrival_report` |
 | `passenger_hundredth` (кожен сотий пасажир із наклейок; пише сервер при появі людини) | `HundredthPassenger` — з браузера, раз | `transport_passenger_hundredth` |
 | `gift_offer` / `gift_later` (подарунок пасажирові № 1000) | `GiftOffer` / `GiftLater` | `transport_gift` (`action: shown` / `later`) |
-| `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) |
+| `phone_left` | `Lead` — з сервера, з хешем номера | `transport_promo_slot` (`action: sent`) або `transport_ride` (`action: phone_sent`) |
 | `booking` (модалка на сайті) | `Schedule` — з сервера, з хешем номера | `booking_submit` |
 | `gift_phone` (номер для подарунка пасажирові № 1000) | `GiftPhone` — з сервера, з хешем номера | `transport_gift` (`action: sent`) |
 | `ride` (поїздка «Маячка» від першого рівня балів) | `RideCompleted` — з сервера, з хешем номера, без маршруту й зупинок | `transport_ride` (`action: end`, з браузера) |
@@ -212,12 +212,13 @@ LiveShop (замовлення, відгук, каса, номер у меню �
 
 ## Номер із сайту
 
-До грудня 2026 номер людини приходив лише з LiveShop. Тепер сайт транспорту теж його дає — у двох місцях
+До грудня 2026 номер людини приходив лише з LiveShop. Тепер сайт транспорту теж його дає — у трьох місцях
 (`src/people/site-phone.ts`):
 
 | Де | Що робить людина | Що пишеться |
 |---|---|---|
 | Слот акцій на табло зупинки (`frontend/src/pages/LocalTransportPage/promo/`) | сама лишає номер і погоджується на повідомлення про акції й нові функції | `POST /people/phone` → ідентифікатор `phone` і Person цій людині, подія `phone_left` (зупинка, `detail.from = board`, `detail.consent` — версія тексту згоди `PHONE_CONSENT_VERSION`) |
+| Екран «Маячка» (`ride/RidePhoneStep.tsx`): номер просимо, коли людина натиснула «Я їду цим» | те саме поле й та сама згода, що в слоті акцій | той самий `POST /people/phone` з `from: 'ride'` → подія `phone_left` з `detail.from = ride` |
 | Форма бронювання маршрутки (`BusBookingModal`) | бронює, як і раніше | `POST /bookings` несе `clientId`; після створення бронювання `linkBookingVisitor` привʼязує номер із форми до цього браузера й пише подію `booking` (`booking:<id>`: рейс, дата, час, місць). Помилка тут бронювання не ламає |
 
 **Слот акцій.** Стоїть у списку відправлень після третьої картки (найближчі рейси лишаються над ним; коли рейсів
@@ -227,7 +228,7 @@ LiveShop (замовлення, відгук, каса, номер у меню �
 за 30 днів. Бронювання маршрутки ставить ту саму позначку. Зараз у слоті одна пропозиція; акції закладів підуть
 сюди ж.
 
-`POST /people/phone`: `{ clientId, phone, consent: true, stopId?, city? }`. 400 — без згоди, без id браузера чи з
+`POST /people/phone`: `{ clientId, phone, consent: true, stopId?, city?, from? }`. 400 — без згоди, без id браузера чи з
 не українським мобільним; 429 — більше 3 спроб із браузера за добу чи 10 з адреси за годину (обмежувач у памʼяті
 процесу); 201 `{ ok: true }`. Заблокований номер (архів Person) відповідає так само, але ніде не зберігається.
 Подія `phone_left` — одна на браузер за київську добу. Номер ніхто не перевіряє кодом: це номер, який людина

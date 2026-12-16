@@ -933,11 +933,15 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   of its time gets «Я їду цим» and under the cards «Сідаєте в інший автобус?» lists the stop's routes (a ride without
   `tripId`; while no card has the button yet it stands after the third card, in the promo slot's place, as «Сідаєте в
   автобус?» and says when the button appears — `rideOtherSlotIndex`) — `RideEntry.tsx`, `useRideEntry.ts` (`inRideWindow`); both are drawn like the ride screen (`RideEntry.css`:
-  the button is a tear-off stub of the card with notches and a beacon, the routes are bus-window signs). Only a browser the server allows sees them, and an
+  the button is a tear-off stub of the card with notches and a beacon, the routes are bus-window signs). **Everyone sees them while rides are
+  open to all** (owner, 2026-12-15: `ridesOpen` of `GET /transport/live`, `visible` in `useRideEntry.ts`), whatever the person
+  did with the promo slot; the phone — our stand-in for a login — is asked on use, as the first step of the ride screen
+  (`RidePhoneStep.tsx`, `rideGate`: why a number, then the consent of the same ride). Not open (`testers`, switched off, a
+  blocked phone) → only a browser the server allows sees them. Without a press an
   ordinary visitor never asks: `rideAccess.ts` calls `GET /transport/rides/config` only with a local hint (phone left —
   `hasLeftPhone()` in `promo/boardPromo.ts`, an admin token, a stored ride, or `?ride=1` on the board address, remembered
   in `transport-ride-tester:v1`, `?ride=0` clears it; with that flag a refusal is explained under the cards). `RideScreen.tsx`
-  is a lazy full-screen portal: consent → «Чекаємо автобус» → «Їдемо» (next stop, a window of the line, «N зупинок з M»,
+  is a lazy full-screen portal: (phone →) consent → «Чекаємо автобус» → «Їдемо» (next stop, a window of the line, «N зупинок з M»,
   GPS and network state) → summary; Esc never ends a running ride; the screen stays on (`utils/screenAwake.ts`, shared
   with the sticker wall). It is drawn in «Доведе»'s visual language (`RideScreen.css` borrows its tokens, paper card,
   enamel plate and deal animation — the reference for the planned site-wide UI refactor): a bus-window route sign, one
@@ -1011,8 +1015,7 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   segment times via the nearest plan trip of that chain that reaches the end, past a short turn's end by distance); the answer also has `ridesOpen` (`access: 'phone'`). The page (`live/transportLive.ts`): GPS older than 2 min is
   stale (hollow dot, normal colour, «за GPS пасажира N хв тому»); `liveExtrasAt` → a «≈ 14:22 · поза графіком» card among
   the trips by time, never at its own terminus and without «⋯»; under the cards, when GPS data is on the board, a note on
-  where the time comes from plus an invitation («⋯ → Я їду цим» to allowed browsers; «залиште номер» only with
-  `ridesOpen` and no phone left). Not in phase 5: a bus marker on the map, extra trips on the route page.
+  where the time comes from plus an invitation («⋯ → Я їду цим» to everyone who sees the buttons). Not in phase 5: a bus marker on the map, extra trips on the route page.
 - **Live time from bus trackers** (Korosten; plan of plans and recovery file `Docs/korosten-live-roadmap.md`, read it
   first): the council's GPS feed (`transport-gps.ts`, a new point per bus every ~5 min) goes through the same calculation
   as «Маячок» — `backend/src/trackers/live.ts` (pure): a «run» = a bus's points moving forward along one chain of its route
@@ -1073,7 +1076,9 @@ rather than reading module-level singletons, so tests can inject stubs/mocks. Ke
   consent text; `localStorage['board-promo:v1']` keeps only «left» / dismissed, asks again after 30 days) posts
   `POST /people/phone { clientId, phone, consent: true, stopId?, city? }` → `linkPhone` + event `phone_left` with
   `detail.consent = PHONE_CONSENT_VERSION` (new consent wording = new version); 3 tries per browser a day, 10 per
-  address an hour; a blocked phone answers the same and stores nothing. (2) `POST /bookings` takes `clientId`
+  address an hour; a blocked phone answers the same and stores nothing. The
+  ride screen of «Маячок» asks with the same form and consent (`promo/savePhone.ts`, `PhoneConsent.tsx`; body
+  `from: 'ride'` → `detail.from`); the slot stays for everyone, it asks for all new features. (2) `POST /bookings` takes `clientId`
   (`BusBookingModal` sends `visitorId()`) and `linkBookingVisitor` links the form's phone and writes event `booking` —
   in a catch, never breaking the booking. The phone is not verified by a code. Both routes then send Meta an event
   with the phone hash (next item). The privacy policy on `/about` says all this (`#privacy-visitor-phone`,

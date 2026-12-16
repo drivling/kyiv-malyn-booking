@@ -88,6 +88,14 @@ afterEach(() => {
 });
 
 describe('RideScreen', () => {
+  it('сервер не пускає (`gate: denied`): відмова замість згоди, Esc закриває', () => {
+    renderScreen({ gate: 'denied' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Поїздки зараз недоступні');
+    expect(screen.queryByRole('button', { name: 'Почати' })).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('згода каже, що збираємо й навіщо; «Не зараз» закриває й нічого не шле', () => {
     renderScreen();
     const dialog = screen.getByRole('dialog', { name: 'Поїздка з Маячком' });

@@ -100,6 +100,7 @@ export function RideScreenHost({
         stopName={stopName}
         lineStops={lineStops}
         config={entry.config}
+        gate={entry.gate}
         onClose={entry.close}
       />
     </Suspense>

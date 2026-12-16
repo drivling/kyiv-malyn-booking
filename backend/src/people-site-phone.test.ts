@@ -17,8 +17,10 @@ import { browserIdHash, type MetaEvent } from './people/meta-capi';
 const CLIENT = 'aa11bb22-cc33-dd44-ee55-ff6677889900';
 
 test('тіло форми номера: згода обовʼязкова, номер — український мобільний, зупинка — за бажанням', () => {
-  assert.deepEqual(parsePhoneLeft({ clientId: CLIENT, phone: '067 955 19 52', consent: true, stopId: 'st_0019' }), { clientId: CLIENT, phone: '380679551952', stopId: 'st_0019' });
-  assert.deepEqual(parsePhoneLeft({ clientId: CLIENT, phone: '+380679551952', consent: true, stopId: 'a b' }), { clientId: CLIENT, phone: '380679551952', stopId: null });
+  assert.deepEqual(parsePhoneLeft({ clientId: CLIENT, phone: '067 955 19 52', consent: true, stopId: 'st_0019' }), { clientId: CLIENT, phone: '380679551952', stopId: 'st_0019', from: 'board' });
+  assert.deepEqual(parsePhoneLeft({ clientId: CLIENT, phone: '+380679551952', consent: true, stopId: 'a b' }), { clientId: CLIENT, phone: '380679551952', stopId: null, from: 'board' });
+  assert.equal(parsePhoneLeft({ clientId: CLIENT, phone: '0679551952', consent: true, from: 'ride' })?.from, 'ride');
+  assert.equal(parsePhoneLeft({ clientId: CLIENT, phone: '0679551952', consent: true, from: 'чуже' })?.from, 'board');
   assert.equal(parsePhoneLeft({ clientId: CLIENT, phone: '0679551952' }), null);
   assert.equal(parsePhoneLeft({ clientId: CLIENT, phone: '0679551952', consent: 'yes' }), null);
   assert.equal(parsePhoneLeft({ clientId: CLIENT, phone: '12345', consent: true }), null);
@@ -69,7 +71,7 @@ const find = (calls: Call[], model: string, op: string) => calls.filter((c) => c
 test('номер зі слоту: ідентифікатор phone і Person цій людині, подія phone_left зі згодою — одна на добу', async () => {
   const { db, calls } = fakeDb(null);
   const now = new Date('2026-12-02T22:30:00Z'); // 3 грудня 00:30 за Києвом
-  assert.equal(await leaveSitePhone(db, { clientId: CLIENT, phone: '380679551952', stopId: 'st_0019', cityCode: 'Malyn' }, now), 9);
+  assert.equal(await leaveSitePhone(db, { clientId: CLIENT, phone: '380679551952', stopId: 'st_0019', from: 'board', cityCode: 'Malyn' }, now), 9);
   assert.deepEqual((find(calls, 'peopleIdentity', 'create')[0]!.args as { data: unknown }).data, { visitorId: 9, source: 'phone', externalId: '380679551952', linkedVia: 'phone' });
   assert.deepEqual((find(calls, 'person', 'create')[0]!.args as { data: unknown }).data, { phoneNormalized: '380679551952', fullName: null });
   assert.deepEqual((find(calls, 'peopleVisitor', 'update')[0]!.args as { data: unknown }).data, { personId: 5 });
@@ -83,7 +85,7 @@ test('номер зі слоту: ідентифікатор phone і Person ц�
 
 test('заблокований номер не зберігається ніде', async () => {
   const { db, calls } = fakeDb({ id: 5, fullName: 'А', phoneBlockedAt: new Date() });
-  assert.equal(await leaveSitePhone(db, { clientId: CLIENT, phone: '380679551952', stopId: null, cityCode: 'Malyn' }), null);
+  assert.equal(await leaveSitePhone(db, { clientId: CLIENT, phone: '380679551952', stopId: null, from: 'ride', cityCode: 'Malyn' }), null);
   assert.deepEqual(calls, []);
 });
 

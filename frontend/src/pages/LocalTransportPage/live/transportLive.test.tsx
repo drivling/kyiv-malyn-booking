@@ -480,7 +480,7 @@ describe('«Маячок»: GPS пасажирів на табло', () => {
     expect(card.querySelector('.lt-board-card__clock')).not.toHaveClass('lt-board-card__clock--late');
   });
 
-  it('an unscheduled bus gets its own «≈» card among the trips by time; open participation invites to leave a phone', async () => {
+  it('an unscheduled bus gets its own «≈» card among the trips by time; with rides open to everyone the note points at the button', async () => {
     liveAnswer = { ...EXTRA, ridesOpen: true };
     // «з якого часу» — явно: без `h` табло бере годинник браузера, а в CI він в UTC
     renderAt(`/transport/stop/st_b?d=${TODAY}&h=08%3A38`);
@@ -494,7 +494,7 @@ describe('«Маячок»: GPS пасажирів на табло', () => {
     const cards = screen.getAllByRole('link', { name: /^Маршрут 2/ });
     expect(cards[0]).toBe(extra);
     expect(cards[1]).toHaveAccessibleName(/відправлення 08:42/);
-    expect(screen.getByText(ABOUT)).toHaveTextContent('Хочете так само? Залиште номер на табло');
+    expect(screen.getByText(ABOUT)).toHaveTextContent('Натисніть «⋯» на його картці → «Я їду цим»');
   });
 
   it('the unscheduled bus is not a departure at its own terminus; reports alone get no GPS note', async () => {

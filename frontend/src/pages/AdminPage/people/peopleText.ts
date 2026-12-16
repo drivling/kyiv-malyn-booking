@@ -324,7 +324,7 @@ const DEVICE: Record<string, string> = { ios: 'iPhone / iPad', android: 'Android
 const ACCESS: Record<string, string> = { admin: 'адмін', guest: 'гість із паролем', public: 'відкритий доступ' };
 const REPORT: Record<string, string> = { arrived: 'автобус приїхав', missed: 'автобуса не було' };
 const DIRECTION: Record<string, string> = { there: 'туди', back: 'назад' };
-const FROM: Record<string, string> = { board: 'з табло зупинки', route: 'зі сторінки маршруту', menu: 'з меню', bill: 'з рахунку' };
+const FROM: Record<string, string> = { board: 'з табло зупинки', route: 'зі сторінки маршруту', menu: 'з меню', bill: 'з рахунку', ride: 'щоб увімкнути «Маячок»' };
 /** 2026-12-05 → 05.12.26 */
 const dayMonthYear = (ymd: string) => {
   const m = /^\d{2}(\d{2})-(\d{2})-(\d{2})$/.exec(ymd);

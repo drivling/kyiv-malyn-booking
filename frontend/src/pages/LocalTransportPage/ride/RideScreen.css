@@ -157,6 +157,51 @@
   border-color: var(--ride-ok);
 }
 
+/* Крок «номер»: форма не ламає колонку картки; кнопки не липнуть до низу — інакше на малому екрані (і над
+   клавіатурою) вони закривають поле й текст згоди */
+.ride__form {
+  display: contents;
+}
+.ride__form .ride__actions {
+  position: static;
+}
+.ride__phone {
+  display: grid;
+  gap: 8px;
+}
+.ride__phone label {
+  font-weight: 700;
+}
+.ride__phone input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  padding: 10px 14px;
+  border: 1.5px solid var(--ride-line);
+  border-radius: 14px;
+  background: var(--ride-surface);
+  color: var(--ride-ink);
+  font: inherit;
+  font-size: 21px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ride__phone input::placeholder {
+  color: var(--ride-muted);
+  font-weight: 400;
+  opacity: 0.75;
+}
+.ride__phone input:focus-visible {
+  outline: 3px solid rgba(0, 175, 245, 0.55);
+  outline-offset: 2px;
+}
+.ride__phone input[aria-invalid='true'] {
+  border-color: var(--ride-bad);
+}
+.ride__phone a {
+  color: var(--ride-accent-ink);
+}
+
 /* Бали на підсумку: «+1 бал» штампом і пояснення */
 .ride__points {
   display: grid;

@@ -2,7 +2,8 @@
  * Номер телефону від відвідувача сайту (Docs/people.md, «Номер із сайту»): анонімний id браузера стає людиною з
  * номером у двох випадках —
  * - слот акцій на табло зупинки: людина сама лишає номер і погоджується на повідомлення про акції й нові функції
- *   (`POST /people/phone`, подія `phone_left` зі згодою `PHONE_CONSENT_VERSION`);
+ *   (`POST /people/phone`, подія `phone_left` зі згодою `PHONE_CONSENT_VERSION`). Та сама форма з тим самим текстом
+ *   згоди стоїть першим кроком екрана «Маячка» (`from: 'ride'`) — поїздки поки лише для тих, хто лишив номер;
  * - бронювання маршрутки на сайті: номер із форми бронювання привʼязується до браузера, з якого бронювали
  *   (`linkBookingVisitor` з `POST /bookings`, подія `booking`).
  * Заблокований номер (архів Person) не зберігається ніде. Номер ніхто не перевіряє кодом — це номер, який людина
@@ -22,19 +23,21 @@ export function siteClientId(v: unknown): string | null {
   return typeof v === 'string' && CLIENT_ID_RE.test(v.trim()) ? v.trim() : null;
 }
 
-export type PhoneLeft = { clientId: string; phone: string; stopId: string | null };
+/** Де лишили номер: слот акцій на табло чи екран «Маячка», який попросив номер, щоб почати поїздку */
+export type PhoneLeftFrom = 'board' | 'ride';
+export type PhoneLeft = { clientId: string; phone: string; stopId: string | null; from: PhoneLeftFrom };
 
 /**
- * Тіло `POST /people/phone`: `{ clientId, phone, consent: true, stopId? }`. Без згоди, без id браузера чи з номером
+ * Тіло `POST /people/phone`: `{ clientId, phone, consent: true, stopId?, from? }`. Без згоди, без id браузера чи з номером
  * не українського формату — null (400).
  */
 export function parsePhoneLeft(body: unknown): PhoneLeft | null {
-  const b = (body ?? {}) as { clientId?: unknown; phone?: unknown; consent?: unknown; stopId?: unknown };
+  const b = (body ?? {}) as { clientId?: unknown; phone?: unknown; consent?: unknown; stopId?: unknown; from?: unknown };
   const clientId = siteClientId(b.clientId);
   const phone = peoplePhone(b.phone);
   if (!clientId || !phone || b.consent !== true) return null;
   const stopId = typeof b.stopId === 'string' && STOP_RE.test(b.stopId) ? b.stopId : null;
-  return { clientId, phone, stopId };
+  return { clientId, phone, stopId, from: b.from === 'ride' ? 'ride' : 'board' };
 }
 
 /**
@@ -71,7 +74,7 @@ const KYIV_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv', yea
 export const phoneLeftEventId = (browser: string, now = new Date()) => `phone_left:${browser}:${KYIV_DAY.format(now)}`;
 
 /**
- * Людина лишила номер у слоті акцій на табло: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
+ * Людина лишила номер у слоті акцій на табло чи на екрані «Маячка»: номер → Person і ідентифікатор `phone` цієї людини, в історії — подія
  * `phone_left` (одна на браузер за київську добу) зі згодою. Повертає id людини або null, коли номер заблоковано
  * (тоді не збережено нічого).
  */
@@ -87,7 +90,7 @@ export async function leaveSitePhone(db: PrismaClient, input: PhoneLeft & { city
       occurredAt: now,
       cityCode: input.cityCode,
       ...(input.stopId ? { placeType: 'stop' as const, placeId: input.stopId } : {}),
-      detail: { from: 'board', consent: PHONE_CONSENT_VERSION },
+      detail: { from: input.from, consent: PHONE_CONSENT_VERSION },
     },
   ]);
   return visitorId;
