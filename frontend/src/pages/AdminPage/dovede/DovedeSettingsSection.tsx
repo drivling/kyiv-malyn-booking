@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ChristmasCountdown } from '@/pages/DovedePage/ChristmasCountdown';
 import { apiClient } from '@/api/client';
 import type { DovedeSettingView } from '@/types';
 import { AdminSectionHeader, SettingRow } from '../kit';
 import { PageDataSection } from './PageDataSection';
 
-const GROUP_ORDER: DovedeSettingView['group'][] = ['ai', 'google', 'learning'];
+const GROUP_ORDER: DovedeSettingView['group'][] = ['access', 'ai', 'google', 'learning'];
 
 /**
  * Розділ «Налаштування» (Docs/dovede-admin-roadmap.md, крок 3): ліміти, вмикачі й параметри фонового навчання, які
@@ -62,6 +63,7 @@ export const DovedeSettingsSection: React.FC = () => {
             return (
               <div key={g} className="admin-kit-settings" role="group" aria-label={groups[g] ?? g}>
                 <h3>{groups[g] ?? g}</h3>
+                {g === 'access' && <ChristmasCountdown />}
                 {rows.map((s) => (
                   <SettingRow key={s.key} s={s} busy={busy === s.key} onSave={(v, confirm) => save(s, v, confirm)} />
                 ))}

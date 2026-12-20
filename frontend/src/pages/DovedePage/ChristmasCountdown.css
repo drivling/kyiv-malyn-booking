@@ -1,0 +1,16 @@
+.dv-christmas {
+  margin: 20px auto;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--dv-muted, inherit);
+}
+.dv-christmas span {
+  color: #bb7800;
+}
+.dv-christmas strong {
+  display: block;
+  color: var(--dv-ink, inherit);
+  font-size: clamp(24px, 7vw, 32px);
+  font-variant-numeric: tabular-nums;
+}

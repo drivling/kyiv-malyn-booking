@@ -3,16 +3,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.DOVEDE_LOGIN_WINDOW_MS = exports.DOVEDE_LOGIN_MAX_FAILURES = exports.DOVEDE_TOKEN_HEADER = void 0;
 exports.isDovedePublic = isDovedePublic;
 exports.dovedePassword = dovedePassword;
-exports.dovedeAccessFromEnv = dovedeAccessFromEnv;
+exports.dovedeAccessFromSettings = dovedeAccessFromSettings;
 exports.dovedeAccessToken = dovedeAccessToken;
-exports.hasDovedeAccess = hasDovedeAccess;
+exports.dovedeTokenKind = dovedeTokenKind;
 exports.dovedeAccessKind = dovedeAccessKind;
 exports.requireDovedeAccess = requireDovedeAccess;
 exports.createLoginFailures = createLoginFailures;
 /**
  * Хто може користуватися «Доведе»: сторінка /dovede і POST /dovede/understand (Docs/dovede-roadmap.md, «Доступ»).
  *
- * - `DOVEDE_PUBLIC=ON` — усі (публічний запуск). Поки не ON — лише ті, хто знає пароль, і адмін.
+ * - `access.public` в адмінці (типово з DOVEDE_PUBLIC). Коли вимкнено — лише ті, хто знає пароль, і адмін.
  * - `DOVEDE_PASSWORD` — окремий від ADMIN_PASSWORD пароль для запрошених: його можна дати людям, не віддаючи
  *   адмінку. POST /dovede/login повертає токен HMAC-SHA256(DOVEDE_PASSWORD, 'dovede-access-v1'), браузер шле
  *   його в `X-Dovede-Token`. Зміна пароля відкликає всі видані токени. Не задано — вхід за паролем вимкнено.
@@ -35,34 +35,33 @@ function dovedePassword(env = process.env) {
     const v = env.DOVEDE_PASSWORD ?? '';
     return v.trim() ? v : null;
 }
-function dovedeAccessFromEnv() {
-    return { isPublic: () => isDovedePublic(), password: () => dovedePassword() };
+function dovedeAccessFromSettings(settings) {
+    return { isPublic: () => settings.bool('access.public'), password: () => dovedePassword() };
 }
 /** Значення `X-Dovede-Token` після успішного POST /dovede/login */
 function dovedeAccessToken(password) {
     return (0, crypto_1.createHmac)('sha256', password).update(DOVEDE_TOKEN_SALT).digest('hex');
 }
-function hasDovedeAccess(req, cfg) {
-    if (cfg.isPublic() || (0, require_admin_1.isAdminRequest)(req))
-        return true;
-    const password = cfg.password();
-    return password !== null && (0, require_admin_1.safeEqual)(req.headers[exports.DOVEDE_TOKEN_HEADER], dovedeAccessToken(password));
-}
-/** Хто відкрив «Доведе» (облік реклами, ad-events.ts): адмін, гість із паролем, усі (DOVEDE_PUBLIC) чи ніхто */
-function dovedeAccessKind(req, cfg) {
+function dovedeTokenKind(req, cfg) {
     if ((0, require_admin_1.isAdminRequest)(req))
         return 'admin';
     const password = cfg.password();
     if (password !== null && (0, require_admin_1.safeEqual)(req.headers[exports.DOVEDE_TOKEN_HEADER], dovedeAccessToken(password)))
         return 'guest';
-    return cfg.isPublic() ? 'public' : null;
+    return null;
+}
+/** Для обліку реклами відрізняємо запрошених від решти й після відкриття. */
+async function dovedeAccessKind(req, cfg) {
+    return dovedeTokenKind(req, cfg) ?? ((await cfg.isPublic()) ? 'public' : null);
 }
 function requireDovedeAccess(cfg) {
     return (req, res, next) => {
-        if (hasDovedeAccess(req, cfg))
-            next();
-        else
-            res.status(401).json({ error: 'Unauthorized' });
+        dovedeAccessKind(req, cfg).then((kind) => {
+            if (kind)
+                next();
+            else
+                res.status(401).json({ error: 'Unauthorized' });
+        }).catch(next);
     };
 }
 /** Лічилка невдалих паролів: `blocked()` — вікно вичерпано; успішний вхід її не скидає (інакше підбір чергувався б із правильним) */

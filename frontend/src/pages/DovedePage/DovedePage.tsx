@@ -3,7 +3,7 @@
  * упевнений — відповідаємо одразу, а Claude (POST /dovede/understand, фаза 2) лише перевіряє й може
  * тихо запропонувати інше тлумачення; якщо ні — чекаємо Claude, а без нього лишаємось на місцевому розборі.
  * Історії будуються з розкладу сайту (/poputky/search), якорів і міського планувальника Малина — ШІ часу й
- * рейсів не називає. Доступ (access.ts): поки DOVEDE_PUBLIC не ON — пароль запрошених у рядку питання або
+ * рейсів не називає. Доступ (access.ts): поки публічний доступ вимкнено — пароль запрошених у рядку питання або
  * токен адміна. Сторінка без шапки сайту (App.tsx), не в меню, не в sitemap, noindex.
  * Хто відкриває сторінку вперше, спершу дивиться ролик-вступ (intro/DovedeIntro.tsx) — ще до пароля; сторінка
  * монтується під ним, коли ролик скінчився, і відкривається крізь дірку в закомпостованому талоні.
@@ -35,6 +35,7 @@ import { loadLvivStreets, lvivSpot } from './lviv/lvivStreets';
 import { korostenStopForName } from './korosten/korostenPlaces';
 import { LVIV, buildLvivPlaces, hasMalynOnlyPlaceForLviv, isLvivQuestion, lvivShape, lvivStopForName, mentionsLviv, mentionsOtherThanLviv, namesLvivAsEnd, remapForLviv } from './lviv/lvivCity';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
+import { ChristmasCountdown } from './ChristmasCountdown';
 import { useDovedeAccess } from './access';
 import { useDovedeIcons } from './brandIcons';
 import { DOVEDE_DESCRIPTION, DOVEDE_OG, DOVEDE_TITLE } from '../../../scripts/dovede-brand.mjs';
@@ -249,6 +250,7 @@ function Lock({
           ) : null}
         </form>
       )}
+      {!checking && <ChristmasCountdown />}
     </div>
   );
 }

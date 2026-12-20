@@ -18,7 +18,7 @@ const sticker_wall_1 = require("../sticker-wall");
 const transport_city_1 = require("../transport-city");
 function createAdsRouter(deps) {
     const r = (0, express_1.Router)();
-    const access = deps.access ?? (0, access_1.dovedeAccessFromEnv)();
+    const access = deps.access;
     r.post('/ads/events', async (req, res, next) => {
         try {
             const ev = (0, ad_events_1.parseAdEvent)(req.body);
@@ -33,14 +33,14 @@ function createAdsRouter(deps) {
             }
             let kind = null;
             if (ev.event === 'page') {
-                kind = (0, access_1.dovedeAccessKind)(req, access);
+                kind = await (0, access_1.dovedeAccessKind)(req, access);
                 if (!kind) {
                     res.status(403).json({ error: 'No access to Dovede' });
                     return;
                 }
             }
             else if (ev.event === 'punched') {
-                kind = (0, access_1.dovedeAccessKind)(req, access);
+                kind = await (0, access_1.dovedeAccessKind)(req, access);
             }
             try {
                 await deps.prisma.adEvent.create({ data: { ...ev, cityCode, access: kind, device: (0, ad_events_1.deviceOf)(req.headers['user-agent']) } });

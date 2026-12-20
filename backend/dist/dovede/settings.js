@@ -16,6 +16,7 @@ exports.createDovedeSettings = createDovedeSettings;
  * адмінка увімкнути не може — рядок показує «вимкнено на сервері». Ключі й паролі тут не живуть ніколи.
  */
 const client_1 = require("@prisma/client");
+const access_1 = require("./access");
 const envInt = (name, code, min = 0) => (env) => {
     const raw = (env[name] ?? '').trim();
     const n = Number(raw);
@@ -37,6 +38,14 @@ exports.GOOGLE_DAILY_WARN = 20000;
 exports.GOOGLE_DAILY_MAX = 1000000;
 const GOOGLE_DAILY_WARN_TEXT = 'Понад 20 000 запитів до Google на день. Перевірте квоту проєкту в Google Cloud (понад неї Google сам відповість «квоту вичерпано») і бюджет: запити понад безкоштовний місячний обсяг платні.';
 exports.DOVEDE_SETTINGS = [
+    {
+        key: 'access.public',
+        group: 'access',
+        kind: 'bool',
+        label: 'Відкрити «Доведе» без пароля',
+        help: 'Увімкніть, щоб пустити всіх. Вимкніть, щоб залишити доступ лише запрошеним і адміну. Таймер доступ не змінює.',
+        defaultFrom: (env) => ({ value: (0, access_1.isDovedePublic)(env), source: env.DOVEDE_PUBLIC ? 'env' : 'code' }),
+    },
     {
         key: 'ai.enabled',
         group: 'ai',
@@ -183,7 +192,7 @@ exports.DOVEDE_SETTINGS = [
         defaultFrom: codeInt(7),
     },
 ];
-exports.SETTING_GROUP_LABEL = { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
+exports.SETTING_GROUP_LABEL = { access: 'Доступ', ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
 const BY_KEY = new Map(exports.DOVEDE_SETTINGS.map((d) => [d.key, d]));
 const TTL_MS = 60000;
 /** Значення, яке приймає адмінка для цього ключа (без перетворень); null — повернути типове */
@@ -208,15 +217,9 @@ function createDovedeSettings(deps) {
         const at = now().getTime();
         if (memo && at - memo.at >= 0 && at - memo.at < TTL_MS)
             return memo.rows;
-        try {
-            const list = await prisma.dovedeSetting.findMany();
-            memo = { at, rows: new Map(list.map((r) => [r.key, { value: r.value, updatedAt: r.updatedAt }])) };
-            return memo.rows;
-        }
-        catch (e) {
-            console.error('❌ dovede settings: не прочитано, беру попередні:', e instanceof Error ? e.message : e);
-            return memo?.rows ?? new Map();
-        }
+        const list = await prisma.dovedeSetting.findMany();
+        memo = { at, rows: new Map(list.map((r) => [r.key, { value: r.value, updatedAt: r.updatedAt }])) };
+        return memo.rows;
     }
     function viewOf(def, stored) {
         const dflt = def.defaultFrom(env);
@@ -247,13 +250,29 @@ function createDovedeSettings(deps) {
             throw new RangeError(`невідоме налаштування: ${key}`);
         return viewOf(def, (await rows()).get(key));
     }
+    /** Запасні значення потрібні лише сервісам. Адмінка має бачити помилку читання. */
+    async function runtimeValue(key) {
+        try {
+            return (await view(key)).value;
+        }
+        catch (e) {
+            const def = BY_KEY.get(key);
+            if (!def)
+                throw e;
+            console.error('❌ dovede settings: не прочитано', key, e instanceof Error ? e.message : e);
+            // Не відкриваємо сторінку за застарілим кешем чи DOVEDE_PUBLIC.
+            if (key === 'access.public')
+                return false;
+            return viewOf(def, memo?.rows.get(key)).value;
+        }
+    }
     /** Число, що діє зараз (адмінка → змінна → код) */
     async function int(key) {
-        return (await view(key)).value;
+        return (await runtimeValue(key));
     }
     /** Вмикач, що діє зараз (вимкнено на сервері — завжди false) */
     async function bool(key) {
-        return (await view(key)).value;
+        return (await runtimeValue(key));
     }
     async function all() {
         const map = await rows();
@@ -268,9 +287,9 @@ function createDovedeSettings(deps) {
             throw new RangeError(def.kind === 'bool' ? `${key}: true або false` : `${key}: ціле від ${def.min} до ${def.max}`);
         }
         const json = value === null ? client_1.Prisma.DbNull : value;
-        await prisma.dovedeSetting.upsert({ where: { key }, create: { key, value: json }, update: { value: json } });
+        const saved = await prisma.dovedeSetting.upsert({ where: { key }, create: { key, value: json }, update: { value: json } });
         memo = null;
-        return view(key);
+        return viewOf(def, saved);
     }
     return { int, bool, view, all, set };
 }
