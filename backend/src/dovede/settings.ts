@@ -272,17 +272,9 @@ export function createDovedeSettings(deps: DovedeSettingsDeps) {
   async function rows(): Promise<Map<string, { value: unknown; updatedAt: Date }>> {
     const at = now().getTime();
     if (memo && at - memo.at >= 0 && at - memo.at < TTL_MS) return memo.rows;
-    try {
-      const list = await prisma.dovedeSetting.findMany();
-      memo = { at, rows: new Map(list.map((r) => [r.key, { value: r.value as unknown, updatedAt: r.updatedAt }])) };
-      return memo.rows;
-    } catch (e) {
-      console.error('❌ dovede settings: не прочитано, беру попередні:', e instanceof Error ? e.message : e);
-      // Збій читання не повинен відкрити сторінку через типове значення чи застарілий кеш.
-      const fallback = new Map(memo?.rows);
-      fallback.set('access.public', { value: false, updatedAt: now() });
-      return fallback;
-    }
+    const list = await prisma.dovedeSetting.findMany();
+    memo = { at, rows: new Map(list.map((r) => [r.key, { value: r.value, updatedAt: r.updatedAt }])) };
+    return memo.rows;
   }
 
   function viewOf(def: SettingDef, stored: { value: unknown; updatedAt: Date } | undefined): SettingView {
@@ -315,14 +307,28 @@ export function createDovedeSettings(deps: DovedeSettingsDeps) {
     return viewOf(def, (await rows()).get(key));
   }
 
+  /** Запасні значення потрібні лише сервісам. Адмінка має бачити помилку читання. */
+  async function runtimeValue(key: string): Promise<number | boolean> {
+    try {
+      return (await view(key)).value;
+    } catch (e) {
+      const def = BY_KEY.get(key);
+      if (!def) throw e;
+      console.error('❌ dovede settings: не прочитано', key, e instanceof Error ? e.message : e);
+      // Не відкриваємо сторінку за застарілим кешем чи DOVEDE_PUBLIC.
+      if (key === 'access.public') return false;
+      return viewOf(def, memo?.rows.get(key)).value;
+    }
+  }
+
   /** Число, що діє зараз (адмінка → змінна → код) */
   async function int(key: string): Promise<number> {
-    return (await view(key)).value as number;
+    return (await runtimeValue(key)) as number;
   }
 
   /** Вмикач, що діє зараз (вимкнено на сервері — завжди false) */
   async function bool(key: string): Promise<boolean> {
-    return (await view(key)).value as boolean;
+    return (await runtimeValue(key)) as boolean;
   }
 
   async function all(): Promise<SettingView[]> {
@@ -338,9 +344,9 @@ export function createDovedeSettings(deps: DovedeSettingsDeps) {
       throw new RangeError(def.kind === 'bool' ? `${key}: true або false` : `${key}: ціле від ${def.min} до ${def.max}`);
     }
     const json = value === null ? Prisma.DbNull : value;
-    await prisma.dovedeSetting.upsert({ where: { key }, create: { key, value: json }, update: { value: json } });
+    const saved = await prisma.dovedeSetting.upsert({ where: { key }, create: { key, value: json }, update: { value: json } });
     memo = null;
-    return view(key);
+    return viewOf(def, saved);
   }
 
   return { int, bool, view, all, set };

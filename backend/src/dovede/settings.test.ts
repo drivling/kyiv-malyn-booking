@@ -15,13 +15,14 @@ import { adminAuthToken, setAdminPassword } from '../middleware/require-admin';
 import type { CityRoutes } from './city-route';
 
 /** Таблиця `DovedeSetting` у памʼяті; `reads` — скільки разів читали базу */
-function fakePrisma() {
+function fakePrisma(readable = () => true) {
   const rows = new Map<string, { key: string; value: unknown; updatedAt: Date }>();
   let reads = 0;
   const prisma = {
     dovedeSetting: {
       findMany: async () => {
         reads++;
+        if (!readable()) throw new Error('read failed');
         return [...rows.values()];
       },
       upsert: async ({ where, create, update }: { where: { key: string }; create: { key: string; value: unknown }; update: { value: unknown } }) => {
@@ -50,6 +51,22 @@ test('адмінка може закрити публічну сторінку �
   assert.equal(await settings.bool('access.public'), true);
   assert.equal((await settings.set('access.public', false)).value, false);
   assert.equal((await settings.set('access.public', null)).value, true);
+});
+
+test('збій читання закриває публічний доступ, але не підміняє збережене значення в адмінці', async () => {
+  let readable = false;
+  const db = fakePrisma(() => readable);
+  const settings = createDovedeSettings({ prisma: db.prisma, env: { DOVEDE_PUBLIC: 'ON' } });
+
+  const saved = await settings.set('access.public', true);
+  assert.deepEqual([saved.value, saved.stored, saved.updatedAt], [true, true, NOW.toISOString()]);
+  assert.equal(db.reads(), 0, 'після запису достатньо відповіді upsert');
+  await assert.rejects(settings.all(), /read failed/);
+  assert.equal(await settings.bool('access.public'), false);
+
+  readable = true;
+  assert.equal(await settings.bool('access.public'), true);
+  assert.deepEqual((await settings.all()).find((s) => s.key === 'access.public'), saved);
 });
 
 test('типове: змінна середовища, інакше код; значення власника сильніше; null повертає типове', async () => {
