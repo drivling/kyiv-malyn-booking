@@ -10,14 +10,14 @@
 import { Router } from 'express';
 import type { PrismaClient } from '@prisma/client';
 import { adWallSnapshot, deviceOf, parseAdEvent } from '../ad-events';
-import { type DovedeAccessConfig, dovedeAccessFromEnv, dovedeAccessKind } from '../dovede/access';
+import { type DovedeAccessConfig, dovedeAccessKind } from '../dovede/access';
 import { recordPersonTeaser } from '../sticker-people';
 import { isStickerWallKey } from '../sticker-wall';
 import { DEFAULT_TRANSPORT_CITY, parseTransportCity } from '../transport-city';
 
-export function createAdsRouter(deps: { prisma: PrismaClient; adminPassword: string; access?: DovedeAccessConfig }): Router {
+export function createAdsRouter(deps: { prisma: PrismaClient; adminPassword: string; access: DovedeAccessConfig }): Router {
   const r = Router();
-  const access = deps.access ?? dovedeAccessFromEnv();
+  const access = deps.access;
 
   r.post('/ads/events', async (req, res, next) => {
     try {
@@ -33,13 +33,13 @@ export function createAdsRouter(deps: { prisma: PrismaClient; adminPassword: str
       }
       let kind: string | null = null;
       if (ev.event === 'page') {
-        kind = dovedeAccessKind(req, access);
+        kind = await dovedeAccessKind(req, access);
         if (!kind) {
           res.status(403).json({ error: 'No access to Dovede' });
           return;
         }
       } else if (ev.event === 'punched') {
-        kind = dovedeAccessKind(req, access);
+        kind = await dovedeAccessKind(req, access);
       }
       try {
         await deps.prisma.adEvent.create({ data: { ...ev, cityCode, access: kind, device: deviceOf(req.headers['user-agent']) } });

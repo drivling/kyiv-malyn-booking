@@ -16,6 +16,7 @@ exports.createDovedeSettings = createDovedeSettings;
  * адмінка увімкнути не може — рядок показує «вимкнено на сервері». Ключі й паролі тут не живуть ніколи.
  */
 const client_1 = require("@prisma/client");
+const access_1 = require("./access");
 const envInt = (name, code, min = 0) => (env) => {
     const raw = (env[name] ?? '').trim();
     const n = Number(raw);
@@ -37,6 +38,14 @@ exports.GOOGLE_DAILY_WARN = 20000;
 exports.GOOGLE_DAILY_MAX = 1000000;
 const GOOGLE_DAILY_WARN_TEXT = 'Понад 20 000 запитів до Google на день. Перевірте квоту проєкту в Google Cloud (понад неї Google сам відповість «квоту вичерпано») і бюджет: запити понад безкоштовний місячний обсяг платні.';
 exports.DOVEDE_SETTINGS = [
+    {
+        key: 'access.public',
+        group: 'access',
+        kind: 'bool',
+        label: 'Відкрити «Доведе» без пароля',
+        help: 'Увімкніть, щоб пустити всіх. Вимкніть, щоб залишити доступ лише запрошеним і адміну. Таймер доступ не змінює.',
+        defaultFrom: (env) => ({ value: (0, access_1.isDovedePublic)(env), source: env.DOVEDE_PUBLIC ? 'env' : 'code' }),
+    },
     {
         key: 'ai.enabled',
         group: 'ai',
@@ -183,7 +192,7 @@ exports.DOVEDE_SETTINGS = [
         defaultFrom: codeInt(7),
     },
 ];
-exports.SETTING_GROUP_LABEL = { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
+exports.SETTING_GROUP_LABEL = { access: 'Доступ', ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
 const BY_KEY = new Map(exports.DOVEDE_SETTINGS.map((d) => [d.key, d]));
 const TTL_MS = 60000;
 /** Значення, яке приймає адмінка для цього ключа (без перетворень); null — повернути типове */
@@ -215,7 +224,10 @@ function createDovedeSettings(deps) {
         }
         catch (e) {
             console.error('❌ dovede settings: не прочитано, беру попередні:', e instanceof Error ? e.message : e);
-            return memo?.rows ?? new Map();
+            // Збій читання не повинен відкрити сторінку через типове значення чи застарілий кеш.
+            const fallback = new Map(memo?.rows);
+            fallback.set('access.public', { value: false, updatedAt: now() });
+            return fallback;
         }
     }
     function viewOf(def, stored) {

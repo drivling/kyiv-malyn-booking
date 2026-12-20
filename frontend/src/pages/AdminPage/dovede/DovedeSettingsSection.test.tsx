@@ -21,6 +21,7 @@ const base = (over: Partial<DovedeSettingView> & Pick<DovedeSettingView, 'key' |
 
 function mock() {
   const items: DovedeSettingView[] = [
+    base({ key: 'access.public', group: 'access', kind: 'bool', label: 'Відкрити «Доведе» без пароля', value: false, default: false }),
     base({ key: 'ai.enabled', group: 'ai', kind: 'bool', label: 'Розбір питань через ШІ' }),
     base({ key: 'ai.dailyCap', group: 'ai', kind: 'int', label: 'Викликів ШІ на день', min: 0, max: 5000, value: 300, default: 300, defaultSource: 'env', unit: 'на день' }),
     base({
@@ -52,7 +53,7 @@ function mock() {
     { key: 'examples', label: 'Приклади питань на сторінці', help: '«Спитайте, наприклад».', changed: false, value: null, updatedAt: null },
   );
   server.use(
-    http.get(`${TEST_API_URL}/admin/dovede/settings`, () => HttpResponse.json({ items, groups: { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' } })),
+    http.get(`${TEST_API_URL}/admin/dovede/settings`, () => HttpResponse.json({ items, groups: { access: 'Доступ', ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' } })),
     http.put(`${TEST_API_URL}/admin/dovede/settings`, async ({ request }) => {
       const body = (await request.json()) as { key: string; value: number | boolean | null; confirm?: boolean };
       calls.push(`${body.key}=${body.value}${body.confirm ? ' (confirm)' : ''}`);
@@ -75,10 +76,11 @@ function mock() {
 const pageData: DovedePageDataItem[] = [];
 
 describe('DovedeSettingsSection', () => {
-  it('три групи; типове зі змінної сервера й задане власником видно; вимкнене на сервері не вмикається', async () => {
+  it('чотири групи; типове зі змінної сервера й задане власником видно; вимкнене на сервері не вмикається', async () => {
     mock();
     render(<DovedeSettingsSection />);
     const ai = await screen.findByRole('group', { name: 'ШІ (Claude)' });
+    expect(screen.getByRole('switch', { name: 'Відкрити «Доведе» без пароля' })).not.toBeChecked();
     expect(within(ai).getByLabelText('Викликів ШІ на день')).toHaveValue(300);
     expect(within(ai).getByText('типове з сервера: 300')).toBeInTheDocument();
     const google = screen.getByRole('group', { name: 'Google' });

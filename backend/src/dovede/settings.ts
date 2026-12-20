@@ -9,8 +9,9 @@
  * адмінка увімкнути не може — рядок показує «вимкнено на сервері». Ключі й паролі тут не живуть ніколи.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { isDovedePublic } from './access';
 
-export type SettingGroup = 'ai' | 'google' | 'learning';
+export type SettingGroup = 'access' | 'ai' | 'google' | 'learning';
 export type SettingKind = 'int' | 'bool';
 
 export interface SettingDef {
@@ -56,6 +57,14 @@ const GOOGLE_DAILY_WARN_TEXT =
   'Понад 20 000 запитів до Google на день. Перевірте квоту проєкту в Google Cloud (понад неї Google сам відповість «квоту вичерпано») і бюджет: запити понад безкоштовний місячний обсяг платні.';
 
 export const DOVEDE_SETTINGS: readonly SettingDef[] = [
+  {
+    key: 'access.public',
+    group: 'access',
+    kind: 'bool',
+    label: 'Відкрити «Доведе» без пароля',
+    help: 'Увімкніть, щоб пустити всіх. Вимкніть, щоб залишити доступ лише запрошеним і адміну. Таймер доступ не змінює.',
+    defaultFrom: (env) => ({ value: isDovedePublic(env), source: env.DOVEDE_PUBLIC ? 'env' : 'code' }),
+  },
   {
     key: 'ai.enabled',
     group: 'ai',
@@ -203,7 +212,7 @@ export const DOVEDE_SETTINGS: readonly SettingDef[] = [
   },
 ];
 
-export const SETTING_GROUP_LABEL: Record<SettingGroup, string> = { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
+export const SETTING_GROUP_LABEL: Record<SettingGroup, string> = { access: 'Доступ', ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' };
 
 const BY_KEY = new Map(DOVEDE_SETTINGS.map((d) => [d.key, d]));
 const TTL_MS = 60_000;
@@ -269,7 +278,10 @@ export function createDovedeSettings(deps: DovedeSettingsDeps) {
       return memo.rows;
     } catch (e) {
       console.error('❌ dovede settings: не прочитано, беру попередні:', e instanceof Error ? e.message : e);
-      return memo?.rows ?? new Map();
+      // Збій читання не повинен відкрити сторінку через типове значення чи застарілий кеш.
+      const fallback = new Map(memo?.rows);
+      fallback.set('access.public', { value: false, updatedAt: now() });
+      return fallback;
     }
   }
 

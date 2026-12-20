@@ -37,11 +37,19 @@ function fakePrisma() {
 
 const NOW = new Date('2026-11-19T08:00:00.000Z');
 
-test('перелік: 14 налаштувань у трьох групах, ключі унікальні, у кожного числа є межі', () => {
-  assert.equal(DOVEDE_SETTINGS.length, 14);
-  assert.equal(new Set(DOVEDE_SETTINGS.map((d) => d.key)).size, 14);
-  assert.deepEqual([...new Set(DOVEDE_SETTINGS.map((d) => d.group))], ['ai', 'google', 'learning']);
+test('перелік: 15 налаштувань у чотирьох групах, ключі унікальні, у кожного числа є межі', () => {
+  assert.equal(DOVEDE_SETTINGS.length, 15);
+  assert.equal(new Set(DOVEDE_SETTINGS.map((d) => d.key)).size, 15);
+  assert.deepEqual([...new Set(DOVEDE_SETTINGS.map((d) => d.group))], ['access', 'ai', 'google', 'learning']);
   for (const d of DOVEDE_SETTINGS) if (d.kind === 'int') assert.ok(d.min != null && d.max != null && d.min <= d.max, d.key);
+});
+
+test('адмінка може закрити публічну сторінку й повернути типове з DOVEDE_PUBLIC', async () => {
+  const db = fakePrisma();
+  const settings = createDovedeSettings({ prisma: db.prisma, env: { DOVEDE_PUBLIC: 'ON' } });
+  assert.equal(await settings.bool('access.public'), true);
+  assert.equal((await settings.set('access.public', false)).value, false);
+  assert.equal((await settings.set('access.public', null)).value, true);
 });
 
 test('типове: змінна середовища, інакше код; значення власника сильніше; null повертає типове', async () => {
@@ -112,8 +120,8 @@ test('HTTP: лише адмін; список із групами; одне зн
 
   const list = await request(server).get('/admin/dovede/settings').set('Authorization', AUTH);
   assert.equal(list.headers['cache-control'], 'private, no-store');
-  assert.equal(list.body.items.length, 14);
-  assert.deepEqual(list.body.groups, { ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' });
+  assert.equal(list.body.items.length, 15);
+  assert.deepEqual(list.body.groups, { access: 'Доступ', ai: 'ШІ (Claude)', google: 'Google', learning: 'Фонове навчання' });
   assert.deepEqual(list.body.items.find((x: { key: string }) => x.key === 'learn.sharePct'), {
     key: 'learn.sharePct',
     group: 'learning',
@@ -132,6 +140,11 @@ test('HTTP: лише адмін; список із групами; одне зн
   });
 
   const put = (body: object) => request(server).put('/admin/dovede/settings').set('Authorization', AUTH).send(body);
+  for (const open of [true, false]) {
+    assert.equal((await put({ key: 'access.public', value: open })).status, 200);
+    assert.deepEqual((await request(server).get('/dovede/access')).body, { open, allowed: open });
+    assert.equal((await request(server).post('/dovede/understand').send({ text: 'Малин' })).status, open ? 503 : 401);
+  }
   assert.deepEqual([(await put({ key: 'learn.sharePct', value: 30 })).body.value, await settings.int('learn.sharePct')], [30, 30]);
   assert.equal((await put({ key: 'learn.sharePct', value: null })).body.value, 50);
   assert.equal((await put({ key: 'ai.enabled', value: false })).body.value, false);

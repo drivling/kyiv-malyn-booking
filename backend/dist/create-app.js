@@ -34,11 +34,13 @@ const admin_dovede_1 = require("./routes/admin-dovede");
 const ads_1 = require("./routes/ads");
 const people_1 = require("./routes/people");
 const passenger_gift_1 = require("./routes/passenger-gift");
+const settings_1 = require("./dovede/settings");
 const site_settings_1 = require("./routes/site-settings");
+const access_1 = require("./dovede/access");
 const admin_notification_settings_1 = require("./routes/admin-notification-settings");
 const transport_1 = require("./routes/transport");
 const transport_rides_1 = require("./routes/transport-rides");
-const settings_1 = require("./rides/settings");
+const settings_2 = require("./rides/settings");
 const public_live_1 = require("./rides/public-live");
 const local_transport_1 = require("./local-transport");
 const request_timing_1 = require("./middleware/request-timing");
@@ -133,15 +135,17 @@ function createApp(deps) {
     app.use((0, admin_lunch_1.createAdminLunchRouter)({ prisma }));
     app.use((0, admin_dzhura_1.createAdminDzhuraRouter)({ prisma }));
     // одна «дорога містом» на весь сервер: лічильник Google, пауза після відмови й фонове навчання — спільні (index.ts)
-    app.use((0, admin_dovede_1.createAdminDovedeRouter)({ prisma, understand: deps.dovedeUnderstand, access: deps.dovedeAccess, ...(deps.cityRoutes ? { cityRoutes: deps.cityRoutes } : {}), ...(deps.dovedeSettings ? { settings: deps.dovedeSettings } : {}), ...(deps.cityCampaigns ? { campaigns: deps.cityCampaigns } : {}), ...(deps.kyivGps ? { kyivGps: deps.kyivGps } : {}) }));
+    const dovedeSettings = deps.dovedeSettings ?? (0, settings_1.createDovedeSettings)({ prisma });
+    const dovedeAccess = deps.dovedeAccess ?? (0, access_1.dovedeAccessFromSettings)(dovedeSettings);
+    app.use((0, admin_dovede_1.createAdminDovedeRouter)({ prisma, understand: deps.dovedeUnderstand, access: dovedeAccess, ...(deps.cityRoutes ? { cityRoutes: deps.cityRoutes } : {}), settings: dovedeSettings, ...(deps.cityCampaigns ? { campaigns: deps.cityCampaigns } : {}), ...(deps.kyivGps ? { kyivGps: deps.kyivGps } : {}) }));
     app.use((0, site_settings_1.createSiteSettingsRouter)({ prisma, ...(deps.zubastykPhones ? { zubastykPhones: deps.zubastykPhones } : {}) }));
-    app.use((0, ads_1.createAdsRouter)({ prisma, adminPassword: ADMIN_PASSWORD, access: deps.dovedeAccess }));
+    app.use((0, ads_1.createAdsRouter)({ prisma, adminPassword: ADMIN_PASSWORD, access: dovedeAccess }));
     app.use((0, people_1.createPeopleRouter)({ prisma, ...(deps.peopleIngestSecret ? { ingestSecret: deps.peopleIngestSecret } : {}), ...(deps.now ? { now: () => deps.now().getTime() } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     app.use((0, admin_notification_settings_1.createAdminNotificationSettingsRouter)({ prisma }));
     // подарунок пасажирові № 1000 з наклейок (passenger-gift.ts)
     app.use((0, passenger_gift_1.createPassengerGiftRouter)({ prisma, notifyAdmin: deps.notifyPassengerGift ?? telegram_1.sendAdminAlertHtml, ...(deps.now ? { now: deps.now } : {}), ...(deps.metaSend !== undefined ? { metaSend: deps.metaSend } : {}) }));
     // «Маячок», фаза 5: одні налаштування поїздок і один кеш поїздок на табло — для публічного табло й адмінки
-    const ridesSettings = deps.rides?.settings ?? (0, settings_1.createRidesSettings)(prisma);
+    const ridesSettings = deps.rides?.settings ?? (0, settings_2.createRidesSettings)(prisma);
     const ridersLive = (0, public_live_1.createRidersLive)({ prisma, settings: ridesSettings, loadDataset: (cityCode) => (0, local_transport_1.loadTransportDataset)(prisma, cityCode) });
     app.use((0, transport_1.createTransportRouter)({
         prisma,
