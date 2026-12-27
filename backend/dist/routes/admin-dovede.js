@@ -9,7 +9,7 @@ exports.pickupNote = pickupNote;
 exports.createAdminDovedeRouter = createAdminDovedeRouter;
 /**
  * API «Доведе» (Docs/dovede-roadmap.md, фаза 2 і «Доступ»): POST /dovede/understand — текст питання →
- * TripIntent від Claude. Доступ тримає сервер (`dovede/access.ts`): `DOVEDE_PUBLIC=ON` — усім, інакше пароль
+ * TripIntent від Claude. Доступ тримає сервер (`dovede/access.ts`): `access.public=true` — усім, інакше пароль
  * `DOVEDE_PASSWORD` (GET /dovede/access, POST /dovede/login) або токен адміна. Будь-яка причина, з якої ШІ не
  * відповів (вимкнено, немає ключа, денний ліміт, збій API), повертається з `fallback: 'local'`: сторінка
  * тоді відповідає з місцевого розбору, людина помилки не бачить. GET /admin/dovede/queries — журнал цих питань (лише адмін).
@@ -81,7 +81,7 @@ function createAdminDovedeRouter(deps) {
     // ШІ-розбір і його денний ліміт — з налаштувань адмінки (головний вимикач DOVEDE_ENABLED — там же); у тестах — заглушки
     const enabled = async () => (deps.enabled ? deps.enabled() : settings.bool('ai.enabled'));
     const dailyCap = async () => (deps.dailyCap ? deps.dailyCap() : settings.int('ai.dailyCap'));
-    const access = deps.access ?? (0, access_1.dovedeAccessFromEnv)();
+    const access = deps.access ?? (0, access_1.dovedeAccessFromSettings)(settings);
     const loginFailures = (0, access_1.createLoginFailures)(() => clock().getTime());
     const driveTime = deps.driveTime ?? (0, drive_time_1.createDriveTime)({ key: () => (process.env.GOOGLE_MAPS_API_KEY ?? '').trim() || null, dailyCap: () => settings.int('drive.dailyCap') });
     const cityRoutes = deps.cityRoutes ?? (0, city_route_1.cityRoutesFromEnv)(prisma, settings);
@@ -90,9 +90,16 @@ function createAdminDovedeRouter(deps) {
     const pageData = deps.pageData ?? (0, page_data_1.createDovedePageData)({ prisma, now: clock });
     const r = express_1.default.Router();
     /** Чи відкривати сторінку: `open` — відкрита всім, `allowed` — цьому браузеру (токен пароля чи адміна) */
-    r.get('/dovede/access', (req, res) => {
+    r.get('/dovede/access', async (req, res, next) => {
         res.set('Cache-Control', 'no-store');
-        res.json({ open: access.isPublic(), allowed: (0, access_1.hasDovedeAccess)(req, access) });
+        try {
+            const open = await access.isPublic();
+            const allowed = open || (0, access_1.dovedeTokenKind)(req, access) !== null;
+            res.json({ open, allowed });
+        }
+        catch (error) {
+            next(error);
+        }
     });
     /** Пароль запрошених → токен для `X-Dovede-Token` */
     r.post('/dovede/login', (req, res) => {
