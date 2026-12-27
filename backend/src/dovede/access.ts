@@ -2,6 +2,7 @@
  * Хто може користуватися «Доведе»: сторінка /dovede і POST /dovede/understand (Docs/dovede-roadmap.md, «Доступ»).
  *
  * - `access.public` в адмінці (типово з DOVEDE_PUBLIC). Коли вимкнено — лише ті, хто знає пароль, і адмін.
+ * - `DOVEDE_OPENS_AT` — мить, коли сторінка сама відкривається всім (settings.ts, `access.public`).
  * - `DOVEDE_PASSWORD` — окремий від ADMIN_PASSWORD пароль для запрошених: його можна дати людям, не віддаючи
  *   адмінку. POST /dovede/login повертає токен HMAC-SHA256(DOVEDE_PASSWORD, 'dovede-access-v1'), браузер шле
  *   його в `X-Dovede-Token`. Зміна пароля відкликає всі видані токени. Не задано — вхід за паролем вимкнено.
@@ -14,6 +15,9 @@ import type { DovedeSettings } from './settings';
 import { isAdminRequest, safeEqual } from '../middleware/require-admin';
 
 export const DOVEDE_TOKEN_HEADER = 'x-dovede-token';
+/** Публічне відкриття: Новий рік за львівським часом 😉 — 1 січня 2027 о 00:25 за Києвом. Та сама мить — у таймері сторінки (`newYearOpening.ts`) */
+export const DOVEDE_OPENS_AT = new Date('2027-01-01T00:25:00+02:00');
+
 const DOVEDE_TOKEN_SALT = 'dovede-access-v1';
 
 /** Скільки невдалих паролів поспіль приймаємо за вікно, далі 429 (одна лічилка на всіх: за проксі Railway IP однаковий) */

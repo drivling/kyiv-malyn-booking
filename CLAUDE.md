@@ -170,7 +170,7 @@ of `dist` in a commit.
   registry `DOVEDE_SETTINGS` in `backend/src/dovede/settings.ts` (key, group, label, limits, default from an env var or
   code) and the table `DovedeSetting` (key → JSON; `null` = default), read through a one-minute cache by one
   `createDovedeSettings` instance per process (`index.ts` → `createApp` → router and `cityRoutes`):
-  `ai.enabled` / `ai.dailyCap` (Claude), `city.enabled`, `city.dailyCap`, `city.freshDays`, `city.own`,
+  `access.public` (open to everyone; default `DOVEDE_PUBLIC`), `ai.enabled` / `ai.dailyCap` (Claude), `city.enabled`, `city.dailyCap`, `city.freshDays`, `city.own`,
   `drive.dailyCap`, `google.backoffMin`, `learn.refresh`, `learn.sharePct`, `learn.batch`, `learn.retryDays`.
   A switch whose env var says off (`DOVEDE_ENABLED=0`, `DOVEDE_CITY_ROUTES=off`, `DOVEDE_CITY_OWN=0`,
   `DOVEDE_CITY_REFRESH=0`) cannot be switched on from the admin (`lockedBy`). `GET` / `PUT /admin/dovede/settings`
@@ -227,7 +227,8 @@ of `dist` in a commit.
   (`frontend/src/pages/DovedePage/`: `nlu/parseLocal` dictionary parse → `compose/` with `/poputky/search`, anchors
   and the Malyn RAPTOR planner → template text). **AI only understands the text, it never names a time, route or
   price.** Access is decided by the server (`src/dovede/access.ts`, page side `DovedePage/access.ts`): until
-  `DOVEDE_PUBLIC=ON` the query field asks for the invitees' password `DOVEDE_PASSWORD` (separate from
+  `access.public` is on (admin switch, default `DOVEDE_PUBLIC`; it turns itself on at `DOVEDE_OPENS_AT`, 2027-01-01 00:25
+  Kyiv, and only a switch-off saved after that moment closes the page again) the query field asks for the invitees' password `DOVEDE_PASSWORD` (separate from
   `ADMIN_PASSWORD`, button «Hasło»); `POST /dovede/login` returns `HMAC-SHA256(DOVEDE_PASSWORD, 'dovede-access-v1')`,
   kept in `localStorage['dovede-token:v1']` and sent as `X-Dovede-Token` (only on Dovede requests — other GETs stay
   preflight-free); the admin token opens it too; `GET /dovede/access` → `{ open, allowed }`. Changing the password

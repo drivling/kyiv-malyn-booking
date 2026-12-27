@@ -2,10 +2,12 @@
  * Хто бачить «Доведе» (Docs/dovede-roadmap.md, «Доступ»). Вирішує сервер: GET /dovede/access.
  * Поки в адмінці вимкнено публічний доступ, сторінка просить пароль запрошених (DOVEDE_PASSWORD, окремий від
  * адмінського) прямо в рядку питання; POST /dovede/login дає токен, він живе в localStorage цього браузера.
+ * 1 січня 2027 о 00:25 сервер відкриває сторінку всім; відкрита в цю мить вкладка питає його ще раз і відкривається сама.
  * Токен адміна відкриває й так. Змінили пароль — старий токен сервер не приймає, і поле знову просить пароль.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '@/api/client';
+import { NEW_YEAR_OPENING } from './newYearOpening';
 
 export const DOVEDE_TOKEN_KEY = 'dovede-token:v1';
 
@@ -27,6 +29,12 @@ function saveDovedeToken(token: string | null): void {
     // сховище недоступне (приватний режим) — токен живе лише до закриття вкладки
   }
 }
+
+/** Після миті відкриття питаємо сервер кілька разів: годинник телефона може поспішати, а сервер — на мить не відповісти */
+const OPENING_RETRY_MS = 5_000;
+const OPENING_RETRIES = 24;
+/** setTimeout не вміє чекати довше ~24,8 доби */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 const NETWORK_ERROR = 'Сервер не відповідає. Спробуйте ще раз.';
 
@@ -74,6 +82,32 @@ export function useDovedeAccess(): {
       alive = false;
     };
   }, []);
+
+  // Новий рік: закрита вкладка сама відкривається, щойно сервер каже «відкрито всім»
+  useEffect(() => {
+    if (state !== 'locked') return;
+    const wait = NEW_YEAR_OPENING - Date.now();
+    // сторінку завантажили вже після відкриття — відповідь сервера свіжа, перепитувати нема чого
+    if (wait <= 0 || wait > MAX_TIMEOUT_MS) return;
+    let alive = true;
+    let left = OPENING_RETRIES;
+    let timer = 0;
+    const check = () => {
+      apiClient
+        .dovedeAccess()
+        .then((r) => r.allowed, () => false)
+        .then((allowed) => {
+          if (!alive) return;
+          if (allowed) setState('open');
+          else if (--left > 0) timer = window.setTimeout(check, OPENING_RETRY_MS);
+        });
+    };
+    timer = window.setTimeout(check, wait);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [state]);
 
   const login = useCallback(async (password: string) => {
     setBusy(true);

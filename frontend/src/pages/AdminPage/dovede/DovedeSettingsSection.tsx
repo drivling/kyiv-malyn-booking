@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChristmasCountdown } from '@/pages/DovedePage/ChristmasCountdown';
+import { NewYearCountdown } from '@/pages/DovedePage/NewYearCountdown';
 import { apiClient } from '@/api/client';
 import type { DovedeSettingView } from '@/types';
 import { AdminSectionHeader, SettingRow } from '../kit';
@@ -63,7 +63,7 @@ export const DovedeSettingsSection: React.FC = () => {
             return (
               <div key={g} className="admin-kit-settings" role="group" aria-label={groups[g] ?? g}>
                 <h3>{groups[g] ?? g}</h3>
-                {g === 'access' && <ChristmasCountdown />}
+                {g === 'access' && <NewYearCountdown />}
                 {rows.map((s) => (
                   <SettingRow key={s.key} s={s} busy={busy === s.key} onSave={(v, confirm) => save(s, v, confirm)} />
                 ))}

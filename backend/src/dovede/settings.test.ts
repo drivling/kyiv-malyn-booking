@@ -53,6 +53,36 @@ test('адмінка може закрити публічну сторінку �
   assert.equal((await settings.set('access.public', null)).value, true);
 });
 
+test('Новий рік за львівським часом: сторінка сама відкривається всім о 00:25; «вимкнено» діє лише після цього', async () => {
+  let at = new Date('2026-12-31T22:24:59.999Z');
+  const rows: { key: string; value: unknown; updatedAt: Date }[] = [];
+  const prisma = {
+    dovedeSetting: {
+      findMany: async () => rows,
+      upsert: async ({ where, create }: { where: { key: string }; create: { value: unknown } }) => {
+        const row = { key: where.key, value: create.value, updatedAt: at };
+        rows.splice(0, rows.length, row);
+        return row;
+      },
+    },
+  } as unknown as PrismaClient;
+  // на сервері DOVEDE_PUBLIC лишається вимкненим — відкриття від нього не залежить
+  const settings = createDovedeSettings({ prisma, env: { DOVEDE_PUBLIC: 'OFF' }, now: () => at });
+
+  // власник перевірив вмикач до Нового року й вимкнув — відкриття це не скасовує
+  await settings.set('access.public', false);
+  assert.equal(await settings.bool('access.public'), false);
+  at = new Date('2026-12-31T22:25:00.000Z');
+  assert.equal(await settings.bool('access.public'), true, 'та сама мить, без нового читання бази й без деплою');
+  const view = await settings.view('access.public');
+  assert.deepEqual([view.value, view.default, view.stored, view.updatedAt], [true, true, null, null]);
+
+  // після відкриття вмикач знову головний
+  assert.equal((await settings.set('access.public', false)).value, false);
+  assert.equal(await settings.bool('access.public'), false);
+  assert.equal(await settings.bool('ai.enabled'), true);
+});
+
 test('збій читання закриває публічний доступ, але не підміняє збережене значення в адмінці', async () => {
   let readable = false;
   const db = fakePrisma(() => readable);

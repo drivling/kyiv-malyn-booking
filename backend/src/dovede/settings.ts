@@ -9,7 +9,7 @@
  * адмінка увімкнути не може — рядок показує «вимкнено на сервері». Ключі й паролі тут не живуть ніколи.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { isDovedePublic } from './access';
+import { DOVEDE_OPENS_AT, isDovedePublic } from './access';
 
 export type SettingGroup = 'access' | 'ai' | 'google' | 'learning';
 export type SettingKind = 'int' | 'bool';
@@ -31,6 +31,11 @@ export interface SettingDef {
   defaultFrom: (env: NodeJS.ProcessEnv) => { value: number | boolean; source: 'env' | 'code' };
   /** вмикач: змінна середовища, яка вимикає назавжди (адмінка тоді не вмикає) */
   masterOff?: (env: NodeJS.ProcessEnv) => string | null;
+  /**
+   * вмикач, який сам вмикається в цю мить: далі типове — «увімкнено», а «вимкнено», збережене раніше за неї, вже не
+   * діє (інакше давнє «вимкнути» мовчки скасувало б відкриття). «Вимкнено» після неї — діє.
+   */
+  onFrom?: Date;
 }
 
 const envInt = (name: string, code: number, min = 0) => (env: NodeJS.ProcessEnv) => {
@@ -62,7 +67,8 @@ export const DOVEDE_SETTINGS: readonly SettingDef[] = [
     group: 'access',
     kind: 'bool',
     label: 'Відкрити «Доведе» без пароля',
-    help: 'Увімкніть, щоб пустити всіх. Вимкніть, щоб залишити доступ лише запрошеним і адміну. Таймер доступ не змінює.',
+    help: '1 січня 2027 о 00:25 за Києвом сторінка сама відкриється для всіх. Увімкніть, щоб відкрити раніше. Щоб закрити її після відкриття, вимкніть тут — тоді знову потрібен пароль.',
+    onFrom: DOVEDE_OPENS_AT,
     defaultFrom: (env) => ({ value: isDovedePublic(env), source: env.DOVEDE_PUBLIC ? 'env' : 'code' }),
   },
   {
@@ -278,9 +284,11 @@ export function createDovedeSettings(deps: DovedeSettingsDeps) {
   }
 
   function viewOf(def: SettingDef, stored: { value: unknown; updatedAt: Date } | undefined): SettingView {
-    const dflt = def.defaultFrom(env);
+    const due = def.onFrom != null && now().getTime() >= def.onFrom.getTime();
+    const dflt = due ? { value: true, source: 'code' as const } : def.defaultFrom(env);
     const lockedBy = def.masterOff?.(env) ?? null;
-    const own = stored && validSettingValue(def, stored.value) ? (stored.value as number | boolean) : null;
+    const outdated = due && stored?.value === false && stored.updatedAt.getTime() < def.onFrom!.getTime();
+    const own = stored && !outdated && validSettingValue(def, stored.value) ? (stored.value as number | boolean) : null;
     const value = lockedBy ? false : own ?? dflt.value;
     return {
       key: def.key,

@@ -35,7 +35,7 @@ import { loadLvivStreets, lvivSpot } from './lviv/lvivStreets';
 import { korostenStopForName } from './korosten/korostenPlaces';
 import { LVIV, buildLvivPlaces, hasMalynOnlyPlaceForLviv, isLvivQuestion, lvivShape, lvivStopForName, mentionsLviv, mentionsOtherThanLviv, namesLvivAsEnd, remapForLviv } from './lviv/lvivCity';
 import { DEFAULT_TRANSPORT_CITY } from '@/site/transportCity';
-import { ChristmasCountdown } from './ChristmasCountdown';
+import { NewYearCountdown } from './NewYearCountdown';
 import { useDovedeAccess } from './access';
 import { useDovedeIcons } from './brandIcons';
 import { DOVEDE_DESCRIPTION, DOVEDE_OG, DOVEDE_TITLE } from '../../../scripts/dovede-brand.mjs';
@@ -250,7 +250,7 @@ function Lock({
           ) : null}
         </form>
       )}
-      {!checking && <ChristmasCountdown />}
+      {!checking && <NewYearCountdown />}
     </div>
   );
 }

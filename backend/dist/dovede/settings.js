@@ -43,7 +43,8 @@ exports.DOVEDE_SETTINGS = [
         group: 'access',
         kind: 'bool',
         label: 'Відкрити «Доведе» без пароля',
-        help: 'Увімкніть, щоб пустити всіх. Вимкніть, щоб залишити доступ лише запрошеним і адміну. Таймер доступ не змінює.',
+        help: '1 січня 2027 о 00:25 за Києвом сторінка сама відкриється для всіх. Увімкніть, щоб відкрити раніше. Щоб закрити її після відкриття, вимкніть тут — тоді знову потрібен пароль.',
+        onFrom: access_1.DOVEDE_OPENS_AT,
         defaultFrom: (env) => ({ value: (0, access_1.isDovedePublic)(env), source: env.DOVEDE_PUBLIC ? 'env' : 'code' }),
     },
     {
@@ -222,9 +223,11 @@ function createDovedeSettings(deps) {
         return memo.rows;
     }
     function viewOf(def, stored) {
-        const dflt = def.defaultFrom(env);
+        const due = def.onFrom != null && now().getTime() >= def.onFrom.getTime();
+        const dflt = due ? { value: true, source: 'code' } : def.defaultFrom(env);
         const lockedBy = def.masterOff?.(env) ?? null;
-        const own = stored && validSettingValue(def, stored.value) ? stored.value : null;
+        const outdated = due && stored?.value === false && stored.updatedAt.getTime() < def.onFrom.getTime();
+        const own = stored && !outdated && validSettingValue(def, stored.value) ? stored.value : null;
         const value = lockedBy ? false : own ?? dflt.value;
         return {
             key: def.key,

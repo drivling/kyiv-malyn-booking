@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import './ChristmasCountdown.css';
+import { NEW_YEAR_OPENING } from './newYearOpening';
+import './NewYearCountdown.css';
 
-// Одноразовий відлік. У грудні Львів і Київ живуть за UTC+2.
-const christmas = Date.parse('2026-12-25T00:25:00+02:00');
-const remaining = () => Math.max(0, Math.ceil((christmas - Date.now()) / 1000));
+const remaining = () => Math.max(0, Math.ceil((NEW_YEAR_OPENING - Date.now()) / 1000));
 
-export function ChristmasCountdown() {
+/** Відлік до публічного відкриття. Доступ він не змінює: у цю мить сторінку відкриває сервер (access.ts питає його) */
+export function NewYearCountdown() {
   const [seconds, setSeconds] = useState(remaining);
   const finished = seconds === 0;
 
@@ -22,10 +22,10 @@ export function ChristmasCountdown() {
     .join(':');
 
   return (
-    <div className="dv-christmas">
-      <span aria-hidden="true">✦ </span>До Різдва
+    <div className="dv-newyear">
+      <span aria-hidden="true">✦ </span>Відкриємось для всіх на Новий рік
       <strong role="timer">{days > 0 ? `${days} дн. ` : ''}{clock}</strong>
-      25 грудня о 00:25 за львівським часом 😉
+      1 січня о 00:25 за львівським часом 😉
     </div>
   );
 }

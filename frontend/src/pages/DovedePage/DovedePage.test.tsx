@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { fireEvent } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { useLocation } from 'react-router-dom';
 import { renderWithProviders, screen, waitFor, within } from '@/test/utils';
 import { http, HttpResponse } from 'msw';
@@ -447,6 +447,30 @@ describe('«Доведе» — доступ за паролем запрошен
     vi.spyOn(apiClient, 'dovedeAccess').mockResolvedValue({ open: true, allowed: true });
     renderWithProviders(<DovedePage />, { initialEntries: ['/dovede'] });
     expect(await screen.findByLabelText('Куди вам потрібно доїхати?')).toBeInTheDocument();
+  });
+
+  it('Новий рік за львівським часом: закрита вкладка сама відкривається, щойно сервер відкрив сторінку всім', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-31T22:24:50Z'), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      const access = vi.spyOn(apiClient, 'dovedeAccess').mockResolvedValue({ open: false, allowed: false });
+      renderWithProviders(<DovedePage />, { initialEntries: ['/dovede'] });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByLabelText('Пароль')).toBeInTheDocument();
+      expect(screen.getByRole('timer')).toHaveTextContent('00:00:10');
+
+      // годинник браузера поспішає: сервер ще каже «закрито» — поле пароля лишається, питаємо знову
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(access).toHaveBeenCalledTimes(2);
+      expect(screen.getByLabelText('Пароль')).toBeInTheDocument();
+      expect(screen.queryByRole('timer')).not.toBeInTheDocument();
+
+      access.mockResolvedValue({ open: true, allowed: true });
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(screen.getByLabelText('Куди вам потрібно доїхати?')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Пароль')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('сервер не відповідає — поле пароля з поясненням', async () => {
