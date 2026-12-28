@@ -17,10 +17,12 @@ import {
   eltrainSyncAlertHtml,
   eltrainSyncSummary,
   inheritPrice,
+  looksLikeBadParse,
   planPair,
   reportHasChanges,
   rowsForPair,
   runEltrainSync,
+  type EltrainRow,
   type ExistingEltrainRow,
 } from './eltrain-sync';
 
@@ -115,6 +117,53 @@ describe('planPair', () => {
     const [row] = rowsForPair(fromKyiv, { from: 'Kyiv', to: 'Korosten' });
     const plan = planPair([row!], [existingRow(1, { ...row!, activeWeekdays: [7, 6, 5, 4, 3, 2, 1] })]);
     expect(plan).toMatchObject({ create: [], update: [], remove: [], unchanged: 1 });
+  });
+
+  // Київ → Коростень 27.12.2026: з 26 грудня УЗ дала поїздам нові номери, а два 6621 стали одним 6615
+  const renumberedBase = [
+    existingRow(95, { tripNumber: '6601', departureTime: '05:35', arrivalTime: '09:11', durationMinutes: 216, boardingPlace: 'Київ-Пас. (Приміський)', alightingPlace: 'Коростень' }),
+    existingRow(97, { tripNumber: '6613', departureTime: '14:51', arrivalTime: '18:20', durationMinutes: 209, boardingPlace: 'Київ-Пас. (Приміський)', alightingPlace: 'Коростень' }),
+    existingRow(99, { tripNumber: '6621', departureTime: '18:51', arrivalTime: '21:55', durationMinutes: 184, activeWeekdays: [6, 7], boardingPlace: 'з.п. Борщагівка', alightingPlace: 'Коростень' }),
+    existingRow(100, { tripNumber: '6621', departureTime: '18:59', arrivalTime: '21:55', durationMinutes: 176, activeWeekdays: [1, 2, 3, 4, 5], boardingPlace: 'Святошин', alightingPlace: 'Коростень' }),
+  ];
+  const everyDay = [1, 2, 3, 4, 5, 6, 7];
+  const renumberedPage: EltrainRow[] = [
+    { tripNumber: '6601', departureTime: '05:35', arrivalTime: '09:11', durationMinutes: 216, activeWeekdays: everyDay, boardingPlace: 'Київ-Пас. (Приміський)', alightingPlace: 'Коростень' },
+    { tripNumber: '6609', departureTime: '14:51', arrivalTime: '18:18', durationMinutes: 207, activeWeekdays: everyDay, boardingPlace: 'Київ-Пас. (Приміський)', alightingPlace: 'Коростень' },
+    { tripNumber: '6615', departureTime: '18:05', arrivalTime: '21:42', durationMinutes: 217, activeWeekdays: everyDay, boardingPlace: 'з.п. Київ-Пас. (Північна)', alightingPlace: 'Коростень' },
+  ];
+
+  it('перенумеровані поїзди оновлюються, а не зникають, і захист пари не спрацьовує', () => {
+    const plan = planPair(renumberedPage, renumberedBase);
+    expect(plan.update.map((u) => [u.id, u.after.tripNumber, u.after.departureTime, u.after.arrivalTime])).toEqual([
+      [97, '6609', '14:51', '18:18'],
+      [99, '6615', '18:05', '21:42'],
+    ]);
+    expect(plan.remove.map((r) => r.id)).toEqual([100]);
+    expect(plan.create).toEqual([]);
+    expect(plan.unchanged).toBe(1);
+    expect(looksLikeBadParse(plan, renumberedBase.length)).toBe(false);
+  });
+
+  it('інший час, інші дні чи інший клас номера — не перенумерований поїзд', () => {
+    const base = existingRow(1, { tripNumber: '6613', departureTime: '14:51', arrivalTime: '18:20', activeWeekdays: [1, 2, 3, 4, 5] });
+    const page = (r: Partial<EltrainRow>): EltrainRow => ({ ...renumberedPage[1]!, ...r });
+    for (const row of [
+      page({ departureTime: '15:12', arrivalTime: '18:41' }),
+      page({ activeWeekdays: [6, 7] }),
+      page({ tripNumber: '861' }),
+    ]) {
+      expect(planPair([row], [base])).toMatchObject({ update: [], create: [{ tripNumber: row.tripNumber }], remove: [{ id: 1 }] });
+    }
+  });
+
+  it('номер, який лишився на сторінці, не вважається перенумерованим', () => {
+    const plan = planPair(
+      [{ ...renumberedPage[1]!, tripNumber: '6601' }, renumberedPage[1]!],
+      [renumberedBase[0]!, existingRow(98, { tripNumber: '6601', departureTime: '14:40', arrivalTime: '18:10' })]
+    );
+    expect(plan.update.every((u) => u.after.tripNumber === '6601')).toBe(true);
+    expect(plan.create.map((r) => r.tripNumber)).toEqual(['6609']);
   });
 });
 
@@ -345,7 +394,8 @@ describe('runEltrainSync', () => {
 
   it('пару, де зникла б більша частина рейсів, пропускає без force', async () => {
     const seed = prodLikeSeed().filter((s) => s.route === 'Malyn-Korosten');
-    for (const s of seed) s.tripNumber = `9${s.tripNumber}`; // жоден номер не збігається зі сторінкою
+    // жоден номер і жоден час не збігаються зі сторінкою: так виглядає сторінка, розібрана не так
+    seed.forEach((s, i) => Object.assign(s, { tripNumber: `99${i}0`, departureTime: `0${i}:10`, arrivalTime: `0${i}:50` }));
     const db = memoryPrisma(seed);
     const sources = [{ url: URL_FROM_KYIV, pairs: [{ from: 'Malyn', to: 'Korosten' }] }];
     const report = await runEltrainSync(db.prisma, { fetchPage: fetchFixtures, sources });
@@ -357,6 +407,28 @@ describe('runEltrainSync', () => {
     expect(forced.pairs[0]).toMatchObject({ status: 'ok' });
     expect(forced.pairs[0]!.removed).toHaveLength(5);
     expect(forced.pairs[0]!.created).toHaveLength(5);
+  });
+
+  it('пара, де поїздам змінили номери, оновлюється сама: рядок, ціна й квиток лишаються', async () => {
+    const seed = prodLikeSeed().filter((s) => s.route === 'Malyn-Korosten');
+    for (const s of seed) {
+      if (s.tripNumber!.length === 4) Object.assign(s, { supportPhone: `Електричка ${s.tripNumber}`, tripNumber: `9${s.tripNumber!.slice(1)}` });
+    }
+    const ids = seed.map((s) => s.id);
+    const db = memoryPrisma(seed);
+    const sources = [{ url: URL_FROM_KYIV, pairs: [{ from: 'Malyn', to: 'Korosten' }] }];
+    const report = await runEltrainSync(db.prisma, { fetchPage: fetchFixtures, sources });
+    expect(report.pairs[0]).toMatchObject({ status: 'ok', created: [], removed: [], unchanged: 2 });
+    expect(report.pairs[0]!.updated.map((u) => [u.before.tripNumber, u.after.tripNumber])).toEqual([
+      ['9601', '6601'],
+      ['9613', '6613'],
+      ['9621', '6621'],
+    ]);
+    const rows = [...db.rows.values()];
+    expect(rows.map((s) => s.id)).toEqual(ids);
+    expect(rows.filter((s) => s.tripNumber!.length === 4)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ tripNumber: '6613', priceUah: 35, ticketPurchaseUrl: TICKET, supportPhone: null })])
+    );
   });
 
   it('скасований рейс з бронюваннями не видаляє', async () => {

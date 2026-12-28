@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.MIN_TRAINS_PER_PAGE = exports.ELTRAIN_SOURCES = void 0;
+exports.RENUMBER_MAX_SHIFT_MIN = exports.MIN_TRAINS_PER_PAGE = exports.ELTRAIN_SOURCES = void 0;
 exports.cityHasStation = cityHasStation;
 exports.rowForTrain = rowForTrain;
 exports.rowsForPair = rowsForPair;
@@ -130,9 +130,36 @@ function pickRow(r) {
     };
 }
 const digits = (s) => String(s ?? '').replace(/[^\d]/g, '');
+/** Перенумерований поїзд їде майже тоді ж: відправлення або прибуття відрізняється не більш як на стільки хвилин. */
+exports.RENUMBER_MAX_SHIFT_MIN = 20;
+/** Різниця двох часів доби в хвилинах (через північ — коротшим боком); null — часу немає. */
+function shiftMinutes(a, b) {
+    const fwd = (0, swrailway_eltrain_1.durationMinutesBetween)(a, b);
+    return fwd == null ? null : Math.min(fwd, 24 * 60 - fwd);
+}
+/**
+ * Наскільки рядок сторінки схожий на рядок бази з іншим номером (менше — ближче), null — це різні поїзди.
+ * Той самий поїзд: клас номера той самий (3 цифри — регіональний, 4 — приміський), є спільні дні, а
+ * відправлення або прибуття майже не змінилось (з новим розкладом поїзд може починати з іншої станції Києва).
+ */
+function renumberDistance(d, e) {
+    if (digits(d.tripNumber).length !== digits(e.tripNumber).length)
+        return null;
+    const days = (0, schedule_trip_1.normalizeActiveWeekdays)(e.activeWeekdays);
+    if (!(0, schedule_trip_1.normalizeActiveWeekdays)(d.activeWeekdays).some((x) => days.includes(x)))
+        return null;
+    const dep = shiftMinutes(d.departureTime, e.departureTime);
+    const arr = shiftMinutes(d.arrivalTime, e.arrivalTime);
+    const near = [dep, arr].filter((x) => x != null);
+    if (!near.length || Math.min(...near) > exports.RENUMBER_MAX_SHIFT_MIN)
+        return null;
+    return near.reduce((sum, x) => sum + x, 0);
+}
 /**
  * Що змінити в рядках пари. Зіставлення: номер + час відправлення → номер + станція посадки → номер,
- * коли з таким номером лишився один рядок з кожного боку. Решта сторінки — нові, решта бази — скасовані.
+ * коли з таким номером лишився один рядок з кожного боку → перенумеровані: номера сторінки немає в базі,
+ * номера бази немає на сторінці, а час майже той самий (найближчі пари першими). Решта сторінки — нові,
+ * решта бази — скасовані.
  */
 function planPair(desired, existing) {
     const leftD = desired.map((r) => pickRow(r));
@@ -157,6 +184,23 @@ function planPair(desired, existing) {
     take((d, e) => sameNumber(d, e) && d.departureTime === e.departureTime);
     take((d, e) => sameNumber(d, e) && lower(d.boardingPlace) === lower(e.boardingPlace ?? ''));
     take(sameNumber, true);
+    // УЗ час від часу змінює номери (26.12.2026: 6613 → 6609, 6621 → 6615) — це той самий поїзд, а не скасований і новий
+    const pageNumbers = new Set(desired.map((r) => digits(r.tripNumber)));
+    const baseNumbers = new Set(existing.map((r) => digits(r.tripNumber)));
+    const renumbered = leftD
+        .filter((d) => !baseNumbers.has(digits(d.tripNumber)))
+        .flatMap((d) => leftE
+        .filter((e) => !pageNumbers.has(digits(e.tripNumber)))
+        .map((e) => ({ d, e, distance: renumberDistance(d, e) })))
+        .filter((x) => x.distance != null)
+        .sort((a, b) => a.distance - b.distance);
+    for (const { d, e } of renumbered) {
+        if (!leftD.includes(d) || !leftE.includes(e))
+            continue;
+        pairs.push([d, e]);
+        leftD.splice(leftD.indexOf(d), 1);
+        leftE.splice(leftE.indexOf(e), 1);
+    }
     const update = [];
     let unchanged = 0;
     for (const [d, e] of pairs) {
@@ -311,6 +355,8 @@ async function syncPair(prisma, url, pair, trains, opts) {
                 where: { id: u.id },
                 data: {
                     tripNumber: u.after.tripNumber,
+                    // у старих рядках тут підпис «Електричка 6613» — з новим номером він хибний
+                    ...(digits(u.before.tripNumber) !== digits(u.after.tripNumber) ? { supportPhone: null } : {}),
                     departureTime: u.after.departureTime,
                     arrivalTime: u.after.arrivalTime,
                     durationMinutes: u.after.durationMinutes,
