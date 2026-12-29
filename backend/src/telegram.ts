@@ -7615,7 +7615,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
         });
         const schedules = allSchedules.filter(
           (s) =>
-            isScheduleActiveOnDate(s.activeWeekdays, selectedDate) &&
+            isScheduleActiveOnDate(s.activeWeekdays, selectedDate, s.runDates) &&
             scheduleMatchesOdAlongStops(s.tripRoute?.stops, from.id, to.id)
         );
 
@@ -7814,7 +7814,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
           orderBy: { departureTime: 'asc' },
         });
         const schedules = allSchedules.filter((s) =>
-          isScheduleActiveOnDate(s.activeWeekdays, selectedDate)
+          isScheduleActiveOnDate(s.activeWeekdays, selectedDate, s.runDates)
         );
 
         if (schedules.length === 0) {
@@ -7894,7 +7894,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
           return;
         }
 
-        if (!isScheduleActiveOnDate(schedule.activeWeekdays, selectedDate)) {
+        if (!isScheduleActiveOnDate(schedule.activeWeekdays, selectedDate, schedule.runDates)) {
           await bot?.answerCallbackQuery(query.id, {
             text: '❌ Рейс не курсує в цей день',
             show_alert: true,
@@ -8086,7 +8086,7 @@ const routeKeyboard = buildPoputkyFromKeyboard('addpassenger', points);
             throw new Error('Квитки на електричку купуються в застосунку перевізника');
           }
 
-          if (!isScheduleActiveOnDate(schedule.activeWeekdays, selectedDate)) {
+          if (!isScheduleActiveOnDate(schedule.activeWeekdays, selectedDate, schedule.runDates)) {
             throw new Error('Рейс не курсує в цей день');
           }
 

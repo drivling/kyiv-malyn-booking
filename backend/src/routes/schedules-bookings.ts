@@ -22,6 +22,7 @@ import {
   buildLegacyRouteKey,
   findOrCreateTripRoute,
   isScheduleActiveOnDate,
+  runDatesExpired,
   isVehicleType,
   normalizeActiveWeekdays,
   normalizeViaPointIds,
@@ -39,6 +40,14 @@ import { linkBookingVisitor, siteClientId } from '../people/site-phone';
 import { peoplePhone } from '../people/store';
 import { metaSenderFromEnv, sendSiteEvent, siteBrowserOf, siteMetaEvent, type MetaSender } from '../people/meta-capi';
 import { describeBotError } from '../telegram-log';
+import { kyivClock } from '../kyiv-time';
+
+/** Рейси на дату — або всі, крім рейсів на окремі дати, які вже минули. */
+function schedulesFor<T extends { activeWeekdays: unknown; runDates?: unknown }>(rows: T[], date: unknown): T[] {
+  if (date && typeof date === 'string') return rows.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date, s.runDates));
+  const today = kyivClock(new Date()).date;
+  return rows.filter((s) => !runDatesExpired(s.runDates, today));
+}
 
 async function buildAvailabilityPayload(
   prisma: PrismaClient,
@@ -50,6 +59,7 @@ async function buildAvailabilityPayload(
     vehicleType: string;
     ticketPurchaseUrl: string | null;
     activeWeekdays: unknown;
+    runDates?: unknown;
   },
   date: string
 ) {
@@ -65,7 +75,7 @@ async function buildAvailabilityPayload(
     };
   }
 
-  if (!isScheduleActiveOnDate(schedule.activeWeekdays, date)) {
+  if (!isScheduleActiveOnDate(schedule.activeWeekdays, date, schedule.runDates)) {
     return {
       scheduleId: schedule.id,
       maxSeats: schedule.maxSeats,
@@ -296,9 +306,7 @@ export function createSchedulesBookingsRouter(deps: {
       orderBy: [{ route: 'asc' }, { departureTime: 'asc' }],
     });
 
-    if (date && typeof date === 'string') {
-      schedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date));
-    }
+    schedules = schedulesFor(schedules, date);
 
     if (typeof fromCode === 'string' && typeof toCode === 'string' && fromCode.trim() && toCode.trim()) {
       const points = await getCatalogPoints(prisma);
@@ -328,9 +336,7 @@ export function createSchedulesBookingsRouter(deps: {
       orderBy: { departureTime: 'asc' },
     });
 
-    if (date && typeof date === 'string') {
-      schedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date));
-    }
+    schedules = schedulesFor(schedules, date);
 
     res.json(schedules);
   });
@@ -729,7 +735,7 @@ export function createSchedulesBookingsRouter(deps: {
       });
     }
 
-    if (!isScheduleActiveOnDate(resolvedSchedule.activeWeekdays, date)) {
+    if (!isScheduleActiveOnDate(resolvedSchedule.activeWeekdays, date, resolvedSchedule.runDates)) {
       return res.status(400).json({ error: 'Рейс не курсує в обрану дату' });
     }
 

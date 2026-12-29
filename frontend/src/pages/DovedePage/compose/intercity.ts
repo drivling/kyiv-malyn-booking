@@ -65,7 +65,7 @@ export function intercityTrips(schedules: Schedule[], corridor: Corridor, isoDat
   for (const s of schedules) {
     const mode = modeOf(s);
     const dep = clockToMins(s.departureTime);
-    if (!mode || dep == null || !isScheduleActiveOnDate(s.activeWeekdays, isoDate)) continue;
+    if (!mode || dep == null || !isScheduleActiveOnDate(s.activeWeekdays, isoDate, s.runDates)) continue;
     const key = mode === 'elektrichka' && s.tripNumber ? `t${s.tripNumber}` : `s${s.id}`;
     if (seen.has(key)) continue;
     seen.add(key);

@@ -70,7 +70,7 @@ async function searchPoputky(prisma, input) {
     ]);
     const search = { fromId: from.id, toId: to.id, fromCode: from.code, toCode: to.code };
     const listings = listingRows.filter((l) => (0, poputky_od_1.listingMatchesSearchOd)(l, search, catalog.itineraryByRouteId));
-    const schedules = scheduleRows.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, input.date) &&
+    const schedules = scheduleRows.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, input.date, s.runDates) &&
         (0, schedule_trip_1.scheduleMatchesOdAlongStops)(s.tripRoute?.stops, from.id, to.id));
     const marshrutky = schedules.filter((s) => s.vehicleType !== 'elektrichka');
     const bookings = marshrutky.length

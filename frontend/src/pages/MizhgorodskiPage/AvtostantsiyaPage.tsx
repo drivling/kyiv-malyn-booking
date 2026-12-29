@@ -8,7 +8,7 @@ import { useTransportDataset } from '@/pages/LocalTransportPage/dataset/useTrans
 import type { Schedule } from '@/types';
 import { getRouteLabel } from '@/utils/constants';
 import { vehicleLabel } from '@/utils/vehicleLabel';
-import { weekdaysLabel } from '@/utils/weekdays';
+import { tripDaysLabel } from '@/utils/weekdays';
 import { corridorPath } from './corridorLandings';
 import {
   AVTOSTANTSIYA_CANONICAL,
@@ -50,7 +50,7 @@ function BoardTable({ rows, arrivals = false }: { rows: Schedule[]; arrivals?: b
                 {vehicleLabel(s) !== 'Маршрутка' ? ` · ${vehicleLabel(s)}` : ''}
               </td>
               {arrivals && <td>{s.arrivalTime ?? <span className="corridor-muted">—</span>}</td>}
-              <td>{weekdaysLabel(s.activeWeekdays)}</td>
+              <td>{tripDaysLabel(s)}</td>
               <td>{s.priceUah != null ? <strong>{s.priceUah} грн</strong> : <span className="corridor-muted">—</span>}</td>
               <td>{s.boardingPlace ?? <span className="corridor-muted">—</span>}</td>
             </tr>
@@ -121,7 +121,7 @@ export function AvtostantsiyaPage() {
           itemListElement: g.rows.map((s, i) => ({
             '@type': 'ListItem',
             position: i + 1,
-            name: `${s.departureTime} · ${label(s)} · ${weekdaysLabel(s.activeWeekdays)}${s.priceUah != null ? ` · ${s.priceUah} грн` : ''}`,
+            name: `${s.departureTime} · ${label(s)} · ${tripDaysLabel(s)}${s.priceUah != null ? ` · ${s.priceUah} грн` : ''}`,
           })),
         })),
       ],

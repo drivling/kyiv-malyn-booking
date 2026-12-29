@@ -14,7 +14,13 @@ export function isoWeekdayFromDate(date: string): number {
   return js === 0 ? 7 : js;
 }
 
-export function isScheduleActiveOnDate(activeWeekdays: number[] | undefined | null, date: string): boolean {
+/** Чи їде рейс цього дня: з `runDates` — лише в ці дати, інакше за днями тижня. */
+export function isScheduleActiveOnDate(
+  activeWeekdays: number[] | undefined | null,
+  date: string,
+  runDates?: string[] | null
+): boolean {
+  if (Array.isArray(runDates) && runDates.length > 0) return runDates.includes(date.slice(0, 10));
   const days =
     Array.isArray(activeWeekdays) && activeWeekdays.length > 0
       ? activeWeekdays

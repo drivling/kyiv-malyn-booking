@@ -6,6 +6,8 @@ exports.buildLegacyRouteKey = buildLegacyRouteKey;
 exports.normalizeViaPointIds = normalizeViaPointIds;
 exports.normalizeActiveWeekdays = normalizeActiveWeekdays;
 exports.isoWeekdayFromDate = isoWeekdayFromDate;
+exports.normalizeRunDates = normalizeRunDates;
+exports.runDatesExpired = runDatesExpired;
 exports.isScheduleActiveOnDate = isScheduleActiveOnDate;
 exports.parseHhMm = parseHhMm;
 exports.formatHhMm = formatHhMm;
@@ -74,7 +76,34 @@ function isoWeekdayFromDate(date) {
     const js = d.getDay(); // 0=Sun … 6=Sat
     return js === 0 ? 7 : js;
 }
-function isScheduleActiveOnDate(activeWeekdays, date) {
+/** Окремі дати рейсу (`Schedule.runDates`): лише справжні YYYY-MM-DD, без повторів, за зростанням. */
+function normalizeRunDates(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    const dates = raw.filter((d) => {
+        if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d))
+            return false;
+        const t = new Date(`${d}T00:00:00Z`);
+        return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+    });
+    return [...new Set(dates)].sort();
+}
+/** Рейс на окремі дати, остання з яких уже минула (`today` — київська дата YYYY-MM-DD). */
+function runDatesExpired(runDates, today) {
+    const dates = normalizeRunDates(runDates);
+    return dates.length > 0 && dates[dates.length - 1] < today;
+}
+function isoDate(date) {
+    if (typeof date === 'string')
+        return date.slice(0, 10);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+/** Чи їде рейс цього дня: з `runDates` — лише в ці дати, інакше за днями тижня. */
+function isScheduleActiveOnDate(activeWeekdays, date, runDates) {
+    const dates = normalizeRunDates(runDates);
+    if (dates.length > 0)
+        return dates.includes(isoDate(date));
     const days = normalizeActiveWeekdays(activeWeekdays);
     return days.includes(isoWeekdayFromDate(date));
 }

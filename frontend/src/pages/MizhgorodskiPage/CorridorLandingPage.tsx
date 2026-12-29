@@ -5,7 +5,7 @@ import { FaqAnswerText } from '@/components/FaqAnswerText';
 import { usePageSeo } from '@/hooks';
 import { TELEGRAM_BOT_URL, TELEGRAM_BOT_USERNAME } from '@/pages/SupportPage/supportContent';
 import type { Schedule } from '@/types';
-import { tripsPerDayText, weekdaysLabel } from '@/utils/weekdays';
+import { hasRunDates, tripDaysLabel, tripsPerDayText } from '@/utils/weekdays';
 import { vehicleLabel } from '@/utils/vehicleLabel';
 import {
   ROUTES,
@@ -27,7 +27,7 @@ function buildScheduleFaq(
 ): Array<{ q: string; a: string }> {
   // Рахуємо лише маршрутки: електрички йдуть окремим рядком (правило D4)
   const buses = schedules.filter((s) => (s.vehicleType ?? 'marshrutka') !== 'elektrichka');
-  const trains = schedules.filter((s) => s.vehicleType === 'elektrichka');
+  const trains = schedules.filter((s) => s.vehicleType === 'elektrichka' && !hasRunDates(s));
   const times = buses.map((s) => s.departureTime).sort();
   const first = times[0];
   const last = times[times.length - 1];
@@ -128,7 +128,7 @@ export function CorridorLandingPage() {
         itemListElement: schedules.map((s, i) => ({
           '@type': 'ListItem',
           position: i + 1,
-          name: `${s.departureTime} · ${ROUTES[s.route] ?? s.tripRoute?.labelUk ?? ''} · ${weekdaysLabel(s.activeWeekdays)}${
+          name: `${s.departureTime} · ${ROUTES[s.route] ?? s.tripRoute?.labelUk ?? ''} · ${tripDaysLabel(s)}${
             s.priceUah != null ? ` · ${s.priceUah} грн` : ''
           }`,
         })),
@@ -137,13 +137,16 @@ export function CorridorLandingPage() {
     return { '@context': 'https://schema.org', '@graph': graph };
   }, [landing, faq, schedules]);
 
+  // Святкові рейси на окремі дати є в таблиці, але не в «з … до …» щотижневого розкладу
+  const regular = schedules.filter((s) => !hasRunDates(s));
+
   usePageSeo(
     landing
       ? {
           title: landing.title,
           canonicalUrl: `https://malin.kiev.ua${corridorPath(landing.slug)}`,
-          description: schedules.length
-            ? `${landing.description} Розклад: ${schedules.length} рейсів, з ${schedules[0].departureTime} до ${schedules[schedules.length - 1].departureTime}.`
+          description: regular.length
+            ? `${landing.description} Розклад: ${regular.length} рейсів, з ${regular[0].departureTime} до ${regular[regular.length - 1].departureTime}.`
             : landing.description,
           jsonLdId: `corridor-jsonld-${landing.slug}`,
           jsonLd,
@@ -236,7 +239,7 @@ export function CorridorLandingPage() {
                       </td>
                       <td>{ROUTES[s.route] ?? s.tripRoute?.labelUk ?? '—'}</td>
                       <td>{vehicleLabel(s)}</td>
-                      <td>{weekdaysLabel(s.activeWeekdays)}</td>
+                      <td>{tripDaysLabel(s)}</td>
                       <td>
                         {s.priceUah != null ? (
                           <strong>{s.priceUah} грн</strong>

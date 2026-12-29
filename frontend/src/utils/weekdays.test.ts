@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDaily, normalizeWeekdays, tripsPerDay, tripsPerDayText, weekdaysLabel } from './weekdays';
+import { hasRunDates, isDaily, normalizeWeekdays, tripDaysLabel, tripsPerDay, tripsPerDayText, weekdaysLabel } from './weekdays';
 
 describe('weekdays', () => {
   it('labels ranges and lists in Ukrainian short form', () => {
@@ -25,5 +25,14 @@ describe('weekdays', () => {
     expect(tripsPerDay(rows)).toEqual({ min: 1, max: 3 });
     expect(tripsPerDayText(rows)).toBe('від 1 до 3 рейсів залежно від дня тижня');
     expect(tripsPerDayText([{ activeWeekdays: null }, {}])).toBe('2 рейсів щодня');
+  });
+
+  it('labels trips on separate dates and keeps them out of weekly counts', () => {
+    const holiday = { activeWeekdays: [3, 4, 5], runDates: ['2027-01-06', '2026-12-31', '2027-01-01', '2027-01-07'] };
+    expect(hasRunDates(holiday)).toBe(true);
+    expect(tripDaysLabel(holiday)).toBe('лише 31 груд., 1, 6, 7 січ.');
+    expect(tripDaysLabel({ activeWeekdays: [1, 2, 3, 4, 5], runDates: [] })).toBe('Пн–Пт');
+    expect(tripDaysLabel({})).toBe('щодня');
+    expect(tripsPerDay([{ activeWeekdays: null }, holiday])).toEqual({ min: 1, max: 1 });
   });
 });

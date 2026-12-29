@@ -16,6 +16,7 @@ exports.problemSignature = problemSignature;
 exports.createEltrainSyncTick = createEltrainSyncTick;
 const swrailway_eltrain_1 = require("./swrailway-eltrain");
 const schedule_trip_1 = require("./schedule-trip");
+const kyiv_time_1 = require("./kyiv-time");
 const RID68 = 'https://swrailway.gov.ua/timetable/eltrain/?gid=1&rid=68';
 /** Лінія Київ – Тетерів – Коростень: `reverse=1` — з Києва, `reverse=2` — до Києва. */
 exports.ELTRAIN_SOURCES = [
@@ -391,6 +392,22 @@ async function syncPair(prisma, url, pair, trains, opts) {
     });
     return report;
 }
+/** Прибирає електрички на окремі дати, остання з яких минула. Рядок із бронюваннями лишає (FK Restrict). */
+async function removeExpiredDatedTrains(prisma, now) {
+    const today = (0, kyiv_time_1.kyivClock)(now).date;
+    const manual = await prisma.schedule.findMany({
+        where: { vehicleType: 'elektrichka', timetableSourceUrl: null },
+        select: { id: true, route: true, tripNumber: true, departureTime: true, runDates: true },
+    });
+    const removed = [];
+    for (const s of manual.filter((x) => (0, schedule_trip_1.runDatesExpired)(x.runDates, today))) {
+        if ((await prisma.booking.count({ where: { scheduleId: s.id } })) > 0)
+            continue;
+        await prisma.schedule.deleteMany({ where: { id: { in: [s.id] } } });
+        removed.push(`№${s.tripNumber ?? '?'} ${s.route} ${s.departureTime}`);
+    }
+    return removed;
+}
 /** Синхронізує всі пари всіх сторінок. Помилка однієї сторінки не зупиняє інші. */
 async function runEltrainSync(prisma, deps = {}) {
     const sources = deps.sources ?? exports.ELTRAIN_SOURCES;
@@ -398,6 +415,11 @@ async function runEltrainSync(prisma, deps = {}) {
     const dryRun = Boolean(deps.dryRun);
     const force = Boolean(deps.force);
     const report = { dryRun, pairs: [], errors: [] };
+    if (!dryRun) {
+        const expired = await removeExpiredDatedTrains(prisma, deps.now?.() ?? new Date());
+        if (expired.length)
+            (deps.log ?? console.log)(`🚆 Електрички на окремі дати минули, прибрано: ${expired.join(', ')}`);
+    }
     const anyTicket = await prisma.schedule.findFirst({
         where: { vehicleType: 'elektrichka', NOT: { ticketPurchaseUrl: null } },
         select: { ticketPurchaseUrl: true },
@@ -513,7 +535,7 @@ function createEltrainSyncTick(prisma, deps) {
     let lastProblems = '';
     const log = deps.log ?? ((m) => console.log(m));
     return async () => {
-        const report = await runEltrainSync(prisma, { fetchPage: deps.fetchPage });
+        const report = await runEltrainSync(prisma, { fetchPage: deps.fetchPage, log });
         const problems = problemSignature(report);
         const newProblems = problems !== '' && problems !== lastProblems;
         if (reportHasChanges(report) || newProblems) {

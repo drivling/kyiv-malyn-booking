@@ -6487,7 +6487,7 @@ ${(0, telegram_referral_1.buildReferralHelpSection)()}
                     },
                     orderBy: { departureTime: 'asc' },
                 });
-                const schedules = allSchedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, selectedDate) &&
+                const schedules = allSchedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, selectedDate, s.runDates) &&
                     (0, schedule_trip_1.scheduleMatchesOdAlongStops)(s.tripRoute?.stops, from.id, to.id));
                 if (schedules.length === 0) {
                     await bot?.editMessageText('❌ <b>Немає доступних рейсів</b> за розкладом для цього напрямку.\n\n' +
@@ -6642,7 +6642,7 @@ ${(0, telegram_referral_1.buildReferralHelpSection)()}
                     },
                     orderBy: { departureTime: 'asc' },
                 });
-                const schedules = allSchedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, selectedDate));
+                const schedules = allSchedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, selectedDate, s.runDates));
                 if (schedules.length === 0) {
                     await bot?.editMessageText('❌ <b>Немає рейсів електрички</b> на цю дату.\n\n' +
                         'Спробуйте інший напрямок або дату.\n\n' +
@@ -6708,7 +6708,7 @@ ${(0, telegram_referral_1.buildReferralHelpSection)()}
                     });
                     return;
                 }
-                if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, selectedDate)) {
+                if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, selectedDate, schedule.runDates)) {
                     await bot?.answerCallbackQuery(query.id, {
                         text: '❌ Рейс не курсує в цей день',
                         show_alert: true,
@@ -6868,7 +6868,7 @@ ${(0, telegram_referral_1.buildReferralHelpSection)()}
                     if (schedule.vehicleType === 'elektrichka') {
                         throw new Error('Квитки на електричку купуються в застосунку перевізника');
                     }
-                    if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, selectedDate)) {
+                    if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, selectedDate, schedule.runDates)) {
                         throw new Error('Рейс не курсує в цей день');
                     }
                     const existingBookings = await tgPrisma.booking.findMany({

@@ -69,6 +69,8 @@ export interface Schedule {
   /** URL сторінки розкладу (SW Railway) для парсера */
   timetableSourceUrl?: string | null;
   activeWeekdays?: number[];
+  /** Окремі дати рейсу YYYY-MM-DD (святкові потяги); порожньо — рейс їздить за activeWeekdays */
+  runDates?: string[] | null;
   createdAt: string;
   updatedAt: string;
 }
