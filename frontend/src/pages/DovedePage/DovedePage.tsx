@@ -43,7 +43,7 @@ import { DovedeIntro, type IntroEvent } from './intro/DovedeIntro';
 import { INTRO_NAME } from './intro/introMedia';
 import { newViewId, trackAd } from '@/ads/adEvents';
 import { introSeen } from './intro/introState';
-import { cityAsks, classify, defaultCarMinutes, composeStories, corridorCities, resolveDate, rideDepartures, type DriveEstimate } from './compose/composeStories';
+import { cityAsks, classify, carMinutesFor, composeStories, corridorCities, resolveDate, rideDepartures, type DriveEstimate } from './compose/composeStories';
 import { placesInNote, type NoteDir } from './nlu/notePlaces';
 import { clock, shareText } from './compose/narrate';
 import { cityAskKey, type CityRoute, type ComposeOutcome, type Story } from './compose/types';
@@ -374,7 +374,7 @@ function DovedeSearch({
         const got = times.length && cities ? await apiClient.dovedeDriveTime({ from: cities.from, to: cities.to, date: d, times }) : null;
         return (depMins: number): DriveEstimate => {
           const exact = got?.minutes[clock(depMins)];
-          return exact ? { minutes: exact, traffic: got!.source === 'traffic' } : { minutes: got?.fixedMinutes ?? defaultCarMinutes(shape.kind === 'to_malyn' || shape.kind === 'from_malyn' ? shape.far : 'Kyiv'), traffic: false };
+          return exact ? { minutes: exact, traffic: got!.source === 'traffic' } : { minutes: got?.fixedMinutes ?? carMinutesFor(shape), traffic: false };
         };
       };
       const driveFor = (d: string, listings: ViberListing[]) => driveFor0(d, listings, intent);
@@ -505,12 +505,13 @@ function DovedeSearch({
       }
       if (!chosen && !corridor && onCity) {
         // з Коростеня назад до Малина: назване інше місто, Коростень як кінець поїздки або місце, яке є лише в Малині
-        // («з Царського села на вокзал» — без коростенських слів); окремої кнопки «до Малина» на сторінці нема
+        // («з Царського села на вокзал» — без коростенських слів); окремої кнопки «до Малина» на сторінці нема.
+        // «Мені в Коростень», «зі Святошина в Коростень» до Коростеня не перемикаємо: звідти питання одразу повернулось би
         const other = korosten
           ? mentionsOtherCity(q) || namesKorostenAsEnd(q) || (!mentionsKorosten(q) && hasMalynOnlyPlace(parse.intent))
             ? DEFAULT_TRANSPORT_CITY
             : null
-          : isKorostenQuestion(q) && !isMalynKorostenTrip(q, parse.intent)
+          : isKorostenQuestion(q) && !isMalynKorostenTrip(q, parse.intent) && !namesKorostenAsEnd(q)
             ? KOROSTEN
             : null;
         if (other) {
@@ -1002,8 +1003,8 @@ function Result({
     case 'outside':
       return (
         <Panel title="Цю дорогу я ще вчу">
-          «Доведе» знає дороги Київ — Малин, Житомир — Малин, Коростень — Малин і міський транспорт Малина, Коростеня та
-          Львова. Інші напрямки — далі.
+          «Доведе» знає дороги Київ — Малин, Житомир — Малин, Коростень — Малин, Київ — Коростень і міський транспорт
+          Малина, Коростеня та Львова. Інші напрямки — далі.
         </Panel>
       );
     case 'city_link':

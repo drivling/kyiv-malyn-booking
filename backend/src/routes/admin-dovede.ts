@@ -28,7 +28,7 @@ import { cityPlaceIds, understandCity, understandFromEnv, type UnderstandCity, t
 import type { RouteLike } from '../dovede/prompt';
 import { buildStopPlaces, type StopLike } from '../dovede/stopPlaces';
 import { DEFAULT_TRANSPORT_CITY } from '../transport-city';
-import { DEFAULT_CAR_MINUTES, createDriveTime, type DriveTimeFn } from '../drive-time';
+import { createDriveTime, defaultCarMinutes, type DriveTimeFn } from '../drive-time';
 import { CITY_DAILY_CAP_MAX, CITY_DAILY_CAP_MIN, CITY_FRESH_DAYS_MAX, CITY_FRESH_DAYS_MIN, cityRoutesFromEnv, isValidDailyCap, isValidFreshDays, type CityCode, type CityRoutes } from '../dovede/city-route';
 import { kyivWallToUtc } from '../viber-listing-expiry';
 import { CampaignInputError, createCityCampaigns, type CampaignInput, type CityCampaigns } from '../dovede/city-campaign';
@@ -326,7 +326,7 @@ export function createAdminDovedeRouter(deps: {
       res.status(400).json({ error: 'from, to та date (YYYY-MM-DD) обовʼязкові' });
       return;
     }
-    let fixedMinutes = DEFAULT_CAR_MINUTES;
+    let fixedMinutes = defaultCarMinutes(from, to);
     try {
       const route = await prisma.tripRoute.findUnique({ where: { slug: `${from}-${to}` }, select: { carDurationMinutes: true } });
       if (route?.carDurationMinutes) fixedMinutes = route.carDurationMinutes;

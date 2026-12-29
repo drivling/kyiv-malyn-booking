@@ -3,7 +3,7 @@
  */
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { createDriveTime, driveTimeDailyCap, DEFAULT_CAR_MINUTES } from './drive-time';
+import { createDriveTime, defaultCarMinutes, driveTimeDailyCap, DEFAULT_CAR_MINUTES } from './drive-time';
 
 const DEPART = new Date('2026-11-17T05:00:00.000Z');
 const NOW = Date.parse('2026-11-16T10:00:00.000Z');
@@ -29,6 +29,13 @@ test('сталий час не заданий — 1 год 35 хв', async () =>
   const drive = createDriveTime({ key: () => null, now: () => NOW });
   assert.equal((await drive({ fromCode: 'Malyn', toCode: 'Kyiv', departAt: DEPART, fixedMinutes: 0 })).minutes, DEFAULT_CAR_MINUTES);
   assert.equal(DEFAULT_CAR_MINUTES, 95);
+});
+
+test('сталий час за парою міст: Київ ↔ Коростень довша, решта — 1 год 35 хв', () => {
+  assert.equal(defaultCarMinutes('Kyiv', 'Korosten'), 135);
+  assert.equal(defaultCarMinutes('Korosten', 'Kyiv'), 135);
+  assert.equal(defaultCarMinutes('Kyiv', 'Malyn'), DEFAULT_CAR_MINUTES);
+  assert.equal(defaultCarMinutes('Korosten', 'Malyn'), DEFAULT_CAR_MINUTES);
 });
 
 test('з ключем: запит із заторами на час виїзду, без координат; відповідь — у хвилинах', async () => {

@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.DEFAULT_DRIVE_TIME_DAILY_CAP = exports.DEFAULT_CAR_MINUTES = void 0;
+exports.defaultCarMinutes = defaultCarMinutes;
 exports.driveTimeDailyCap = driveTimeDailyCap;
 exports.createDriveTime = createDriveTime;
 exports.driveTimeFromEnv = driveTimeFromEnv;
@@ -12,6 +13,10 @@ exports.driveTimeFromEnv = driveTimeFromEnv;
  * Відповідь Google живе лише в памʼяті 15 хв (за парою міст і годиною виїзду) — у базу її не пишемо.
  */
 exports.DEFAULT_CAR_MINUTES = 95;
+/** Сталий час дороги, коли в маршруті адмінки свого немає: Київ ↔ Коростень помітно довша за Київ ↔ Малин */
+function defaultCarMinutes(fromCode, toCode) {
+    return [fromCode, toCode].sort().join('-') === 'Korosten-Kyiv' ? 135 : exports.DEFAULT_CAR_MINUTES;
+}
 exports.DEFAULT_DRIVE_TIME_DAILY_CAP = 200;
 const CACHE_MS = 15 * 60000;
 const TIMEOUT_MS = 3000;

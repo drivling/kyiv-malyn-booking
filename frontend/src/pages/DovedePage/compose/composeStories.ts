@@ -21,9 +21,9 @@ import { resolvePlace } from '../nlu/places';
 import { landmarkById } from '../nlu/landmarks';
 import { streetPrecision } from '../nlu/streets';
 import { addDays, partEndMins, partStartMins } from '../nlu/parseLocal';
-import type { KyivNow, TripIntent, TripMode } from '../nlu/types';
+import type { KyivNow, PlaceRef, TripIntent, TripMode } from '../nlu/types';
 import { splitCityRoute } from './cityTransit';
-import { intercityTrips, type IntercityTrip } from './intercity';
+import { intercityTrips, kyivKorostenTrains, type IntercityTrip } from './intercity';
 import { clock, leadFor } from './narrate';
 import { sameNo, type RouteLike } from '../nlu/routes';
 import type { Endpoint } from '@/pages/LocalTransportPage/journey';
@@ -35,6 +35,8 @@ import { cityAskKey, type CityAsk, type CityRoute, type CityStep, type ComposeOu
 export type TripShape =
   | { kind: 'to_malyn'; far: FarCity; kyivPoint: string | null; dest: GazetteerPlace; detail?: string | null }
   | { kind: 'from_malyn'; far: FarCity; origin: GazetteerPlace; kyivPoint: string | null; detail?: string | null }
+  /** Київ ↔ Коростень напряму: електричка від вокзалу до вокзалу й попутки; Малин — лише по дорозі */
+  | { kind: 'kyiv_korosten'; to: 'Kyiv' | 'Korosten'; kyivPoint: string | null; kyivDetail: string | null; korostenDetail: string | null }
   | { kind: 'intra'; origin: GazetteerPlace; dest: GazetteerPlace }
   /** У межах Києва між двома точками, які ми знаємо: метро й міська електричка */
   | { kind: 'kyiv'; from: GazetteerPlace; to: GazetteerPlace }
@@ -45,7 +47,8 @@ export type TripShape =
   | { kind: 'unknown_place'; words: string[] }
   | { kind: 'outside'; city: string | null }
   | { kind: 'poputky'; fromCity: PlaceCity; toCity: PlaceCity }
-  | { kind: 'price'; city: boolean; corridor: boolean; far: FarCity }
+  /** `near: 'Kyiv'` — ціна дороги Київ ↔ Коростень; немає — другий кінець Малин */
+  | { kind: 'price'; city: boolean; corridor: boolean; far: FarCity; near?: 'Kyiv' }
   | { kind: 'contact' }
   | { kind: 'route_info'; routeIds: string[]; stop: GazetteerPlace | null }
   | { kind: 'not_trip'; intent: 'schedule' | 'other' };
@@ -81,6 +84,11 @@ function insideCity(far: CityAsk['city'], from: GazetteerPlace, to: GazetteerPla
   return { kind: 'city', far, from: a, to: b };
 }
 
+/** Київ ↔ Коростень: місце в Києві — точка словника або слова, у Коростені — слова (`korostenLeg` шукає зупинку) */
+function kyivKorosten(to: 'Kyiv' | 'Korosten', kyiv: GazetteerPlace, kyivRef: PlaceRef | null, korostenRef: PlaceRef | null): Extract<TripShape, { kind: 'kyiv_korosten' }> {
+  return { kind: 'kyiv_korosten', to, kyivPoint: kyiv.isCity ? null : kyiv.id, kyivDetail: kyiv.isCity ? kyivRef?.detail ?? null : null, korostenDetail: korostenRef?.detail ?? null };
+}
+
 export function classify(intent: TripIntent): TripShape {
   // «коли їде маршрутка Малин — Київ завтра» (schedule) — та сама відповідь, що й «як доїхати»: історії з часом
   const from = intent.from ? resolvePlace(intent.from.id) ?? null : null;
@@ -97,7 +105,8 @@ export function classify(intent: TripIntent): TripShape {
     const inCity = intent.modes.includes('city_bus') || (from?.city === 'Malyn' && to?.city === 'Malyn');
     const between = intent.modes.some((m) => m !== 'city_bus') || (from != null && to != null && from.city !== to.city) || [from, to].some((p) => p && p.city !== 'Malyn');
     const far: FarCity = [from, to].some((p) => p?.city === 'Zhytomyr') ? 'Zhytomyr' : [from, to].some((p) => p?.city === 'Korosten') ? 'Korosten' : 'Kyiv';
-    return { kind: 'price', city: inCity || !between, corridor: between || !inCity, far };
+    const direct = far === 'Korosten' && [from, to].some((p) => p?.city === 'Kyiv');
+    return { kind: 'price', city: inCity || !between, corridor: between || !inCity, far, ...(direct ? { near: 'Kyiv' as const } : {}) };
   }
   if (intent.intent !== 'trip' && intent.intent !== 'schedule' && intent.intent !== 'route') return { kind: 'not_trip', intent: intent.intent };
   if (intent.unknown.length && (!from || !to)) return { kind: 'unknown_place', words: intent.unknown };
@@ -111,6 +120,7 @@ export function classify(intent: TripIntent): TripShape {
   if (to.city === 'Kyiv') {
     // рідне місто сайту — Малин: «мені в Київ» = з Малина
     if (!from || from.city === 'Malyn') return { kind: 'from_malyn', far: 'Kyiv', origin: from ?? MALYN, kyivPoint: to.isCity ? null : to.id, detail: to.isCity ? intent.to?.detail ?? null : null };
+    if (from.city === 'Korosten') return kyivKorosten('Kyiv', to, intent.to, intent.from);
     // «з Почайни на Видубичі»: обидві точки — станції метро чи міської електрички
     if (from.city === 'Kyiv' && !from.isCity && !to.isCity && from.id !== to.id && KYIV_POINTS[from.id] && KYIV_POINTS[to.id]) return { kind: 'kyiv', from, to };
     // «Київ, з Предславинської 28 на Севастопольську площу»: місце словами — дорогу містом знає сервер
@@ -120,6 +130,7 @@ export function classify(intent: TripIntent): TripShape {
   // Коростеня. Місце в Коростені — `detail` (назва зупинки: korosten/korostenCity.ts `combineCorridor`)
   if (to.city === 'Korosten') {
     if (!from || from.city === 'Malyn') return { kind: 'from_malyn', far: 'Korosten', origin: from ?? MALYN, kyivPoint: null, detail: intent.to?.detail ?? null };
+    if (from.city === 'Kyiv') return kyivKorosten('Korosten', from, intent.from, intent.to);
     return { kind: 'outside', city: from.city };
   }
   // Житомир ↔ Малин: між містами — до автовокзалу Житомира й з нього; далі містом — крок `city`
@@ -142,9 +153,11 @@ export function classify(intent: TripIntent): TripShape {
 export function corridorCities(shape: TripShape): { from: string; to: string } | null {
   if (shape.kind === 'to_malyn') return { from: shape.far, to: 'Malyn' };
   if (shape.kind === 'from_malyn') return { from: 'Malyn', to: shape.far };
+  if (shape.kind === 'kyiv_korosten') return shape.to === 'Korosten' ? { from: 'Kyiv', to: 'Korosten' } : { from: 'Korosten', to: 'Kyiv' };
   if (shape.kind === 'poputky') return { from: shape.fromCity, to: shape.toCity };
   // ціни однакові в обидва боки — досить одного напрямку
   // на Житомир ціни в розкладі є лише в рейсів з Житомира
+  if (shape.kind === 'price' && shape.corridor && shape.near) return { from: shape.near, to: shape.far };
   if (shape.kind === 'price' && shape.corridor) return shape.far === 'Zhytomyr' ? { from: 'Zhytomyr', to: 'Malyn' } : { from: 'Malyn', to: shape.far };
   return null;
 }
@@ -947,6 +960,161 @@ function fromMalynOptions(input: ComposeInput, shape: Extract<TripShape, { kind:
   return out;
 }
 
+// ─── Київ ↔ Коростень ─────────────────────────────────────────────────────────────────────────
+
+type DirectShape = Extract<TripShape, { kind: 'kyiv_korosten' }>;
+
+/** Кінець дороги після висадки: кроки містом, коли людина на місці і як це місце назвати */
+interface AfterAlight {
+  legs: StoryLeg[];
+  arrive: number;
+  approx: boolean;
+  endLabel: string;
+  endNote: string | null;
+}
+
+/** Києвом після висадки в точці `at` (`null` — водій її не назвав): до названого місця або «Далі по Києву» */
+function kyivAfter(input: ComposeInput, shape: DirectShape, at: string | null, atText: { name: string; at: string }, mins: number, approx: boolean): AfterAlight {
+  const out: AfterAlight = { legs: [], arrive: mins, approx, endLabel: atText.name, endNote: null };
+  if (!at) return out;
+  const { kyivPoint: target, kyivDetail: detail } = shape;
+  const point = farPoint('Kyiv', at);
+  if (detail && point) {
+    const step = cityStep(input, 'Kyiv', point, detail, 'from', mins);
+    const note = step.minutes ? null : `час — до висадки ${atText.at}`;
+    return { legs: step.legs, arrive: mins + step.minutes, approx: approx || step.minutes > 0, endLabel: detail, endNote: note };
+  }
+  if (target && target !== at) {
+    const step = kyivStep(at, target, 'from', mins, input.date, `Далі до: ${KYIV_POINTS[target]?.label ?? 'місця'}`, { approx });
+    const ring = step.legs[step.legs.length - 1].kind === 'ring' && !step.legs.some((x) => x.kind === 'ring' && x.walkAfterMin > 0);
+    const until = `час — до висадки ${atText.at}`;
+    return {
+      legs: step.legs,
+      arrive: mins + step.minutes,
+      // після міської електрички без метро час точний — за розкладом рейсу
+      approx: step.minutes ? !ring : approx,
+      endLabel: KYIV_POINTS[target]?.label ?? atText.name,
+      endNote: step.minutes ? null : step.closed ? `${METRO_CLOSED_NOTE}; ${until}` : until,
+    };
+  }
+  if (!target) out.legs = [{ kind: 'kyiv', text: 'Далі по Києву', mapsUrl: mapsTransitUrl(KYIV_POINTS[at]?.mapsQuery ?? null, null) }];
+  return out;
+}
+
+/** Коростенем після висадки на вокзалі: до зупинки чи адреси — наш планувальник, до решти місць — дорога із сервера */
+function korostenAfter(input: ComposeInput, detail: string | null, mins: number, minsMax: number, approx: boolean): AfterAlight {
+  const until = `час — до висадки ${KOROSTEN_STATION.at}`;
+  const k = korostenLeg(input, detail, 'from', mins, minsMax, approx);
+  if (k.kind === 'legs') return { legs: k.legs, arrive: k.arrive, approx: k.approx, endLabel: k.label, endNote: null };
+  if (k.kind === 'city') {
+    const step = cityStep(input, 'Korosten', KOROSTEN_POINT, detail!, 'from', mins);
+    return { legs: step.legs, arrive: mins + step.minutes, approx: approx || step.minutes > 0, endLabel: detail!, endNote: step.minutes ? null : until };
+  }
+  return { legs: [], arrive: mins, approx, endLabel: detail ?? KOROSTEN_STATION.name, endNote: k.kind === 'missing' ? until : null };
+}
+
+/** «Київ · Святошин», «Коростень, Міськлікарня» — кінець дороги для заголовка історії */
+function directEndLabel(shape: DirectShape, city: 'Kyiv' | 'Korosten'): string {
+  const detail = city === 'Kyiv' ? shape.kyivDetail : shape.korostenDetail;
+  if (detail) return `${CITY_LABEL[city]}, ${detail}`;
+  return city === 'Kyiv' && shape.kyivPoint ? placeLabel(resolvePlace(shape.kyivPoint)!) : CITY_LABEL[city];
+}
+
+/** Електрички Київ ↔ Коростень: у Києві — від / до точки людини, у Коростені — від / до вокзалу й далі містом */
+function kyivKorostenOptions(input: ComposeInput, shape: DirectShape): Option[] {
+  const { date } = input;
+  const toKorosten = shape.to === 'Korosten';
+  const fromCity = toKorosten ? 'Kyiv' : 'Korosten';
+  const user = shape.kyivPoint;
+  return kyivKorostenTrains(input.schedules, shape.to, date).map((trip) => {
+    const s = trip.schedule;
+    const kp = trip.kyivPoint;
+    const kyivText = kyivStopText(kp, 'elektrichka', (toKorosten ? s.boardingPlace : s.alightingPlace) ?? 'Київ');
+    // Святошин, Борщагівка: електричка там теж стає — сісти чи вийти можна одразу
+    const passes = user != null && kp != null && user !== kp && TRAIN_POS[user] != null && TRAIN_POS[kp] != null && TRAIN_POS[user] > TRAIN_POS[kp];
+    const shift = passes ? TRAIN_POS[user] - TRAIN_POS[kp] : 0;
+    const userText = passes ? kyivStopText(user, 'elektrichka', '') : kyivText;
+
+    const board = { mins: trip.depMins, approx: false, label: toKorosten ? userText.from : KOROSTEN_STATION.from };
+    let before: StoryLeg[] = [];
+    let lead = 0;
+    if (toKorosten) {
+      const point = shape.kyivDetail ? farPoint('Kyiv', kp) : null;
+      if (passes) {
+        board.mins += shift;
+        board.approx = true;
+      } else if (point) {
+        const step = cityStep(input, 'Kyiv', point, shape.kyivDetail!, 'until', trip.depMins - CITY_BOARD_BUFFER);
+        before = step.legs;
+        lead = step.minutes ? step.minutes + CITY_BOARD_BUFFER : 0;
+      } else if (user && kp && user !== kp) {
+        const step = kyivStep(user, kp, 'until', trip.depMins, date, `Доїдьте: ${kyivText.name}`);
+        before = step.legs;
+        lead = step.minutes;
+      }
+    } else {
+      const k = korostenLeg(input, shape.korostenDetail, 'until', trip.depMins, trip.depMins, false);
+      if (k.kind === 'legs') {
+        before = k.legs;
+        lead = trip.depMins - k.depart;
+      } else if (k.kind === 'city') {
+        const step = cityStep(input, 'Korosten', KOROSTEN_POINT, shape.korostenDetail!, 'until', trip.depMins - CITY_BOARD_BUFFER);
+        before = step.legs;
+        lead = step.minutes ? step.minutes + CITY_BOARD_BUFFER : 0;
+      }
+    }
+
+    const alight = { mins: trip.arrMins, approx: !trip.exact, label: toKorosten ? KOROSTEN_STATION.at : userText.at };
+    if (!toKorosten && passes) {
+      alight.mins -= shift;
+      alight.approx = true;
+    }
+    const after: AfterAlight = toKorosten
+      ? korostenAfter(input, shape.korostenDetail, trip.arrMins, trip.arrMaxMins, !trip.exact)
+      : passes
+        ? { legs: [], arrive: alight.mins, approx: true, endLabel: userText.name, endNote: null }
+        : kyivAfter(input, shape, kp, kyivText, trip.arrMins, !trip.exact);
+
+    const ic: StoryLeg = {
+      kind: 'intercity',
+      mode: 'elektrichka',
+      schedule: s,
+      boardLabel: board.label,
+      boardMins: board.mins,
+      boardApprox: board.approx,
+      alightLabel: alight.label,
+      alightMins: alight.mins,
+      alightApprox: alight.approx,
+      usual: false,
+      via: null,
+      transit: null,
+      routeLabel: `${CITY_LABEL[fromCity]} — ${CITY_LABEL[shape.to]}`,
+      priceUah: s.priceUah ?? null,
+      fromCity,
+      toCity: shape.to,
+      ticketUrl: s.ticketPurchaseUrl ?? null,
+      tripNumber: s.tripNumber ?? null,
+      later: [],
+    };
+    const leave = board.mins - lead;
+    const story = makeStory(`direct-${s.id}`, 'elektrichka', date, directEndLabel(shape, fromCity), directEndLabel(shape, shape.to), [...before, ic, ...after.legs], {
+      leave,
+      arrive: after.arrive,
+      approx: after.approx,
+      endLabel: `${CITY_LABEL[shape.to]}, ${after.endLabel}`,
+      endNote: after.endNote,
+      price: s.priceUah ?? null,
+    });
+    return { story, mode: 'elektrichka' as const, leave, worst: after.approx ? after.arrive + 7 : after.arrive, confirmed: true };
+  });
+}
+
+/** Питали маршрутку чи автобус, а в розкладі сайту Київ ↔ Коростень — лише електрички: чесно кажемо й показуємо їх */
+function noDirectBus(modes: TripMode[]): string | null {
+  return modes.length > 0 && !modes.includes('elektrichka') && !modes.includes('poputka') ? 'Автобусів між Києвом і Коростенем у моєму розкладі немає — показую електрички.' : null;
+}
+
+
 /** Найкращий варіант на кожен вид транспорту + «інші рейси» */
 function pickPerMode(options: Option[], win: SearchWindow): { stories: Story[]; notice: string | null } {
   let notice: string | null = null;
@@ -1213,6 +1381,13 @@ export function defaultCarMinutes(far: FarCity): number {
   // Коростень ↔ Малин ≈ 55 км трасою
   return far === 'Zhytomyr' ? 90 : far === 'Korosten' ? 50 : DEFAULT_CAR_MINUTES;
 }
+/** Київ ↔ Коростень авто: ≈ 95 хв до Малина й ≈ 50 далі, без заїзду в Малин трохи менше */
+const KYIV_KOROSTEN_CAR_MINUTES = 135;
+/** Сталий час авто для дороги, про яку питають (сервер свого не сказав) */
+export function carMinutesFor(shape: TripShape): number {
+  if (shape.kind === 'kyiv_korosten') return KYIV_KOROSTEN_CAR_MINUTES;
+  return defaultCarMinutes(shape.kind === 'to_malyn' || shape.kind === 'from_malyn' ? shape.far : 'Kyiv');
+}
 /**
  * Водій київської точки не назвав: за архівом приміток (2026-11-16) серед названих 73 % — «Академмістечко».
  * Це підказка, а не факт: поруч завжди «уточніть у водія», підказку метро на ній не будуємо.
@@ -1268,7 +1443,7 @@ function ridesInWindow(listings: ViberListing[] | undefined, win: SearchWindow):
 
 /** Години виїзду («HH:MM»), для яких сторінка питає час у дорозі перед складанням відповіді */
 export function rideDepartures(input: Pick<ComposeInput, 'intent' | 'now' | 'date' | 'listings'>, shape: TripShape = classify(input.intent)): string[] {
-  if ((shape.kind !== 'to_malyn' && shape.kind !== 'from_malyn') || !ridesWanted(input.intent.modes)) return [];
+  if ((shape.kind !== 'to_malyn' && shape.kind !== 'from_malyn' && shape.kind !== 'kyiv_korosten') || !ridesWanted(input.intent.modes)) return [];
   const win = searchWindow(input.intent, input.date, input.now);
   const times = ridesInWindow(input.listings, win).map((x) => clock(x.dep));
   return [...new Set(times)].slice(0, RIDE_TIMES_ASKED);
@@ -1407,14 +1582,62 @@ function rideStory(input: ComposeInput, shape: Extract<TripShape, { kind: 'to_ma
   return { story, worst, traffic: drive.traffic };
 }
 
+/** Попутка Київ ↔ Коростень: точка в Києві — з примітки водія, у Коростені місце домовляють (рахуємо від вокзалу) */
+function directRideStory(input: ComposeInput, shape: DirectShape, l: ViberListing, dep: number): { story: Story; worst: number; traffic: boolean } {
+  const { date } = input;
+  const toKorosten = shape.to === 'Korosten';
+  const fromCity = toKorosten ? 'Kyiv' : 'Korosten';
+  const drive = input.driveMinutes?.(dep) ?? { minutes: KYIV_KOROSTEN_CAR_MINUTES, traffic: false };
+  const arr = dep + drive.minutes;
+  // з примітки потрібна лише київська точка; напрямок — той самий, що в оголошень Київ ↔ Малин
+  const named = l.notes ? input.notePlaces?.(l.notes, toKorosten ? 'to_malyn' : 'from_malyn')?.kyiv ?? null : null;
+  const kyiv = named && KYIV_POINTS[named] ? named : null;
+  const kyivText = kyiv ? kyivStopText(kyiv, 'marshrutka', KYIV_POINTS[kyiv].label) : null;
+
+  const user = shape.kyivPoint;
+  const toRide = toKorosten && kyiv && user && user !== kyiv ? kyivStep(user, kyiv, 'until', dep, date, `Доїдьте: ${kyivText!.name}`) : null;
+
+  const place = toKorosten ? korostenAfter(input, shape.korostenDetail, arr, arr + RIDE_LATE, true) : kyivAfter(input, shape, kyiv, kyivText ?? { name: '', at: USUAL_KYIV.at }, arr, true);
+  let after = place.legs;
+  // після авто сідаємо не з електрички: просимо водія висадити біля вокзалу
+  if (toKorosten && after[0]?.kind === 'wait') {
+    const next = after[1]?.kind === 'walk' ? 'йдіть пішки' : 'пересядьте на міський автобус Коростеня';
+    after = [{ kind: 'wait', text: `Попросіть висадити ${KOROSTEN_STATION.at} (${clock(arr, true)}) і ${next}.` }, ...after.slice(1)];
+  }
+  const dropAt = toKorosten ? (shape.korostenDetail ? KOROSTEN_STATION.at : 'у Коростені') : (kyivText?.at ?? USUAL_KYIV.at);
+  const placeKnown = toKorosten ? shape.korostenDetail : kyiv;
+  const ride: StoryLeg = {
+    kind: 'ride',
+    ride: rideOf(l),
+    depMins: dep,
+    arrMins: arr,
+    driveMinutes: drive.minutes,
+    traffic: drive.traffic,
+    boardLabel: toKorosten ? (kyivText?.from ?? USUAL_KYIV.from) : 'з Коростеня',
+    boardAssumed: !toKorosten || !kyiv,
+    alightLabel: dropAt,
+    alightAssumed: toKorosten || !kyiv,
+  };
+  const story = makeStory(`ride-${l.id}`, 'poputka', date, directEndLabel(shape, fromCity), directEndLabel(shape, shape.to), [...(toRide?.legs ?? []), ride, ...after], {
+    leave: dep - (toRide?.minutes ?? 0),
+    arrive: place.arrive,
+    approx: true,
+    // де саме висадить водій, каже картка попутки («Висадка… уточніть у водія»)
+    endLabel: placeKnown ? `${CITY_LABEL[shape.to]}, ${place.endLabel}` : CITY_LABEL[shape.to],
+    endNote: place.endNote,
+    price: l.priceUah ?? null,
+  });
+  return { story, worst: place.arrive + RIDE_LATE, traffic: drive.traffic };
+}
+
 /** До трьох попуток як варіанти поруч із маршруткою й електричкою */
-function rideStories(input: ComposeInput, shape: Extract<TripShape, { kind: 'to_malyn' | 'from_malyn' }>, win: SearchWindow): { stories: Story[]; total: number; traffic: boolean } {
+function rideStories(input: ComposeInput, shape: Extract<TripShape, { kind: 'to_malyn' | 'from_malyn' | 'kyiv_korosten' }>, win: SearchWindow): { stories: Story[]; total: number; traffic: boolean } {
   const total = activeDrivers(input.listings).length;
   const stories: Story[] = [];
   let traffic = false;
   for (const { l, dep } of ridesInWindow(input.listings, win)) {
     if (stories.length >= RIDES_SHOWN) break;
-    const made = rideStory(input, shape, l, dep);
+    const made = shape.kind === 'kyiv_korosten' ? directRideStory(input, shape, l, dep) : rideStory(input, shape, l, dep);
     // вийти з дому треба було б раніше, ніж «зараз», або до названої години не встигнути — не варіант
     if (made.story.leaveMins < win.start) continue;
     if (win.kind === 'arrive' && win.deadline != null && made.worst > win.deadline) continue;
@@ -1475,7 +1698,7 @@ function priceOutcome(input: ComposeInput, shape: Extract<TripShape, { kind: 'pr
   if (shape.corridor) {
     const of = (type: string) => input.schedules.filter((s) => s.vehicleType === type).map((s) => s.priceUah).filter((p): p is number => typeof p === 'number' && p > 0);
     const wants = (mode: TripMode) => !input.intent.modes.some((m) => m !== 'city_bus') || input.intent.modes.includes(mode);
-    const pair = `${CITY_LABEL[shape.far]} ↔ Малин`;
+    const pair = shape.near ? `${CITY_LABEL[shape.near]} ↔ ${CITY_LABEL[shape.far]}` : `${CITY_LABEL[shape.far]} ↔ Малин`;
     const bus = priceText(of('marshrutka'));
     // маршруток Коростень — Малин у розкладі сайту ще нема — і рядка про них теж
     if (wants('marshrutka') && (bus || shape.far !== 'Korosten')) lines.push({ label: `Маршрутка ${pair}`, price: bus, note: bus ? 'за місце, в один бік' : 'ціну уточнюйте на автостанції' });
@@ -1563,7 +1786,7 @@ export function composeStories(input: ComposeInput, shape: TripShape = classify(
   if (shape.kind === 'intra') return intraOutcome(input, shape, win);
   if (shape.kind === 'kyiv') return kyivOutcome(input, shape, win);
   if (shape.kind === 'city') return cityOutcome(input, shape, win);
-  const options = shape.kind === 'to_malyn' ? toMalynOptions(input, shape) : fromMalynOptions(input, shape);
+  const options = shape.kind === 'to_malyn' ? toMalynOptions(input, shape) : shape.kind === 'from_malyn' ? fromMalynOptions(input, shape) : kyivKorostenOptions(input, shape);
   const picked = pickPerMode(options, win);
   const rides = ridesWanted(input.intent.modes) ? rideStories(input, shape, win) : null;
   const stories = [...picked.stories, ...(rides?.stories ?? [])].sort((a, b) => a.arriveMins - b.arriveMins);
@@ -1575,7 +1798,7 @@ export function composeStories(input: ComposeInput, shape: TripShape = classify(
     kind: 'stories',
     stories,
     askMode,
-    notice: picked.notice,
+    notice: shape.kind === 'kyiv_korosten' ? picked.notice ?? noDirectBus(input.intent.modes) : picked.notice,
     ...(rides && rides.total > 0 ? { rides: { more: rides.total - rides.stories.length, boardUrl: `/mizhgorodski?${board.toString()}`, traffic: rides.traffic } } : {}),
   };
 }

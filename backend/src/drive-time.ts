@@ -6,6 +6,10 @@
  * Відповідь Google живе лише в памʼяті 15 хв (за парою міст і годиною виїзду) — у базу її не пишемо.
  */
 export const DEFAULT_CAR_MINUTES = 95;
+/** Сталий час дороги, коли в маршруті адмінки свого немає: Київ ↔ Коростень помітно довша за Київ ↔ Малин */
+export function defaultCarMinutes(fromCode: string, toCode: string): number {
+  return [fromCode, toCode].sort().join('-') === 'Korosten-Kyiv' ? 135 : DEFAULT_CAR_MINUTES;
+}
 export const DEFAULT_DRIVE_TIME_DAILY_CAP = 200;
 const CACHE_MS = 15 * 60_000;
 const TIMEOUT_MS = 3000;

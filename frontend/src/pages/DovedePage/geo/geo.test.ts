@@ -151,6 +151,15 @@ describe('applyHere', () => {
     expect(params.has('fd')).toBe(false);
   });
 
+  it('Київ ↔ Коростень: людина в Коростені «до Києва» — від її точки, у Києві «в Коростень» — з Києва', () => {
+    const kyiv = trip({ to: { id: 'city.Kyiv', text: 'Києва' } });
+    const from = applyHere(kyiv, makeHereFix(KOROSTEN[0], KOROSTEN[1], 20, NOW), malyn).intent;
+    expect(classify(from)).toEqual(expect.objectContaining({ kind: 'kyiv_korosten', to: 'Kyiv', korostenDetail: HERE_DETAIL }));
+    const korosten = trip({ to: { id: 'city.Korosten', text: 'Коростень' } });
+    const to = applyHere(korosten, makeHereFix(50.4501, 30.5234, 20, NOW), malyn).intent;
+    expect(classify(to)).toEqual(expect.objectContaining({ kind: 'kyiv_korosten', to: 'Korosten', kyivPoint: null }));
+  });
+
   it('на сторінці Коростеня: від точки; інший кінець — слова не з наших даних — не підставляємо (їх питали б у сервера)', () => {
     const fix = makeHereFix(KOROSTEN[0], KOROSTEN[1], 20, NOW);
     const words = trip({ to: { id: 'city.Korosten', text: 'Коростень', detail: 'кафе Невідоме' } });
