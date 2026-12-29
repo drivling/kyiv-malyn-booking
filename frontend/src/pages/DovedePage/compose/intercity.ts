@@ -29,6 +29,44 @@ export interface IntercityTrip {
   transit: string | null;
 }
 
+/** Електричка Київ ↔ Коростень: їде через Малин, але людині він не потрібен */
+export interface DirectTrain {
+  schedule: Schedule;
+  depMins: number;
+  arrMins: number;
+  arrMaxMins: number;
+  /** прибуття відоме з розкладу */
+  exact: boolean;
+  /** де сідати (на Коростень) або виходити (на Київ) у Києві */
+  kyivPoint: string | null;
+}
+
+/** Без часу прибуття в розкладі — з розкиду рейсів Київ ↔ Коростень: 2 год 48 хв (швидкі) … 3 год 50 хв */
+const DIRECT_DURATION = { typical: 215, max: 230 };
+
+export function kyivKorostenTrains(schedules: Schedule[], to: 'Kyiv' | 'Korosten', isoDate: string): DirectTrain[] {
+  const seen = new Set<string>();
+  const out: DirectTrain[] = [];
+  for (const s of schedules) {
+    const dep = clockToMins(s.departureTime);
+    if (modeOf(s) !== 'elektrichka' || dep == null || !isScheduleActiveOnDate(s.activeWeekdays, isoDate, s.runDates)) continue;
+    const key = s.tripNumber ? `t${s.tripNumber}` : `s${s.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    let arr = clockToMins(s.arrivalTime) ?? (s.durationMinutes ? dep + s.durationMinutes : null);
+    if (arr != null && arr < dep) arr += 1440;
+    out.push({
+      schedule: s,
+      depMins: dep,
+      arrMins: arr ?? dep + DIRECT_DURATION.typical,
+      arrMaxMins: arr ?? dep + DIRECT_DURATION.max,
+      exact: arr != null,
+      kyivPoint: kyivPointForPlace(to === 'Korosten' ? s.boardingPlace : s.alightingPlace, s.route),
+    });
+  }
+  return out.sort((a, b) => a.depMins - b.depMins);
+}
+
 export function clockToMins(s: string | null | undefined): number | null {
   const m = s?.match(/^(\d{1,2}):(\d{2})/);
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;

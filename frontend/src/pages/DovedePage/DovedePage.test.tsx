@@ -201,6 +201,24 @@ describe('«Доведе» — сторінка', () => {
     expect(screen.getByText('Розумію:')).toBeInTheDocument();
   });
 
+  it('Київ → Коростень напряму: розклад цієї пари, без Малина; «мені в Коростень» не перемикає сторінку по колу', async () => {
+    const direct: Schedule = { ...train, id: 97, route: 'Kyiv-Korosten', arrivalTime: '18:18', durationMinutes: 207, alightingPlace: 'Коростень', tripNumber: '6609', priceUah: null };
+    const search = vi.spyOn(apiClient, 'searchPoputky').mockResolvedValue(searchResult([direct]));
+    const user = userEvent.setup();
+    renderWithProviders(<DovedePage />, { initialEntries: ['/dovede'] });
+    const field = await screen.findByLabelText('Куди вам потрібно доїхати?');
+
+    await user.type(field, 'електричкою з Києва до Коростеня{Enter}');
+    expect(await screen.findByText('Електричка 6609 · Київ — Коростень')).toBeInTheDocument();
+    expect(search).toHaveBeenCalledWith({ from: 'Kyiv', to: 'Korosten', date: '2026-11-13' });
+
+    search.mockClear();
+    await user.clear(field);
+    await user.type(field, 'мені в Коростень{Enter}');
+    // «звідки» не названо — рідне місто сайту Малин
+    await waitFor(() => expect(search).toHaveBeenCalledWith({ from: 'Malyn', to: 'Korosten', date: '2026-11-13' }));
+  });
+
   it('незнайоме місце — чесна відповідь, без запиту розкладу', async () => {
     const search = vi.spyOn(apiClient, 'searchPoputky');
     const user = userEvent.setup();

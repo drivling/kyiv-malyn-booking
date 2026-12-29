@@ -53,8 +53,8 @@ export function applyHere(intent: TripIntent, fix: HereFix | null, opts: ApplyHe
         if (words && !local(words)) return skip;
         return used(here);
       }
-      // сторінка Малина, людина в Коростені, куди — у Малин: коридор від точки людини (коростенським планувальником)
-      if (to.city !== 'Malyn') return skip;
+      // сторінка Малина, людина в Коростені, куди — у Малин чи Київ: дорога від точки людини (коростенським планувальником)
+      if (to.city !== 'Malyn' && to.city !== 'Kyiv') return skip;
       return used({ id: 'city.Korosten', text: 'Коростень (де я зараз)', detail: HERE_DETAIL });
     }
     case 'Lviv': {

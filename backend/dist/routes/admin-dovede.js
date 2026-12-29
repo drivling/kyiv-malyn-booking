@@ -289,7 +289,7 @@ function createAdminDovedeRouter(deps) {
             res.status(400).json({ error: 'from, to та date (YYYY-MM-DD) обовʼязкові' });
             return;
         }
-        let fixedMinutes = drive_time_1.DEFAULT_CAR_MINUTES;
+        let fixedMinutes = (0, drive_time_1.defaultCarMinutes)(from, to);
         try {
             const route = await prisma.tripRoute.findUnique({ where: { slug: `${from}-${to}` }, select: { carDurationMinutes: true } });
             if (route?.carDurationMinutes)

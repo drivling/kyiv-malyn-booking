@@ -304,11 +304,20 @@ describe('combineCorridor: два розбори одного питання →
     expect(ends('з Коростеня до Паперової фабрики')).toEqual(['city.Korosten', null, 'malyn.paperova', null, []]);
   });
 
+  it('Київ ↔ Коростень: місто чи точка Києва + Коростень; зупинка Коростеня — `detail`', () => {
+    expect(ends('з Києва до Коростеня')).toEqual(['city.Kyiv', null, 'city.Korosten', null, []]);
+    expect(ends('з Києва в Коростень до міської лікарні')).toEqual(['city.Kyiv', null, 'city.Korosten', 'Міськлікарня', []]);
+    expect(ends('з Пашин до Києва')).toEqual(['city.Korosten', 'Пашини', 'city.Kyiv', null, []]);
+    expect(ends('зі Святошина в Коростень')).toEqual(['kyiv.sviatoshyn', null, 'city.Korosten', null, []]);
+    // без слова «Коростень» точку Києва не беремо — питання лишається за словами Коростеня
+    expect(combine('з Пашин на Святошин')).toBeNull();
+  });
+
   it('обидва кінці в Коростені чи інше місто — не коридор', () => {
     expect(combine('з Пашин до міськлікарні')).toBeNull();
     expect(combine('у Коростені з вокзалу до ринку')).toBeNull();
     expect(combine('з Пашин до ринку')).toBeNull();
-    expect(combine('з Києва до Коростеня')).toBeNull();
+    expect(combine('з Житомира до Коростеня')).toBeNull();
   });
 
   it('korostenStopByLabel: назва з `detail` → зупинка датасету', () => {

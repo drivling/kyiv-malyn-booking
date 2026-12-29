@@ -144,6 +144,9 @@ export function korostenStopByLabel(index: StopPlace[], label: string): string |
  * від вокзалу будує планувальник Коростеня. Обидва кінці в Коростені — це питання містом Коростенем (null), так само
  * як і коли Малина в питанні нема. «З вокзалу в Коростень»: «вокзал» тут той самий кінець, що й малинський, — не
  * коростенське місце.
+ *
+ * Другий кінець може бути і в Києві (дорога Київ ↔ Коростень): саме місто або, коли Коростень названо, точка Києва.
+ * Без слова «Коростень» станції метро тут не беремо: «з Пашин на Святошин» лишається питанням Коростеня.
  */
 export function combineCorridor(malyn: TripIntent, korosten: TripIntent, index: StopPlace[]): TripIntent | null {
   const byId = new Map(index.map((e) => [e.place.id, e.place]));
@@ -157,7 +160,8 @@ export function combineCorridor(malyn: TripIntent, korosten: TripIntent, index: 
   if (!side) return null;
   const other = side === 'from' ? 'to' : 'from';
   const malynRef = malyn[other];
-  if (!isMalyn(malynRef)) return null;
+  const isKyiv = malynRef != null && (malynRef.id === 'city.Kyiv' || (isKorostenCity(malyn[side]) && resolvePlace(malynRef.id)?.city === 'Kyiv'));
+  if (!malynRef || !(isMalyn(malynRef) || isKyiv)) return null;
   const found = (
     [
       [korosten.from, kFrom],

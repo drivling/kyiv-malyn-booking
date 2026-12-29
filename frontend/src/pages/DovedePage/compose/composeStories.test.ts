@@ -226,7 +226,9 @@ describe('форма поїздки', () => {
     expect(shape('з Києва до Житомира')).toEqual({ kind: 'outside', city: 'Kyiv' });
     expect(shape('з Коростеня в Малин')).toMatchObject({ kind: 'to_malyn', far: 'Korosten', kyivPoint: null });
     expect(shape('мені в Коростень')).toMatchObject({ kind: 'from_malyn', far: 'Korosten' });
-    expect(shape('з Києва до Коростеня')).toEqual({ kind: 'outside', city: 'Kyiv' });
+    expect(shape('з Києва до Коростеня')).toEqual({ kind: 'kyiv_korosten', to: 'Korosten', kyivPoint: null, kyivDetail: null, korostenDetail: null });
+    expect(shape('з Коростеня на Святошин')).toMatchObject({ kind: 'kyiv_korosten', to: 'Kyiv', kyivPoint: 'kyiv.sviatoshyn' });
+    expect(shape('з Житомира до Коростеня')).toEqual({ kind: 'outside', city: 'Zhytomyr' });
     expect(shape('чи є попутка з Києва в Малин сьогодні')).toEqual({ kind: 'poputky', fromCity: 'Kyiv', toCity: 'Malyn' });
     expect(shape('попутка до Києва ввечері')).toEqual({ kind: 'poputky', fromCity: 'Malyn', toCity: 'Kyiv' });
     expect(shape('автобусом з Царського села на вокзал').kind).toBe('intra');
@@ -1176,5 +1178,156 @@ describe('Коростень ↔ Малин — від дверей до две�
     const price = composeStories({ intent: parseLocal('скільки коштує квиток з Малина в Коростень', NOW).intent, now: NOW, date: NOW.date, schedules: fromMalyn, planner: malynP });
     if (price.kind !== 'price') throw new Error(price.kind);
     expect(price.lines.map((l) => l.label)).toEqual(['Електричка Коростень ↔ Малин', 'Попутка']);
+  });
+});
+
+describe('Київ ↔ Коростень напряму', () => {
+  const HOLIDAYS = ['2026-12-31', '2027-01-01', '2027-01-06', '2027-01-07'];
+  const DAY: KyivNow = { date: '2026-12-29', mins: hm(13, 0) };
+  const KP = 'Київ-Пас. (Приміський)';
+  const train = (id: number, route: string, tripNumber: string, departureTime: string, arrivalTime: string | undefined, over: Partial<Schedule> = {}): Schedule =>
+    sched({
+      id,
+      route,
+      tripNumber,
+      departureTime,
+      arrivalTime,
+      vehicleType: 'elektrichka',
+      priceUah: null,
+      boardingPlace: route === 'Kyiv-Korosten' ? KP : 'Коростень',
+      alightingPlace: route === 'Kyiv-Korosten' ? 'Коростень' : KP,
+      ...over,
+    });
+  // розклад сайту 2026-12-29: щоденні рейси й святкові (runDates)
+  const there = [
+    train(95, 'Kyiv-Korosten', '6601', '05:35', '09:11'),
+    train(190, 'Kyiv-Korosten', '855', '09:20', '12:20', { activeWeekdays: [3, 4, 5], runDates: HOLIDAYS }),
+    train(97, 'Kyiv-Korosten', '6609', '14:51', '18:18'),
+    train(189, 'Kyiv-Korosten', '859', '17:33', '20:21', { activeWeekdays: [3, 4, 5], runDates: HOLIDAYS }),
+    train(99, 'Kyiv-Korosten', '6615', '18:05', '21:42', { boardingPlace: 'з.п. Київ-Пас. (Північна)' }),
+  ];
+  const back = [
+    train(188, 'Korosten-Kyiv', '856', '04:55', '07:44', { activeWeekdays: [3, 4, 5], runDates: HOLIDAYS }),
+    train(103, 'Korosten-Kyiv', '6610', '05:50', '09:06', { activeWeekdays: [1, 2, 3, 4, 5, 6], alightingPlace: 'з.п. Борщагівка' }),
+    train(132, 'Korosten-Kyiv', '6614', '08:15', '11:52'),
+    train(187, 'Korosten-Kyiv', '860', '13:30', '16:25', { activeWeekdays: [3, 4, 5], runDates: HOLIDAYS }),
+    train(180, 'Korosten-Kyiv', '6622', '18:22', '22:12'),
+  ];
+  const korostenP: LocalPlanner = {
+    ...planner({
+      'st_1001>st_1079': [bus('2', 'st_1001', 'st_1079', hm(18, 25), hm(18, 37))],
+      'st_1079>st_1001': [bus('2', 'st_1079', 'st_1001', hm(8, 0), hm(8, 5))],
+    }),
+    stopName: (id) => ({ st_1001: 'Залізничний вокзал', st_1079: 'Міськлікарня' })[id] ?? id,
+    stopCoords: () => null,
+  };
+  const farStop = (d: string) => (d === 'Міськлікарня' ? 'st_1079' : null);
+  const run = (text: string, date: string, extra: Partial<Parameters<typeof composeStories>[0]> = {}, detail: { from?: string; to?: string } = {}) => {
+    const parsed = parseLocal(text, DAY).intent;
+    const intent: TripIntent = {
+      ...parsed,
+      from: parsed.from && detail.from ? { ...parsed.from, detail: detail.from } : parsed.from,
+      to: parsed.to && detail.to ? { ...parsed.to, detail: detail.to } : parsed.to,
+    };
+    const shape = classify(intent);
+    const schedules = corridorCities(shape)?.to === 'Korosten' ? there : back;
+    return composeStories({ intent, now: DAY, date, schedules, planner: null, farPlanner: korostenP, farStop, notePlaces: (n, dir) => placesInNote(n, [], dir), ...extra }, shape);
+  };
+  const stories = (out: ReturnType<typeof composeStories>) => {
+    if (out.kind !== 'stories') throw new Error(out.kind);
+    return out.stories;
+  };
+  const departures = (text: string, date: string) => {
+    const ic = intercity(stories(run(text, date))[0]);
+    return [clockOf(ic.boardMins), ...ic.later.map((l) => l.slice(0, 5))];
+  };
+
+  it('пара міст для розкладу, попуток і ціни — Київ і Коростень', () => {
+    const cities = (text: string) => corridorCities(classify(parseLocal(text, DAY).intent));
+    expect(cities('з Києва до Коростеня')).toEqual({ from: 'Kyiv', to: 'Korosten' });
+    expect(cities('з Коростеня до Києва')).toEqual({ from: 'Korosten', to: 'Kyiv' });
+    expect(cities('скільки коштує електричка з Києва до Коростеня')).toEqual({ from: 'Kyiv', to: 'Korosten' });
+    expect(run('скільки коштує електричка з Києва до Коростеня', DAY.date)).toEqual({ kind: 'price', lines: [{ label: 'Електричка Київ ↔ Коростень', price: null, note: 'квиток в один бік' }] });
+  });
+
+  it('щоденна електричка від вокзалу до вокзалу: точний час, без пересадок', () => {
+    const [s] = stories(run('з Києва до Коростеня', DAY.date));
+    const ic = intercity(s);
+    expect(kinds(s)).toEqual(['intercity']);
+    expect([ic.tripNumber, ic.boardLabel, ic.alightLabel, ic.routeLabel]).toEqual(['6609', 'з Київ-Пасажирського', 'на вокзалі Коростеня', 'Київ — Коростень']);
+    expect([ic.fromCity, ic.toCity]).toEqual(['Kyiv', 'Korosten']);
+    expect([s.arriveMins, s.arriveApprox]).toEqual([hm(18, 18), false]);
+    expect(s.lead).toBe('Електричка 6609 о 14:51 з Київ-Пасажирського. Коростень, вокзал — о 18:18.');
+  });
+
+  it('святкові рейси — лише в свої дати, в обидва боки', () => {
+    for (const d of HOLIDAYS) {
+      expect(departures('з Києва до Коростеня о 09:00', d)).toEqual(['09:20', '14:51', '17:33', '18:05']);
+      expect(departures('з Коростеня до Києва о 04:30', d)).toEqual(['04:55', '05:50', '08:15', '13:30']);
+    }
+    for (const d of ['2026-12-30', '2027-01-08', '2027-01-13']) {
+      expect(departures('з Києва до Коростеня о 09:00', d)).toEqual(['14:51', '18:05']);
+      expect(departures('з Коростеня до Києва о 04:30', d)).toEqual(['05:50', '08:15', '18:22']);
+    }
+  });
+
+  it('Святошин: сісти й вийти можна там, час — «≈»', () => {
+    const on = intercity(stories(run('зі Святошина в Коростень', DAY.date))[0]);
+    expect([on.boardLabel, on.boardMins, on.boardApprox]).toEqual(['з платформи «Святошин»', hm(15, 16), true]);
+    const off = stories(run('з Коростеня на Святошин о 08:00', '2026-12-30'))[0];
+    expect([intercity(off).alightLabel, off.arriveMins, off.arriveApprox]).toEqual(['на платформі «Святошин»', hm(11, 27), true]);
+    expect(kinds(off)).toEqual(['intercity']);
+  });
+
+  it('інша точка Києва: після вокзалу — дорога Києвом', () => {
+    const [s] = stories(run('з Коростеня до Києва на Позняки о 08:00', '2026-12-30'));
+    expect(kinds(s)[0]).toBe('intercity');
+    expect(s.legs.length).toBeGreaterThan(1);
+    expect([s.arriveMins > hm(11, 52), s.arriveApprox]).toEqual([true, true]);
+  });
+
+  it('Коростень містом: автобус від вокзалу до міськлікарні й навпаки', () => {
+    const [to] = stories(run('з Києва в Коростень', DAY.date, {}, { to: 'Міськлікарня' }));
+    expect(kinds(to)).toEqual(['intercity', 'wait', 'bus']);
+    expect([busLeg(to).city, busLeg(to).depMins, to.arriveMins, to.endLabel]).toEqual(['Korosten', hm(18, 25), hm(18, 37), 'Коростень, Міськлікарня']);
+    const [from] = stories(run('з Коростеня до Києва о 07:50', '2026-12-30', {}, { from: 'Міськлікарня' }));
+    expect(kinds(from)).toEqual(['bus', 'wait', 'intercity', 'kyiv']);
+    expect([from.leaveMins, intercity(from).tripNumber, from.fromLabel]).toEqual([hm(8, 0), '6614', 'Коростень, Міськлікарня']);
+  });
+
+  it('місце без зупинки в Коростені й слова в Києві — дорогу містом питаємо в сервера', () => {
+    const out = run('з Києва в Коростень', DAY.date, {}, { from: 'Охматдит', to: 'Грушевського 22' });
+    expect(cityAsks(out)).toEqual([
+      { city: 'Kyiv', from: 'Охматдит', to: 'kyiv.pas', date: DAY.date, time: '14:00' },
+      { city: 'Korosten', from: 'korosten.vokzal', to: 'Грушевського 22', date: DAY.date, time: '18:10' },
+    ]);
+  });
+
+  it('«бути до» — останній рейс, що встигає; рейс без часу прибуття — «≈»', () => {
+    expect(intercity(stories(run('з Коростеня до Києва щоб бути до 12:00', '2026-12-30'))[0]).tripNumber).toBe('6614');
+    const [s] = stories(run('з Києва до Коростеня', DAY.date, { schedules: [train(1, 'Kyiv-Korosten', '6609', '14:51', undefined)] }));
+    expect([s.arriveMins, s.arriveApprox]).toEqual([hm(14, 51) + 215, true]);
+  });
+
+  it('питали маршрутку — її в розкладі нема: електричка з приміткою', () => {
+    const out = run('маршруткою з Києва до Коростеня', DAY.date);
+    expect(stories(out).map((s) => s.mode)).toEqual(['elektrichka']);
+    expect(out.kind === 'stories' && out.notice).toBe('Автобусів між Києвом і Коростенем у моєму розкладі немає — показую електрички.');
+  });
+
+  it('попутка поруч з електричкою: київська точка — з примітки водія, без часу сервера — 2 год 15 хв', () => {
+    const driver = (route: string, departureTime: string) => [{ id: 7, senderName: 'Олег', listingType: 'driver', route, date: '2026-12-31', departureTime, seats: 3, notes: 'Академмістечко', priceUah: null, isActive: true, createdAt: '', updatedAt: '' }] as ViberListing[];
+    const rideLeg = (s: Story) => s.legs.find((l): l is Extract<StoryLeg, { kind: 'ride' }> => l.kind === 'ride')!;
+    const to = run('з Києва до Коростеня о 09:00', '2026-12-31', { listings: driver('Kyiv-Korosten', '09:40') });
+    const a = stories(to).find((s) => s.mode === 'poputka')!;
+    expect(rideLeg(a)).toMatchObject({ boardLabel: 'від метро «Академмістечко»', boardAssumed: false, alightLabel: 'у Коростені', arrMins: hm(11, 55) });
+    expect([a.endLabel, a.arriveApprox]).toEqual(['Коростень', true]);
+    expect(to.kind === 'stories' && to.rides?.boardUrl).toBe('/mizhgorodski?type=carpool&from=Kyiv&to=Korosten&date=2026-12-31');
+    const from = run('з Коростеня до Києва о 05:00', '2026-12-31', { listings: driver('Korosten-Kyiv', '05:10'), driveMinutes: () => ({ minutes: 120, traffic: true }) });
+    const b = stories(from).find((s) => s.mode === 'poputka')!;
+    expect(rideLeg(b)).toMatchObject({ boardLabel: 'з Коростеня', boardAssumed: true, alightLabel: 'біля метро «Академмістечко»', alightAssumed: false, arrMins: hm(7, 10), traffic: true });
+    expect(b.endLabel).toBe('Київ, метро «Академмістечко»');
+    const shape = classify(parseLocal('з Києва до Коростеня о 09:00', DAY).intent);
+    expect(rideDepartures({ intent: parseLocal('з Києва до Коростеня о 09:00', DAY).intent, now: DAY, date: '2026-12-31', listings: driver('Kyiv-Korosten', '09:40') }, shape)).toEqual(['09:40']);
   });
 });
