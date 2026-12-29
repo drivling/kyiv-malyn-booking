@@ -6,6 +6,8 @@ import {
   corridorSlugFromRouteSlug,
   defaultLabelUk,
   isScheduleActiveOnDate,
+  normalizeRunDates,
+  runDatesExpired,
   matchesTerminals,
   normalizeViaPointIds,
   parseLegacyRoute,
@@ -78,6 +80,26 @@ describe('weekdays / arrival / terminals', () => {
     // 2026-08-12 is Wednesday = 3
     expect(isScheduleActiveOnDate([1, 2, 3, 4, 5], '2026-08-12')).toBe(true);
     expect(isScheduleActiveOnDate([6, 7], '2026-08-12')).toBe(false);
+  });
+
+  test('рейс на окремі дати їде лише в них, а не щотижня', () => {
+    const dates = ['2026-12-31', '2027-01-01', '2027-01-06', '2027-01-07'];
+    expect(isScheduleActiveOnDate([3, 4, 5], '2026-12-31', dates)).toBe(true);
+    expect(isScheduleActiveOnDate([3, 4, 5], '2027-01-07T00:00:00.000Z', dates)).toBe(true);
+    expect(isScheduleActiveOnDate([3, 4, 5], new Date(2027, 0, 6, 12), dates)).toBe(true);
+    // середа, четвер і п'ятниця поза датами
+    for (const d of ['2026-12-30', '2027-01-08', '2027-01-13']) expect(isScheduleActiveOnDate([3, 4, 5], d, dates)).toBe(false);
+    // порожньо — як і раніше, за днями тижня
+    expect(isScheduleActiveOnDate([3, 4, 5], '2027-01-13', [])).toBe(true);
+    expect(isScheduleActiveOnDate([3, 4, 5], '2027-01-13', null)).toBe(true);
+  });
+
+  test('normalizeRunDates і runDatesExpired', () => {
+    expect(normalizeRunDates(['2027-01-01', '2026-12-31', '2027-01-01', '2027-02-30', '1 січня', 5])).toEqual(['2026-12-31', '2027-01-01']);
+    expect(normalizeRunDates(undefined)).toEqual([]);
+    expect(runDatesExpired(['2026-12-31', '2027-01-07'], '2027-01-07')).toBe(false);
+    expect(runDatesExpired(['2026-12-31', '2027-01-07'], '2027-01-08')).toBe(true);
+    expect(runDatesExpired([], '2027-01-08')).toBe(false);
   });
 
   test('resolveArrivalTime from duration', () => {

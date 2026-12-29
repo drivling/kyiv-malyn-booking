@@ -201,6 +201,7 @@ type Sched = {
   priceUah: number | null;
   ticketPurchaseUrl: string | null;
   timetableSourceUrl: string | null;
+  runDates?: string[];
 };
 
 const POINT = { Kyiv: 1, Malyn: 2, Korosten: 4 } as const;
@@ -440,6 +441,27 @@ describe('runEltrainSync', () => {
     expect(mk.removed).toEqual([]);
     expect(mk.conflicts[0]!.error).toMatch(/має 2 бронювань/);
     expect(db.rows.has(r6616.id)).toBe(true);
+  });
+
+  it('святковий рейс на окремі дати не чіпає, поки вони не минули, а потім прибирає', async () => {
+    const runDates = ['2026-12-31', '2027-01-01', '2027-01-06', '2027-01-07'];
+    const holiday = sched('Korosten-Kyiv', { tripNumber: '856', departureTime: '04:55', arrivalTime: '07:44', timetableSourceUrl: null, runDates });
+    const manual = sched('Malyn-Kyiv', { tripNumber: '999', departureTime: '03:33', timetableSourceUrl: null });
+    const booked = sched('Korosten-Malyn', { tripNumber: '856', departureTime: '04:56', timetableSourceUrl: null, runDates });
+    const db = memoryPrisma([...prodLikeSeed(), holiday, manual, booked], { [booked.id]: 1 });
+    const logs: string[] = [];
+    const at = (iso: string) => ({ fetchPage: fetchFixtures, now: () => new Date(iso), log: (m: string) => logs.push(m) });
+
+    await runEltrainSync(db.prisma, at('2027-01-07T21:59:00Z')); // 7 січня, 23:59 у Києві
+    expect(db.rows.get(holiday.id)).toMatchObject({ departureTime: '04:55', runDates });
+    await runEltrainSync(db.prisma, { ...at('2027-01-07T22:01:00Z'), dryRun: true });
+    expect(db.rows.has(holiday.id)).toBe(true);
+
+    await runEltrainSync(db.prisma, at('2027-01-07T22:01:00Z')); // вже 8 січня
+    expect(db.rows.has(holiday.id)).toBe(false);
+    expect(db.rows.has(manual.id)).toBe(true);
+    expect(db.rows.has(booked.id)).toBe(true);
+    expect(logs).toEqual(['🚆 Електрички на окремі дати минули, прибрано: №856 Korosten-Kyiv 04:55']);
   });
 
   it('повідомлення перелічує зміни по парах', async () => {

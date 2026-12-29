@@ -24,6 +24,14 @@ const site_phone_1 = require("../people/site-phone");
 const store_1 = require("../people/store");
 const meta_capi_1 = require("../people/meta-capi");
 const telegram_log_1 = require("../telegram-log");
+const kyiv_time_1 = require("../kyiv-time");
+/** Рейси на дату — або всі, крім рейсів на окремі дати, які вже минули. */
+function schedulesFor(rows, date) {
+    if (date && typeof date === 'string')
+        return rows.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, date, s.runDates));
+    const today = (0, kyiv_time_1.kyivClock)(new Date()).date;
+    return rows.filter((s) => !(0, schedule_trip_1.runDatesExpired)(s.runDates, today));
+}
 async function buildAvailabilityPayload(prisma, schedule, date) {
     if (schedule.vehicleType === 'elektrichka') {
         return {
@@ -36,7 +44,7 @@ async function buildAvailabilityPayload(prisma, schedule, date) {
             ticketPurchaseUrl: schedule.ticketPurchaseUrl,
         };
     }
-    if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, date)) {
+    if (!(0, schedule_trip_1.isScheduleActiveOnDate)(schedule.activeWeekdays, date, schedule.runDates)) {
         return {
             scheduleId: schedule.id,
             maxSeats: schedule.maxSeats,
@@ -238,9 +246,7 @@ function createSchedulesBookingsRouter(deps) {
             include: schedule_include_1.scheduleInclude,
             orderBy: [{ route: 'asc' }, { departureTime: 'asc' }],
         });
-        if (date && typeof date === 'string') {
-            schedules = schedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, date));
-        }
+        schedules = schedulesFor(schedules, date);
         if (typeof fromCode === 'string' && typeof toCode === 'string' && fromCode.trim() && toCode.trim()) {
             const points = await (0, catalog_cache_1.getCatalogPoints)(prisma);
             const from = points.find((p) => p.code.toLowerCase() === fromCode.trim().toLowerCase());
@@ -265,9 +271,7 @@ function createSchedulesBookingsRouter(deps) {
             include: schedule_include_1.scheduleInclude,
             orderBy: { departureTime: 'asc' },
         });
-        if (date && typeof date === 'string') {
-            schedules = schedules.filter((s) => (0, schedule_trip_1.isScheduleActiveOnDate)(s.activeWeekdays, date));
-        }
+        schedules = schedulesFor(schedules, date);
         res.json(schedules);
     });
     r.get('/schedules-support-phone', async (_req, res) => {
@@ -630,7 +634,7 @@ function createSchedulesBookingsRouter(deps) {
                 ticketPurchaseUrl: resolvedSchedule.ticketPurchaseUrl,
             });
         }
-        if (!(0, schedule_trip_1.isScheduleActiveOnDate)(resolvedSchedule.activeWeekdays, date)) {
+        if (!(0, schedule_trip_1.isScheduleActiveOnDate)(resolvedSchedule.activeWeekdays, date, resolvedSchedule.runDates)) {
             return res.status(400).json({ error: 'Рейс не курсує в обрану дату' });
         }
         {

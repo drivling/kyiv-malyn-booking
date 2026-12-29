@@ -447,7 +447,7 @@ export const MizhgorodskiPage: React.FC = () => {
 
   const results: ResultItem[] = useMemo(() => {
     const items: ResultItem[] = [];
-    const activeSchedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date));
+    const activeSchedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date, s.runDates));
     if (transport !== 'bus' && transport !== 'train') {
       for (const listing of listings) {
         if (listingType && listing.listingType !== listingType) continue;
@@ -494,7 +494,7 @@ export const MizhgorodskiPage: React.FC = () => {
   }, [listings, schedules, transport, listingType, date, fromPointId]);
 
   const carpoolCount = listings.filter((l) => !listingType || l.listingType === listingType).length;
-  const activeSchedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date));
+  const activeSchedules = schedules.filter((s) => isScheduleActiveOnDate(s.activeWeekdays, date, s.runDates));
   const busCount = activeSchedules.filter(isMarshrutka).length;
   const trainCount = activeSchedules.filter(isElektrichka).length;
 

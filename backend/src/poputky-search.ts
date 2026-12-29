@@ -99,7 +99,7 @@ export async function searchPoputky(
 
   const schedules = scheduleRows.filter(
     (s) =>
-      isScheduleActiveOnDate(s.activeWeekdays, input.date) &&
+      isScheduleActiveOnDate(s.activeWeekdays, input.date, s.runDates) &&
       scheduleMatchesOdAlongStops(s.tripRoute?.stops, from.id, to.id)
   );
 

@@ -17,6 +17,9 @@ describe('mizh transport filters', () => {
   test('active weekdays', () => {
     expect(isScheduleActiveOnDate([1, 2, 3, 4, 5], '2026-08-12')).toBe(true);
     expect(isScheduleActiveOnDate([6, 7], '2026-08-12')).toBe(false);
+    // святковий рейс — лише у свої дати
+    expect(isScheduleActiveOnDate([3, 4, 5], '2027-01-06', ['2026-12-31', '2027-01-06'])).toBe(true);
+    expect(isScheduleActiveOnDate([3, 4, 5], '2027-01-13', ['2026-12-31', '2027-01-06'])).toBe(false);
   });
 
   test('listingMatchesCities dual-read and OD points', async () => {

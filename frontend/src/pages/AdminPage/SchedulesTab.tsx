@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Select } from '@/components/Select';
 import type { Schedule } from '@/types';
 import { getRouteLabel } from '@/utils/constants';
-import { weekdaysLabel, isDaily } from '@/utils/weekdays';
+import { hasRunDates, isDaily, tripDaysLabel } from '@/utils/weekdays';
 import { AdminSectionHeader, ChipGroup, EmptyState, StatTile, StatTiles } from './kit';
 import './SchedulesTab.css';
 
@@ -74,7 +74,7 @@ export const SchedulesTab: React.FC<SchedulesTabProps> = ({
   const [show, setShow] = useState<Show>('all');
 
   const noPriceTotal = schedules.filter((s) => s.priceUah == null).length;
-  const notDaily = schedules.filter((s) => !isDaily(s.activeWeekdays)).length;
+  const notDaily = schedules.filter((s) => hasRunDates(s) || !isDaily(s.activeWeekdays)).length;
 
   const groups = useMemo(() => {
     const keep = (s: Schedule) => (show === 'all' ? true : show === 'noprice' ? s.priceUah == null : show === 'elektrichka' ? isTrain(s) : !isTrain(s));
@@ -195,7 +195,7 @@ export const SchedulesTab: React.FC<SchedulesTabProps> = ({
                             {s.timetableSourceUrl ? ' 🔗' : ''}
                           </span>
                         ) : null}
-                        {!isDaily(s.activeWeekdays) ? <span className="sched-tag sched-tag--days">{weekdaysLabel(s.activeWeekdays)}</span> : null}
+                        {hasRunDates(s) || !isDaily(s.activeWeekdays) ? <span className="sched-tag sched-tag--days">{tripDaysLabel(s)}</span> : null}
                         {fkOff ? (
                           <span className="sched-flag" title={`slug ${s.route}, TripRoute ${s.tripRoute?.slug}`}>
                             FK≠route

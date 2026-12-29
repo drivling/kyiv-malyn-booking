@@ -115,6 +115,8 @@ model Schedule {
   timetableSourceUrl String?
   /// 1=пн … 7=нд
   activeWeekdays Json    @default("[1,2,3,4,5,6,7]")
+  /// Окремі дати рейсу, ["YYYY-MM-DD", …] (святкові потяги). Порожньо — рейс їздить за activeWeekdays
+  runDates      Json     @default("[]")
 
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt

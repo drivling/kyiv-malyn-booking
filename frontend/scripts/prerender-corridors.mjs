@@ -67,6 +67,7 @@ export function normalizeRows(rows) {
       vehicleType: s.vehicleType ?? 'marshrutka',
       tripNumber: s.tripNumber ?? null,
       activeWeekdays: Array.isArray(s.activeWeekdays) ? s.activeWeekdays : null,
+      ...(Array.isArray(s.runDates) && s.runDates.length ? { runDates: s.runDates } : {}),
     }))
     .sort((a, b) => a.departureTime.localeCompare(b.departureTime) || a.route.localeCompare(b.route));
 }
@@ -139,7 +140,7 @@ function routeLabel(s, ROUTES) {
   return ROUTES[s.route] || s.labelUk || s.route;
 }
 
-function buildTableRows(rows, { ROUTES, weekdaysLabel }) {
+function buildTableRows(rows, { ROUTES, tripDaysLabel }) {
   if (!rows.length) {
     // Honest empty state (API answered with no rows) — never a "will load later" promise (D10).
     return '<tr><td colspan="6">Регулярних рейсів на цьому напрямку в базі зараз немає. Попутки — у пошуку на /mizhgorodski.</td></tr>';
@@ -149,20 +150,21 @@ function buildTableRows(rows, { ROUTES, weekdaysLabel }) {
       const phones = splitPhones(s.supportPhone);
       const phoneHtml = phones.length ? phones.map((d) => `<a href="tel:${d}">${escapeHtml(formatPhone(d))}</a>`).join(', ') : '—';
       const price = s.priceUah != null ? `${escapeHtml(String(s.priceUah))} грн` : '—';
-      return `<tr><td><strong>${escapeHtml(s.departureTime)}</strong></td><td>${escapeHtml(routeLabel(s, ROUTES))}</td><td>${escapeHtml(vehicleLabel(s))}</td><td>${escapeHtml(weekdaysLabel(s.activeWeekdays))}</td><td>${price}</td><td>${phoneHtml}</td></tr>`;
+      return `<tr><td><strong>${escapeHtml(s.departureTime)}</strong></td><td>${escapeHtml(routeLabel(s, ROUTES))}</td><td>${escapeHtml(vehicleLabel(s))}</td><td>${escapeHtml(tripDaysLabel(s))}</td><td>${price}</td><td>${phoneHtml}</td></tr>`;
     })
     .join('\n');
 }
 
 export function buildPageHtml(shell, landing, rows, asOf, helpers) {
-  const { ROUTES, weekdaysLabel, tripsPerDayText } = helpers;
+  const { ROUTES, tripDaysLabel, tripsPerDayText } = helpers;
   const canonical = `${SITE}/mizhgorodski/${landing.slug}`;
   const searchHref = `/mizhgorodski?from=${landing.from}&to=${landing.to}`;
   const busHref = `${searchHref}&type=bus`;
 
   // First/last are computed per vehicle kind so trains never inflate "маршрутка" facts (D4).
   const buses = rows.filter((s) => !isTrain(s));
-  const trains = rows.filter(isTrain);
+  // Trains that run on separate dates only (holidays) are in the table, not in the weekly facts.
+  const trains = rows.filter((s) => isTrain(s) && !s.runDates?.length);
   const range = (list) => {
     const t = list.map((s) => s.departureTime).sort();
     return t.length ? { first: t[0], last: t[t.length - 1], count: t.length } : null;
@@ -215,7 +217,7 @@ export function buildPageHtml(shell, landing, rows, asOf, helpers) {
               itemListElement: rows.map((s, i) => ({
                 '@type': 'ListItem',
                 position: i + 1,
-                name: `${s.departureTime} · ${routeLabel(s, ROUTES)} · ${vehicleLabel(s)} · ${weekdaysLabel(s.activeWeekdays)}${s.priceUah != null ? ` · ${s.priceUah} грн` : ''}`,
+                name: `${s.departureTime} · ${routeLabel(s, ROUTES)} · ${vehicleLabel(s)} · ${tripDaysLabel(s)}${s.priceUah != null ? ` · ${s.priceUah} грн` : ''}`,
               })),
             },
           ]
@@ -285,7 +287,7 @@ async function loadSources() {
     const constants = await vite.ssrLoadModule('/src/utils/constants.ts');
     return {
       CORRIDOR_LANDINGS: landings.CORRIDOR_LANDINGS,
-      helpers: { ROUTES: constants.ROUTES, weekdaysLabel: weekdays.weekdaysLabel, tripsPerDayText: weekdays.tripsPerDayText },
+      helpers: { ROUTES: constants.ROUTES, tripDaysLabel: weekdays.tripDaysLabel, tripsPerDayText: weekdays.tripsPerDayText },
     };
   } finally {
     await vite.close();

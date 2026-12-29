@@ -65,7 +65,33 @@ export function isoWeekdayFromDate(date: string | Date): number {
   return js === 0 ? 7 : js;
 }
 
-export function isScheduleActiveOnDate(activeWeekdays: unknown, date: string | Date): boolean {
+/** Окремі дати рейсу (`Schedule.runDates`): лише справжні YYYY-MM-DD, без повторів, за зростанням. */
+export function normalizeRunDates(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const dates = raw.filter((d): d is string => {
+    if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+    const t = new Date(`${d}T00:00:00Z`);
+    return !Number.isNaN(t.getTime()) && t.toISOString().slice(0, 10) === d;
+  });
+  return [...new Set(dates)].sort();
+}
+
+/** Рейс на окремі дати, остання з яких уже минула (`today` — київська дата YYYY-MM-DD). */
+export function runDatesExpired(runDates: unknown, today: string): boolean {
+  const dates = normalizeRunDates(runDates);
+  return dates.length > 0 && dates[dates.length - 1]! < today;
+}
+
+function isoDate(date: string | Date): string {
+  if (typeof date === 'string') return date.slice(0, 10);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+/** Чи їде рейс цього дня: з `runDates` — лише в ці дати, інакше за днями тижня. */
+export function isScheduleActiveOnDate(activeWeekdays: unknown, date: string | Date, runDates?: unknown): boolean {
+  const dates = normalizeRunDates(runDates);
+  if (dates.length > 0) return dates.includes(isoDate(date));
   const days = normalizeActiveWeekdays(activeWeekdays);
   return days.includes(isoWeekdayFromDate(date));
 }
