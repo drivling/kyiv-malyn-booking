@@ -300,6 +300,28 @@ describe('«Доведе» — сторінка', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
   });
 
+  it('день словами: «31 грудня» питає розклад на цей день; «на Новий рік» читає Claude, а без нього — примітка', async () => {
+    const search = vi.spyOn(apiClient, 'searchPoputky').mockResolvedValue(searchResult([train]));
+    const ask = vi.spyOn(apiClient, 'dovedeUnderstand').mockResolvedValue(null);
+    const user = userEvent.setup();
+    renderWithProviders(<DovedePage />, { initialEntries: ['/dovede'] });
+    const field = await screen.findByLabelText('Куди вам потрібно доїхати?');
+
+    await user.type(field, 'електричкою з Києва до Малина 31 грудня{Enter}');
+    await waitFor(() => expect(search).toHaveBeenCalledWith({ from: 'Kyiv', to: 'Malyn', date: '2026-12-31' }));
+    expect(await screen.findByText('Електричка 6613 · Київ — Малин')).toBeInTheDocument();
+    expect(screen.queryByText(/Не зрозумів, на який день/)).not.toBeInTheDocument();
+
+    await user.clear(field);
+    await user.type(field, 'електричкою з Києва до Малина на Новий рік{Enter}');
+    expect(await screen.findByText(/Не зрозумів, на який день/)).toBeInTheDocument();
+
+    ask.mockResolvedValue(understood({ from: { id: 'city.Kyiv', text: 'Києва' }, to: { id: 'city.Malyn', text: 'Малина' }, when: { day: '2027-01-01', kind: 'depart' }, modes: ['elektrichka'] }));
+    await user.type(field, '{Enter}');
+    await waitFor(() => expect(search).toHaveBeenCalledWith({ from: 'Kyiv', to: 'Malyn', date: '2027-01-01' }));
+    await waitFor(() => expect(screen.queryByText(/Не зрозумів, на який день/)).not.toBeInTheDocument());
+  });
+
   it('слот «Розумію…» можна виправити: вибір у панелі дає нову відповідь без Claude', async () => {
     const search = vi.spyOn(apiClient, 'searchPoputky').mockResolvedValue(searchResult([train]));
     const ask = vi.spyOn(apiClient, 'dovedeUnderstand').mockResolvedValue(null);

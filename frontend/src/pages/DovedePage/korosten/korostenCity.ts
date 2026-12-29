@@ -12,6 +12,7 @@
 import type { GazetteerPlace, PlaceCity } from '../nlu/gazetteer';
 import type { StopLike, StopPlace } from '../nlu/stopPlaces';
 import { resolvePlace } from '../nlu/places';
+import { maskDates } from '../nlu/dates';
 import { tokenize } from '../nlu/normalize';
 import { DETAIL_FROM_PREPS, FROM_PREPS, NOT_DETAIL_RE, TO_PREPS, nominative } from '../nlu/cityDetail';
 import type { ParseSpan, PlaceRef, TripIntent } from '../nlu/types';
@@ -251,7 +252,9 @@ export interface SaidPlace {
  * Місця, названі словами після «з / від» і «до / на / в»: до пʼяти слів до наступного прийменника чи слова про час і
  * транспорт. Місто тут мається на увазі (режим Коростеня), тому назви міста не шукаємо.
  */
-export function saidPlaces(text: string, cityWord: RegExp = CITY_WORD_RE): SaidPlace[] {
+export function saidPlaces(said: string, cityWord: RegExp = CITY_WORD_RE): SaidPlace[] {
+  // «до Вигаданої 22 31 грудня»: дата — не частина місця
+  const text = maskDates(said);
   const toks = tokenize(text);
   const out: SaidPlace[] = [];
   for (let i = 0; i < toks.length - 1; i++) {
