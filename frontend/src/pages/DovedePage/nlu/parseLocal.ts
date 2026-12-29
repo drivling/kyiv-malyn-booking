@@ -19,7 +19,7 @@ import {
 } from './cityDetail';
 import { CITY_LABEL, findPlaceByToken, type GazetteerPlace, placeById } from './gazetteer';
 import { findDates, findUnreadDate, maskDates, nextDate, type DateMention } from './dates';
-import { tokenize, type Token } from './normalize';
+import { normalizeWord, tokenize, type Token } from './normalize';
 import { matchMetro, type MetroMatch } from './kyivMetro';
 import { matchRing, type RingMatch } from './kyivRing';
 import { resolvePlace } from './places';
@@ -194,6 +194,34 @@ function inCityTrip(text: string, toks: Token[], known: (i: number) => boolean):
 /** `stops` — зупинки з розкладу міста (`buildStopPlaces`): «Поворот на Коновальця», «Чорновола 36»… */
 /** Рід закладу перед назвою орієнтира: «кафе», «магазину», «аптеки», «супермаркет»… (нормалізовані слова) */
 const LANDMARK_KIND_RE = /^(кафе|кав.ярн|ресторан|магазин|супермаркет|маркет|аптек|бар|піцер|їдальн|салон|банк|заправк|азс)/;
+
+/** «31.12 або 2.01», «31.12–2.01»: перед другою датою — сполучник чи риска */
+const DATE_LIST_RE = /(?:[,–—-]|(?<!\p{L})(?:або|чи|или|і|й|та|и|по|до))\s*$/u;
+/** Скільки днів наперед друга дата в такому переліку — ще дата, а не час */
+const DATE_LIST_NEAR = 30;
+
+/**
+ * «19.05» — час чи дата? Час, коли такої дати не буває («19.30»), коли так сказано («о 19.05», «7.05 ранку») або коли
+ * день уже названо іншими словами («завтра 8.05»). Решта («31.12», «на 9.05», «у суботу 2.01») — дата.
+ */
+function isDotTime(text: string, toks: Token[], i: number, today: string, dayKnown: boolean): boolean {
+  const m = /^(\d{1,2})\.(\d{2})$/.exec(toks[i].n);
+  if (!m) return false;
+  const [h, min] = [Number(m[1]), Number(m[2])];
+  if (h > 23 || min > 59) return false;
+  if (min < 1 || min > 12 || h < 1) return true;
+  if (/^(?:о|об|в|годин[аиіу])$/.test(toks[i - 1]?.n ?? '')) return true;
+  if (h <= 12 && /^(?:ранку|утра|вечора|вечера|дня|ночі|ночи)$/.test(toks[i + 1]?.n ?? '')) return true;
+  const iso = nextDate(today, min, h);
+  if (dayKnown) return !(iso && iso <= addDays(today, DATE_LIST_NEAR) && DATE_LIST_RE.test(normalizeWord(text.slice(0, toks[i].start))));
+  for (const t of toks) {
+    const wd = WEEKDAYS.find(([stem]) => t.n.startsWith(stem));
+    if (wd) return !iso || isoWeekday(iso) !== wd[1];
+    const offset = /^(?:післязавтр|послезавтр)/.test(t.n) ? 2 : t.n.startsWith('завтра') ? 1 : /^(?:сьогодн|сегодн)/.test(t.n) ? 0 : null;
+    if (offset != null) return iso !== addDays(today, offset);
+  }
+  return false;
+}
 
 /** «Пашини — 1 Травня»: зупинка з назвою-датою, а не день */
 function isStopName(text: string, d: DateMention, stops: StopPlace[]): boolean {
@@ -375,10 +403,11 @@ export function parseLocal(said: string, now: KyivNow, stops: StopPlace[] = [], 
       }
     }
 
-    // Час: «18:00», «о 7», «до 9 ранку», «після 18», «о 7 вечора»
+    // Час: «18:00», «о 19.05», «о 7», «до 9 ранку», «після 18», «о 7 вечора»
+    const dotTime = isDotTime(text, toks, i, now.date, dates.length > 0 || explicitDate != null);
     const hourByPrep = /^\d{1,2}$/.test(n) && prev && HOUR_PREPS.has(prev.n);
-    if (/^\d{1,2}:\d{2}$/.test(n) || hourByPrep) {
-      const [hRaw, mRaw] = n.split(':');
+    if (/^\d{1,2}:\d{2}$/.test(n) || dotTime || hourByPrep) {
+      const [hRaw, mRaw] = n.split(/[:.]/);
       let h = Number(hRaw);
       const m = mRaw ? Number(mRaw) : 0;
       if (h > 23 || m > 59) continue;
