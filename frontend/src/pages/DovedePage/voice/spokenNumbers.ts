@@ -6,6 +6,7 @@
  * кроку помилка словника виглядала б як помилка розпізнавання. Чиста функція; на сторінці її викликає
  * `prepareHeard` для голосового тексту (Ф1·2), у лабораторії — `compareHeard`.
  */
+import { dateWordsToDigits } from '../nlu/dates';
 
 const UNITS: Record<string, number> = {
   один: 1, одна: 1, одне: 1, одну: 1, два: 2, дві: 2, три: 3, чотири: 4, "п'ять": 5, шість: 6, сім: 7, вісім: 8, "дев'ять": 9,
@@ -161,6 +162,6 @@ function cardinalsToDigits(toks: Tok[]): Tok[] {
 
 /** «о шостій», «двадцять два», «сім дріб один» → «о 6:00», «22», «7/1». Решту тексту не чіпає. */
 export function spokenNumbersToDigits(text: string): string {
-  const toks = cardinalsToDigits(routeOrdinalsToDigits(timesToDigits(split(text))));
+  const toks = cardinalsToDigits(routeOrdinalsToDigits(timesToDigits(split(dateWordsToDigits(text)))));
   return toks.map((t) => `${t.lead}${t.core}${t.trail}`).join(' ');
 }

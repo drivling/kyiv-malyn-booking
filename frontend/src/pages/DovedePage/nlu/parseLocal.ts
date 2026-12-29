@@ -18,6 +18,7 @@ import {
   type FarDetail,
 } from './cityDetail';
 import { CITY_LABEL, findPlaceByToken, type GazetteerPlace, placeById } from './gazetteer';
+import { findDates, findUnreadDate, maskDates, nextDate, type DateMention } from './dates';
 import { tokenize, type Token } from './normalize';
 import { matchMetro, type MetroMatch } from './kyivMetro';
 import { matchRing, type RingMatch } from './kyivRing';
@@ -194,7 +195,19 @@ function inCityTrip(text: string, toks: Token[], known: (i: number) => boolean):
 /** Рід закладу перед назвою орієнтира: «кафе», «магазину», «аптеки», «супермаркет»… (нормалізовані слова) */
 const LANDMARK_KIND_RE = /^(кафе|кав.ярн|ресторан|магазин|супермаркет|маркет|аптек|бар|піцер|їдальн|салон|банк|заправк|азс)/;
 
-export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], routes: RouteLike[] = []): LocalParse {
+/** «Пашини — 1 Травня»: зупинка з назвою-датою, а не день */
+function isStopName(text: string, d: DateMention, stops: StopPlace[]): boolean {
+  if (!stops.length) return false;
+  const toks = tokenize(text);
+  const i = toks.findIndex((t) => t.start >= d.start);
+  return i >= 0 && matchStopPlace(stops, toks, i) != null;
+}
+
+export function parseLocal(said: string, now: KyivNow, stops: StopPlace[] = [], routes: RouteLike[] = []): LocalParse {
+  // Дата словами («31 грудня») — раніше за місця й час; далі розбираємо текст без неї, позиції слів ті самі
+  const dates = findDates(said, now.date).filter((d) => !d.streetLike || !isStopName(said, d, stops));
+  const unread = dates.length ? null : findUnreadDate(said);
+  const text = maskDates(said, unread ? [unread] : dates);
   const allToks = tokenize(text);
   // У Києві відоме місце (метро, вокзал, «Святошин») лишається собою; у Житомирі словник місць не має —
   // слово, схоже на малинську вулицю («Польова»), там означає житомирську
@@ -222,7 +235,9 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
   const toks = hidden.size ? allToks.filter((_, k) => !hidden.has(k)) : allToks;
   // «автобус №5», «9-ка» — раніше за все інше: цифра маршруту не має стати часом, а «маршрутка 7» — маршруткою на Київ
   const routeMentions = findRouteMentions(text, routes);
-  const spans: ParseSpan[] = [];
+  const spans: ParseSpan[] = dates.map((d) => ({ start: d.start, end: d.end, kind: d.iso ? 'when' : 'unknown' }));
+  if (unread) spans.push({ ...unread, kind: 'unknown' });
+  let badDate = dates.length > 0 && dates.every((d) => !d.iso);
   const hits: PlaceHit[] = [];
   const modes: Array<TripMode | 'bus'> = [];
   const unknown: string[] = [];
@@ -230,7 +245,7 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
   // обʼєкт, а не let: присвоєння в assign() TypeScript інакше «звужує» до null
   const st: { from: GazetteerPlace | null; to: GazetteerPlace | null; lastRole: 'from' | 'to' | null } = { from: null, to: null, lastRole: null };
   let dayOffset: number | null = null;
-  let explicitDate: string | null = null;
+  let explicitDate: string | null = dates.find((d) => d.iso)?.iso ?? null;
   let time: string | null = null;
   let timeByDeadline = false;
   let part: TripWhen['part'] | undefined;
@@ -382,11 +397,11 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
     if (/^\d{1,2}\.\d{2}$/.test(n)) {
       const [d, mo] = n.split('.').map(Number);
       if (mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
-        const [y] = now.date.split('-').map(Number);
-        let iso = `${y}-${pad(mo)}-${pad(d)}`;
-        if (iso < now.date) iso = `${y + 1}-${pad(mo)}-${pad(d)}`;
-        explicitDate = iso;
-        spans.push({ start: t.start, end: t.end, kind: 'when' });
+        const iso = nextDate(now.date, mo, d);
+        explicitDate ??= iso;
+        // «30.02» — такого дня немає
+        if (!iso) badDate = true;
+        spans.push({ start: t.start, end: t.end, kind: iso ? 'when' : 'unknown' });
       }
       continue;
     }
@@ -529,6 +544,7 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
 
   // День: явна дата → зсув → «сьогодні»; час або частина дня вже минули → завтра
   const dayGiven = explicitDate != null || dayOffset != null;
+  const dateMissed = !dayGiven && (unread != null || badDate);
   let day: string;
   if (explicitDate) day = explicitDate === now.date ? 'today' : explicitDate === addDays(now.date, 1) ? 'tomorrow' : explicitDate;
   else day = dayFromOffset(now, dayOffset ?? 0);
@@ -564,6 +580,8 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
   let confidence: TripIntent['confidence'] = fromP && toP && unknown.length === 0 ? 'high' : fromP || toP ? 'medium' : 'low';
   if (!fromP && toP && !toP.isCity && !hasCityWord && tripModes.length === 0) confidence = 'low';
   if (intent === 'route' && unknown.length === 0) confidence = 'high';
+  // день названо, але не прочитано («на Новий рік») — хай його прочитає Claude, а не мовчки «сьогодні»
+  if (dateMissed && confidence === 'high') confidence = 'medium';
 
   return {
     intent: {
@@ -579,6 +597,7 @@ export function parseLocal(text: string, now: KyivNow, stops: StopPlace[] = [], 
     },
     spans: spans.sort((a, b) => a.start - b.start),
     dayGiven,
+    ...(dateMissed ? { dateMissed } : {}),
     unknownRole,
   };
 }

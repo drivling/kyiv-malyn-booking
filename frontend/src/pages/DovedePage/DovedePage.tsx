@@ -451,7 +451,9 @@ function DovedeSearch({
   const run = useCallback(
     async (q: string, chosen?: TripIntent) => {
       const now = kyivNow();
-      const parse = parseLocal(q, now, stopIndex, routes);
+      const local = parseLocal(q, now, stopIndex, routes);
+      // день людина вибрала сама (слот чи посилання) — слова про нього вже не важать
+      const parse = chosen ? { ...local, dateMissed: false } : local;
       if (lviv) {
         await runLviv(q, parse, now, chosen);
         return;
@@ -529,7 +531,15 @@ function DovedeSearch({
       }
       pending.current = null;
       if (corridor) {
-        await answer(id, q, withIntent(parse, corridor), corridor, now);
+        // «на Новий рік», «у вихідні»: місця ми знаємо, а день хай прочитає Claude
+        let intent = corridor;
+        if (parse.dateMissed) {
+          setView({ kind: 'loading', parse: withIntent(parse, corridor), now, thinking: true });
+          const r = await apiClient.dovedeUnderstand(q, parse.intent);
+          if (id !== seq.current) return;
+          if (usableAiIntent(r?.intent) && r.intent.when.day !== 'today') intent = { ...corridor, when: r.intent.when };
+        }
+        await answer(id, q, withIntent(parse, intent), intent, now);
         return;
       }
       // Коростень (етап 2): словник Коростеня, а коли він не впевнений — Claude з промптом Коростеня. Будь-який
@@ -801,6 +811,9 @@ function DovedeSearch({
             </button>
           </p>
         ) : null}
+        {view.kind === 'result' && missedDay(view) ? (
+          <p className="dv-notice">Не зрозумів, на який день, тому шукаю від сьогодні. Напишіть дату так: «31 грудня» або «31.12».</p>
+        ) : null}
         {view.kind === 'result' ? (
           <Result
             view={view}
@@ -843,6 +856,12 @@ function DovedeSearch({
       ) : null}
     </div>
   );
+}
+
+/** Людина назвала день, а його не прочитали ні словник, ні Claude: відповідь на сьогодні без пояснення вводила б в оману */
+function missedDay(view: Extract<View, { kind: 'result' }>): boolean {
+  const { kind } = view.outcome;
+  return view.parse.dateMissed === true && view.intent.when.day === 'today' && (kind === 'stories' || kind === 'poputky' || kind === 'route_info' || kind === 'empty');
 }
 
 /** «Київ · Святошин → Малин · вокзал · завтра» — намір одним рядком */
